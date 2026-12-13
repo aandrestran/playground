@@ -1,0 +1,871 @@
+import * as THREE from 'three';
+import { computeAstronomyState, computeSurfaceSolarInfo, type AstronomyState } from './AstronomySystem';
+import { AuroraLayer } from './AuroraLayer';
+import { CameraController } from './CameraController';
+import { LandmarkLayer } from './LandmarkLayer';
+import {
+  EARTH_OBLIQUITY_RAD,
+  EARTH_RADIUS_KM,
+  formatCoordDMS,
+  latLonToVector3,
+  vector3ToLatLon,
+} from './math/geo';
+import { MoonSystem } from './MoonSystem';
+import { PostProcessingPipeline } from './PostProcessing';
+import { SatelliteSystem } from './SatelliteSystem';
+import { Starfield } from './Starfield';
+import { SunSystem } from './SunSystem';
+import { loadPlanetaryTextures, type PlanetaryTextures } from './TextureLoader';
+
+import earthVert from './shaders/earth.vert.glsl?raw';
+import earthFrag from './shaders/earth.frag.glsl?raw';
+import cloudsVert from './shaders/clouds.vert.glsl?raw';
+import cloudsFrag from './shaders/clouds.frag.glsl?raw';
+import atmosphereVert from './shaders/atmosphere.vert.glsl?raw';
+import atmosphereFrag from './shaders/atmosphere.frag.glsl?raw';
+
+import { findNearestLocation } from '@/data/locations';
+import { TRACKED_SATELLITES } from '@/data/satellites';
+import { fetchLiveTles } from '@/services/tleService';
+import type {
+  CameraPresetId,
+  GeoLocation,
+  LayerSettings,
+  LoadProgress,
+  SurfaceInspection,
+  TelemetrySnapshot,
+} from '@/types/terra';
+
+export const DEFAULT_LAYERS: LayerSettings = {
+  atmosphere: true,
+  clouds: true,
+  cloudShadows: true,
+  cityLights: true,
+  auroras: true,
+  terrainRelief: true,
+  displacementScale: 0.018,
+  landmarks: true,
+  satellites: true,
+  moon: true,
+  trueMoonScale: false,
+  eclipticTilt: true,
+};
+
+const CLOUD_RADIUS = 1.0085;
+const ATMO_RADIUS = 1.055;
+const SEA_LEVEL_NORM = 143 / 255;
+
+export class EarthEngine {
+  private readonly container: HTMLElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly cameraController: CameraController;
+  private readonly postProcessing: PostProcessingPipeline;
+
+  private readonly eclipticTiltGroup = new THREE.Group();
+  private readonly earthSpinGroup = new THREE.Group();
+  private readonly sunLight: THREE.DirectionalLight;
+
+  private textures: PlanetaryTextures | null = null;
+  private earthMesh: THREE.Mesh | null = null;
+  private earthMaterial: THREE.ShaderMaterial | null = null;
+  private cloudMesh: THREE.Mesh | null = null;
+  private cloudMaterial: THREE.ShaderMaterial | null = null;
+  private atmosphereMesh: THREE.Mesh | null = null;
+  private atmosphereMaterial: THREE.ShaderMaterial | null = null;
+  private auroraLayer: AuroraLayer | null = null;
+  private landmarkLayer: LandmarkLayer | null = null;
+  private satelliteSystem: SatelliteSystem | null = null;
+  private starfield: Starfield | null = null;
+  private sunSystem: SunSystem | null = null;
+  private moonSystem: MoonSystem | null = null;
+
+  private layers: LayerSettings = { ...DEFAULT_LAYERS };
+  private simulationDateMs = Date.now();
+  private isLiveUtc = true;
+  private isPlaying = true;
+  private timeScale = 1;
+  private cloudOffset = 0;
+
+  private selectedSatelliteId: number | null = null;
+  private followingSatelliteId: number | null = null;
+  private inspectedCoords: { lat: number; lon: number; matchedLocation?: GeoLocation } | null = null;
+  private currentInspection: SurfaceInspection | null = null;
+  private tleSyncStatus: 'syncing' | 'live' | 'cached' = 'syncing';
+
+  private readonly isSoftwareRenderer: boolean;
+
+  private rafId: number | null = null;
+  private frameTimerId: number | null = null;
+  private disposed = false;
+  private lastFrameMs = performance.now();
+  private elapsedSec = 0;
+  private fpsSamples = 0;
+  private fpsWindowStart = performance.now();
+  private currentFps = 60;
+  private lastTelemetryEmitMs = 0;
+
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private pointerDownPos: { x: number; y: number } | null = null;
+
+  private readonly tmpSunWorld = new THREE.Vector3();
+  private readonly tmpSunLocal = new THREE.Vector3();
+  private readonly tmpSatWorld = new THREE.Vector3();
+  private readonly tmpLocalHit = new THREE.Vector3();
+  private readonly tmpWorldDir = new THREE.Vector3();
+  private readonly invSpinQuat = new THREE.Quaternion();
+
+  private readonly resizeObserver: ResizeObserver;
+  private readonly onTelemetry: (snapshot: TelemetrySnapshot) => void;
+  private readonly onProgress: (progress: LoadProgress) => void;
+
+  private static detectSoftwareRenderer(renderer: THREE.WebGLRenderer): boolean {
+    try {
+      const gl = renderer.getContext();
+      const debugExt = gl.getExtension('WEBGL_debug_renderer_info');
+      const gpuName = debugExt
+        ? String(gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL) ?? '')
+        : String(gl.getParameter(gl.RENDERER) ?? '');
+      return /swiftshader|llvmpipe|software|softpipe|mesa offscreen|microsoft basic render/i.test(
+        gpuName,
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  constructor(
+    container: HTMLElement,
+    callbacks: {
+      onTelemetry: (snapshot: TelemetrySnapshot) => void;
+      onProgress: (progress: LoadProgress) => void;
+    },
+  ) {
+    this.container = container;
+    this.onTelemetry = callbacks.onTelemetry;
+    this.onProgress = callbacks.onProgress;
+
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    this.isSoftwareRenderer = EarthEngine.detectSoftwareRenderer(this.renderer);
+    const pr = this.isSoftwareRenderer ? 0.75 : Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(width, height);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.06;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene.background = new THREE.Color('#020408');
+
+    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.015, 420);
+    this.camera.position.set(0, 0.65, 3.15);
+
+    this.cameraController = new CameraController(this.camera, this.renderer.domElement);
+    this.postProcessing = new PostProcessingPipeline(
+      this.renderer,
+      this.scene,
+      this.camera,
+      width,
+      height,
+      !this.isSoftwareRenderer,
+    );
+
+    // Unified celestial hierarchy: Ecliptic root -> 23.44° tilted EQJ inertial -> Earth sidereal spin
+    this.eclipticTiltGroup.rotation.x = -EARTH_OBLIQUITY_RAD;
+    this.scene.add(this.eclipticTiltGroup);
+    this.eclipticTiltGroup.add(this.earthSpinGroup);
+
+    // Light for miniature 3D satellite models
+    this.sunLight = new THREE.DirectionalLight('#fff8ed', 2.4);
+    this.eclipticTiltGroup.add(this.sunLight);
+    this.scene.add(new THREE.AmbientLight('#38527a', 0.35));
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(container);
+
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+
+    void this.init();
+  }
+
+  private async init(): Promise<void> {
+    try {
+      const textures = await loadPlanetaryTextures(
+        this.renderer,
+        (p) => {
+          if (!this.disposed) this.onProgress(p);
+        },
+        this.isSoftwareRenderer
+          ? { maxUploadSize: 2048, anisotropyCap: 1 }
+          : { anisotropyCap: 8 },
+      );
+      if (this.disposed) {
+        this.disposeTextures(textures);
+        return;
+      }
+      this.textures = textures;
+      this.buildSceneObjects(textures);
+      this.frameInitialOrbitalView();
+      this.startLoop();
+      void this.syncLiveTles();
+    } catch (err) {
+      if (!this.disposed) {
+        this.onProgress({
+          loaded: 0,
+          total: 9,
+          percent: 0,
+          currentAsset: 'Error loading textures',
+          ready: false,
+          error: err instanceof Error ? err.message : 'Unable to initialize WebGL2 Earth engine.',
+        });
+      }
+    }
+  }
+
+  private buildSceneObjects(textures: PlanetaryTextures): void {
+    // 1. Starfield & Milky Way skybox
+    this.starfield = new Starfield(textures.stars);
+    this.eclipticTiltGroup.add(this.starfield.group);
+
+    // 2. Volumetric Sun & coronal flare
+    this.sunSystem = new SunSystem();
+    this.eclipticTiltGroup.add(this.sunSystem.group);
+
+    // 3. NASA LRO/LOLA Moon
+    this.moonSystem = new MoonSystem(textures.moonAlbedo, textures.moonNormal);
+    this.eclipticTiltGroup.add(this.moonSystem.mesh);
+
+    // 4. High-density displaced Earth surface sphere (192x96 on hardware GPUs, 96x48 on software)
+    const earthSegW = this.isSoftwareRenderer ? 96 : 192;
+    const earthSegH = this.isSoftwareRenderer ? 48 : 96;
+    const earthGeo = new THREE.SphereGeometry(1.0, earthSegW, earthSegH);
+    this.earthMaterial = new THREE.ShaderMaterial({
+      vertexShader: earthVert,
+      fragmentShader: earthFrag,
+      uniforms: {
+        uDayMap: { value: textures.day },
+        uNightMap: { value: textures.night },
+        uNormalMap: { value: textures.normal },
+        uSpecularMap: { value: textures.specular },
+        uCloudsMap: { value: textures.clouds },
+        uElevationMap: { value: textures.elevation },
+        uSunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
+        uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
+        uTime: { value: 0 },
+        uCloudOffset: { value: 0 },
+        uCloudRadius: { value: CLOUD_RADIUS },
+        uCloudsEnabled: { value: 1 },
+        uCloudShadowsEnabled: { value: 1 },
+        uCityLightsEnabled: { value: 1 },
+        uAtmosphereEnabled: { value: 1 },
+        uTerrainRelief: { value: 1 },
+        uDisplacementScale: { value: this.layers.displacementScale },
+        uSeaLevel: { value: SEA_LEVEL_NORM },
+      },
+    });
+    this.earthMesh = new THREE.Mesh(earthGeo, this.earthMaterial);
+    this.earthMesh.name = 'EarthSurface';
+    this.earthSpinGroup.add(this.earthMesh);
+
+    // 5. Concentric 8K animated cloud deck
+    const cloudGeo = new THREE.SphereGeometry(CLOUD_RADIUS, 128, 64);
+    this.cloudMaterial = new THREE.ShaderMaterial({
+      vertexShader: cloudsVert,
+      fragmentShader: cloudsFrag,
+      uniforms: {
+        uCloudsMap: { value: textures.clouds },
+        uSunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
+        uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
+        uCloudOffset: { value: 0 },
+        uTime: { value: 0 },
+        uAtmosphereEnabled: { value: 1 },
+      },
+      transparent: true,
+      depthWrite: false,
+    });
+    this.cloudMesh = new THREE.Mesh(cloudGeo, this.cloudMaterial);
+    this.cloudMesh.renderOrder = 2;
+    this.earthSpinGroup.add(this.cloudMesh);
+
+    // 6. Physically-based Rayleigh + Mie atmospheric scattering shell
+    const atmoGeo = new THREE.SphereGeometry(ATMO_RADIUS, 96, 64);
+    this.atmosphereMaterial = new THREE.ShaderMaterial({
+      vertexShader: atmosphereVert,
+      fragmentShader: atmosphereFrag,
+      uniforms: {
+        uSunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
+        uEarthCenter: { value: new THREE.Vector3(0, 0, 0) },
+        uPlanetRadius: { value: 0.9985 },
+        uAtmoRadius: { value: ATMO_RADIUS },
+        uIntensity: { value: 1.0 },
+      },
+      side: THREE.BackSide,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.atmosphereMesh = new THREE.Mesh(atmoGeo, this.atmosphereMaterial);
+    this.atmosphereMesh.renderOrder = 4;
+    this.scene.add(this.atmosphereMesh);
+
+    // 7. Animated Polar Auroras around geomagnetic dipole ovals
+    this.auroraLayer = new AuroraLayer();
+    this.earthSpinGroup.add(this.auroraLayer.group);
+
+    // 8. Curated landmarks & interactive target reticle
+    this.landmarkLayer = new LandmarkLayer();
+    this.earthSpinGroup.add(this.landmarkLayer.group);
+
+    // 9. Real-time SGP4 satellite fleet (lives in inertial EQJ frame)
+    this.satelliteSystem = new SatelliteSystem();
+    this.eclipticTiltGroup.add(this.satelliteSystem.group);
+  }
+
+  private frameInitialOrbitalView(): void {
+    // Open on a dramatic cinematic terminator angle (~38° off subsolar meridian)
+    // so the user immediately sees sunlit continents, ocean sun-glint, sunset twilight band,
+    // glowing Black Marble cities, and crisp sapphire Rayleigh atmosphere limb!
+    const astro = computeAstronomyState(new Date(this.simulationDateMs));
+    this.applyAstronomyFrame(astro);
+
+    const viewLat = THREE.MathUtils.clamp(astro.subsolarLat * 0.55 + 18, -32, 36);
+    const viewLon = astro.subsolarLon + 42;
+    const worldDir = this.latLonToWorldDirection(viewLat, viewLon);
+
+    // Start slightly wider and glide smoothly in for a refined entrance
+    this.camera.position.copy(worldDir).multiplyScalar(4.05);
+    this.camera.lookAt(0, 0, 0);
+    this.cameraController.flyToDirection(worldDir, 3.35, new THREE.Vector3(0, 0, 0), 1.5);
+  }
+
+  private async syncLiveTles(): Promise<void> {
+    this.tleSyncStatus = 'syncing';
+    const ids = TRACKED_SATELLITES.map((s) => s.noradId);
+    const liveRecords = await fetchLiveTles(ids);
+    if (this.disposed || !this.satelliteSystem) return;
+    const applied = this.satelliteSystem.applyLiveTles(liveRecords);
+    this.tleSyncStatus = applied > 0 ? 'live' : 'cached';
+    this.emitTelemetryNow();
+  }
+
+  private latLonToWorldDirection(latDeg: number, lonDeg: number): THREE.Vector3 {
+    const local = latLonToVector3(latDeg, lonDeg, 1.0);
+    this.eclipticTiltGroup.updateMatrixWorld(true);
+    return local.applyQuaternion(this.earthSpinGroup.getWorldQuaternion(new THREE.Quaternion())).normalize();
+  }
+
+  private applyAstronomyFrame(astro: AstronomyState): void {
+    this.eclipticTiltGroup.rotation.x = this.layers.eclipticTilt ? -EARTH_OBLIQUITY_RAD : 0;
+    this.earthSpinGroup.rotation.y = astro.gmstRad;
+    this.eclipticTiltGroup.updateMatrixWorld(true);
+
+    // Transform Sun direction from EQJ inertial into World space and Earth-fixed local space
+    this.tmpSunWorld
+      .copy(astro.sunDirectionEq)
+      .applyQuaternion(this.eclipticTiltGroup.quaternion)
+      .normalize();
+
+    this.invSpinQuat.copy(this.earthSpinGroup.quaternion).invert();
+    this.tmpSunLocal.copy(astro.sunDirectionEq).applyQuaternion(this.invSpinQuat).normalize();
+
+    this.sunLight.position.copy(astro.sunDirectionEq).multiplyScalar(15);
+  }
+
+  private startLoop(): void {
+    const scheduleNext = (frameWorkMs: number) => {
+      if (this.disposed) return;
+      if (this.isSoftwareRenderer || frameWorkMs > 55) {
+        const delay = Math.min(90, Math.max(28, Math.round(frameWorkMs * 0.6)));
+        this.frameTimerId = window.setTimeout(() => {
+          this.frameTimerId = null;
+          if (!this.disposed) {
+            this.rafId = requestAnimationFrame(tick);
+          }
+        }, delay);
+      } else {
+        this.rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const tick = (nowMs: number) => {
+      if (this.disposed) return;
+      const workStart = performance.now();
+
+      const dtSec = Math.min((nowMs - this.lastFrameMs) / 1000, 0.12);
+      this.lastFrameMs = nowMs;
+      this.elapsedSec += dtSec;
+
+      // Advance simulation clock
+      if (this.isLiveUtc) {
+        this.simulationDateMs = Date.now();
+      } else if (this.isPlaying) {
+        this.simulationDateMs += dtSec * 1000 * this.timeScale;
+      }
+
+      const simDate = new Date(this.simulationDateMs);
+      const astro = computeAstronomyState(simDate);
+      this.applyAstronomyFrame(astro);
+
+      // Gentle global zonal cloud drift (accelerates smoothly when scrubbing/fast-forwarding)
+      const cloudSpeed = 0.00055 * (this.isPlaying ? Math.min(Math.pow(Math.abs(this.timeScale), 0.35), 14) : 0);
+      this.cloudOffset = (this.cloudOffset + dtSec * cloudSpeed) % 1.0;
+
+      const effectiveDisp = this.layers.terrainRelief ? this.layers.displacementScale : 0;
+      const dynamicCloudRadius = Math.max(CLOUD_RADIUS, 1.0055 + effectiveDisp);
+
+      // Update Earth surface uniforms
+      if (this.earthMaterial) {
+        const u = this.earthMaterial.uniforms;
+        u.uSunDirWorld.value.copy(this.tmpSunWorld);
+        u.uSunDirLocal.value.copy(this.tmpSunLocal);
+        u.uTime.value = this.elapsedSec;
+        u.uCloudOffset.value = this.cloudOffset;
+        u.uCloudRadius.value = dynamicCloudRadius;
+        u.uCloudsEnabled.value = this.layers.clouds ? 1 : 0;
+        u.uCloudShadowsEnabled.value = this.layers.clouds && this.layers.cloudShadows ? 1 : 0;
+        u.uCityLightsEnabled.value = this.layers.cityLights ? 1 : 0;
+        u.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
+        u.uTerrainRelief.value = this.layers.terrainRelief ? 1 : 0;
+        u.uDisplacementScale.value = this.layers.displacementScale;
+      }
+
+      // Update Cloud layer
+      if (this.cloudMesh && this.cloudMaterial) {
+        this.cloudMesh.visible = this.layers.clouds;
+        if (this.layers.clouds) {
+          this.cloudMesh.scale.setScalar(dynamicCloudRadius / CLOUD_RADIUS);
+          this.cloudMaterial.uniforms.uSunDirWorld.value.copy(this.tmpSunWorld);
+          this.cloudMaterial.uniforms.uSunDirLocal.value.copy(this.tmpSunLocal);
+          this.cloudMaterial.uniforms.uCloudOffset.value = this.cloudOffset;
+          this.cloudMaterial.uniforms.uTime.value = this.elapsedSec;
+          this.cloudMaterial.uniforms.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
+        }
+      }
+
+      // Update Atmosphere shell
+      if (this.atmosphereMesh && this.atmosphereMaterial) {
+        this.atmosphereMesh.visible = this.layers.atmosphere;
+        if (this.layers.atmosphere) {
+          this.atmosphereMaterial.uniforms.uSunDirWorld.value.copy(this.tmpSunWorld);
+        }
+      }
+
+      // Update Polar Auroras
+      this.auroraLayer?.update(this.elapsedSec, this.tmpSunWorld, this.layers.auroras);
+
+      // Update Moon
+      this.moonSystem?.update(
+        astro.moonDirectionEq,
+        astro.moonDistanceKm,
+        this.tmpSunWorld,
+        this.layers.trueMoonScale,
+        this.layers.moon,
+      );
+
+      // Update Satellites & Camera Follow
+      const camDist = this.camera.position.length();
+      this.satelliteSystem?.update(simDate, astro.sunDirectionEq, camDist, this.layers.satellites);
+
+      let followPos: THREE.Vector3 | null = null;
+      if (this.followingSatelliteId !== null && this.satelliteSystem && this.layers.satellites) {
+        followPos = this.satelliteSystem.getWorldPosition(this.followingSatelliteId, this.tmpSatWorld);
+      }
+
+      this.cameraController.update(dtSec, followPos);
+
+      // Update Sun billboard + Earth occlusion after camera updates
+      this.sunSystem?.update(astro.sunDirectionEq, this.camera, this.elapsedSec);
+
+      // Update Landmark markers & inspection reticle
+      this.landmarkLayer?.setLandmarksVisible(this.layers.landmarks);
+      this.landmarkLayer?.update(this.elapsedSec, this.camera.position.length());
+
+      // Render HDR + Selective Bloom + ACES OutputPass
+      this.postProcessing.render();
+
+      // Track FPS
+      this.fpsSamples++;
+      if (nowMs - this.fpsWindowStart >= 500) {
+        this.currentFps = Math.round((this.fpsSamples * 1000) / (nowMs - this.fpsWindowStart));
+        this.fpsSamples = 0;
+        this.fpsWindowStart = nowMs;
+      }
+
+      // Emit throttled UI snapshot (~10 Hz)
+      if (nowMs - this.lastTelemetryEmitMs >= 100) {
+        this.lastTelemetryEmitMs = nowMs;
+        this.emitTelemetry(astro);
+      }
+
+      scheduleNext(performance.now() - workStart);
+    };
+
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private refreshInspection(simDate: Date, astro: AstronomyState): SurfaceInspection | null {
+    if (!this.inspectedCoords) return null;
+    const { lat, lon, matchedLocation } = this.inspectedCoords;
+    const sampled = this.textures?.sampleElevationMeters(lat, lon) ?? { elevationM: 0, isOcean: false };
+    const solar = computeSurfaceSolarInfo(simDate, lat, lon, astro.subsolarLon);
+    const nearestLocation = findNearestLocation(lat, lon);
+
+    const inspection: SurfaceInspection = {
+      lat,
+      lon,
+      latDMS: formatCoordDMS(lat, 'N', 'S'),
+      lonDMS: formatCoordDMS(lon, 'E', 'W'),
+      elevationM: matchedLocation ? matchedLocation.elevationM : sampled.elevationM,
+      isOcean: matchedLocation ? matchedLocation.elevationM < 0 : sampled.isOcean,
+      solarAltitudeDeg: solar.altitudeDeg,
+      solarAzimuthDeg: solar.azimuthDeg,
+      localSolarTime: solar.localSolarTime,
+      daylightPhase: solar.daylightPhase,
+      nearestLocation,
+      matchedLocation,
+    };
+    this.currentInspection = inspection;
+    return inspection;
+  }
+
+  private emitTelemetry(astro: AstronomyState): void {
+    const simDate = new Date(this.simulationDateMs);
+    const inspection = this.refreshInspection(simDate, astro);
+    const camAltitudeKm = Math.max(0, (this.camera.position.length() - 1.0) * EARTH_RADIUS_KM);
+
+    this.onTelemetry({
+      simulationDateMs: this.simulationDateMs,
+      isLiveUtc: this.isLiveUtc,
+      isPlaying: this.isPlaying,
+      timeScale: this.timeScale,
+      subsolarLat: astro.subsolarLat,
+      subsolarLon: astro.subsolarLon,
+      sunDeclinationDeg: astro.sunDeclinationDeg,
+      moonPhaseFraction: astro.moonPhaseFraction,
+      moonPhaseName: astro.moonPhaseName,
+      moonDistanceKm: astro.moonDistanceKm,
+      cameraAltitudeKm: Math.round(camAltitudeKm),
+      fps: this.currentFps,
+      maxTextureSize: this.renderer.capabilities.maxTextureSize || 4096,
+      satellites: this.satelliteSystem?.getTelemetryList() ?? [],
+      selectedSatelliteId: this.selectedSatelliteId,
+      followingSatelliteId: this.followingSatelliteId,
+      inspection,
+      tleSyncStatus: this.tleSyncStatus,
+    });
+  }
+
+  private emitTelemetryNow(): void {
+    const astro = computeAstronomyState(new Date(this.simulationDateMs));
+    this.emitTelemetry(astro);
+  }
+
+  private handleResize(): void {
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    const pr = this.isSoftwareRenderer ? 0.75 : Math.min(window.devicePixelRatio || 1, 2);
+
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(width, height);
+    this.postProcessing.resize(width, height, pr);
+  }
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return;
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    if (e.button !== 0 || !this.pointerDownPos) return;
+    const dx = e.clientX - this.pointerDownPos.x;
+    const dy = e.clientY - this.pointerDownPos.y;
+    this.pointerDownPos = null;
+
+    // Ignore orbit drags
+    if (Math.hypot(dx, dy) > 5) return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+
+    // 1. Check Satellite hits first
+    if (this.layers.satellites && this.satelliteSystem) {
+      const satHits = this.raycaster.intersectObjects(this.satelliteSystem.hitMeshes, false);
+      if (satHits.length > 0) {
+        const noradId = this.satelliteSystem.getNoradFromObject(satHits[0].object);
+        if (noradId !== null) {
+          this.selectSatellite(noradId, false);
+          return;
+        }
+      }
+    }
+
+    // 2. Check Landmark beacon hits
+    if (this.layers.landmarks && this.landmarkLayer) {
+      const lmHits = this.raycaster.intersectObjects(this.landmarkLayer.markerMeshes, false);
+      if (lmHits.length > 0) {
+        const loc = this.landmarkLayer.getLocationFromObject(lmHits[0].object);
+        if (loc) {
+          this.focusLocation(loc);
+          return;
+        }
+      }
+    }
+
+    // 3. Check Earth surface hit for arbitrary lat/lon inspection
+    if (this.earthMesh) {
+      const earthHits = this.raycaster.intersectObject(this.earthMesh, false);
+      if (earthHits.length > 0) {
+        this.tmpLocalHit.copy(earthHits[0].point);
+        this.earthSpinGroup.worldToLocal(this.tmpLocalHit);
+        const { lat, lon } = vector3ToLatLon(this.tmpLocalHit);
+        this.inspectSurfacePoint(lat, lon);
+      }
+    }
+  };
+
+  // --- Public Imperative Controls called by React HUD ---
+
+  public updateLayers(patch: Partial<LayerSettings>): void {
+    this.layers = { ...this.layers, ...patch };
+    this.emitTelemetryNow();
+  }
+
+  public setLiveUtc(): void {
+    this.isLiveUtc = true;
+    this.isPlaying = true;
+    this.timeScale = 1;
+    this.simulationDateMs = Date.now();
+    this.emitTelemetryNow();
+  }
+
+  public setPlaying(playing: boolean): void {
+    if (!playing) {
+      this.isLiveUtc = false;
+    }
+    this.isPlaying = playing;
+    this.emitTelemetryNow();
+  }
+
+  public setTimeScale(scale: number): void {
+    this.timeScale = scale;
+    this.isLiveUtc = scale === 1 && Math.abs(this.simulationDateMs - Date.now()) < 2000;
+    this.isPlaying = true;
+    this.emitTelemetryNow();
+  }
+
+  public setSimulationDate(dateMs: number): void {
+    this.isLiveUtc = false;
+    this.simulationDateMs = dateMs;
+    this.emitTelemetryNow();
+  }
+
+  public inspectSurfacePoint(lat: number, lon: number, matchedLocation?: GeoLocation): void {
+    this.followingSatelliteId = null;
+    this.cameraController.setFollowMode(false);
+    this.selectedSatelliteId = null;
+    this.satelliteSystem?.setSelected(null);
+
+    this.inspectedCoords = { lat, lon, matchedLocation };
+    this.landmarkLayer?.setPin(lat, lon);
+    this.emitTelemetryNow();
+  }
+
+  public clearSelection(): void {
+    this.inspectedCoords = null;
+    this.currentInspection = null;
+    this.selectedSatelliteId = null;
+    this.followingSatelliteId = null;
+    this.cameraController.setFollowMode(false);
+    this.satelliteSystem?.setSelected(null);
+    this.landmarkLayer?.clearPin();
+    this.emitTelemetryNow();
+  }
+
+  public focusLocation(loc: GeoLocation): void {
+    this.inspectSurfacePoint(loc.lat, loc.lon, loc);
+    const dir = this.latLonToWorldDirection(loc.lat, loc.lon);
+    this.cameraController.flyToDirection(dir, loc.cameraDistance ?? 1.72);
+  }
+
+  public zoomCloserToInspection(): void {
+    if (!this.inspectedCoords) return;
+    const dir = this.latLonToWorldDirection(this.inspectedCoords.lat, this.inspectedCoords.lon);
+    this.cameraController.flyToDirection(dir, 1.32, new THREE.Vector3(0, 0, 0), 1.0);
+  }
+
+  public selectSatellite(noradId: number, follow = false): void {
+    this.inspectedCoords = null;
+    this.currentInspection = null;
+    this.landmarkLayer?.clearPin();
+
+    if (!this.layers.satellites) {
+      this.layers.satellites = true;
+    }
+
+    this.selectedSatelliteId = noradId;
+    this.satelliteSystem?.setSelected(noradId);
+
+    if (follow) {
+      this.followingSatelliteId = noradId;
+      this.cameraController.setFollowMode(true);
+    } else {
+      this.followingSatelliteId = null;
+      this.cameraController.setFollowMode(false);
+      const pos = this.satelliteSystem?.getWorldPosition(noradId, this.tmpSatWorld);
+      if (pos) {
+        const dir = pos.clone().normalize();
+        const dist = Math.max(pos.length() + 0.85, 2.05);
+        this.cameraController.flyToDirection(dir, dist, new THREE.Vector3(0, 0, 0), 1.25);
+      }
+    }
+
+    this.emitTelemetryNow();
+  }
+
+  public toggleFollowSatellite(noradId: number): void {
+    if (this.followingSatelliteId === noradId) {
+      this.followingSatelliteId = null;
+      this.cameraController.setFollowMode(false);
+    } else {
+      this.selectSatellite(noradId, true);
+      return;
+    }
+    this.emitTelemetryNow();
+  }
+
+  public applyCameraPreset(preset: CameraPresetId): void {
+    const astro = computeAstronomyState(new Date(this.simulationDateMs));
+    this.applyAstronomyFrame(astro);
+
+    switch (preset) {
+      case 'orbital': {
+        this.followingSatelliteId = null;
+        this.cameraController.setFollowMode(false);
+        const dir = this.latLonToWorldDirection(
+          THREE.MathUtils.clamp(astro.subsolarLat * 0.55 + 16, -32, 36),
+          astro.subsolarLon + 42,
+        );
+        this.cameraController.flyToDirection(dir, 3.35);
+        break;
+      }
+      case 'terminator': {
+        this.followingSatelliteId = null;
+        this.cameraController.setFollowMode(false);
+        // Frame directly over the dusk sunset terminator (~88° east of subsolar meridian)
+        const dir = this.latLonToWorldDirection(22, astro.subsolarLon + 86);
+        this.cameraController.flyToDirection(dir, 2.45);
+        break;
+      }
+      case 'iss': {
+        this.selectSatellite(25544, true);
+        break;
+      }
+      case 'aurora': {
+        this.followingSatelliteId = null;
+        this.cameraController.setFollowMode(false);
+        // Frame North Geomagnetic Aurora Oval on the night hemisphere
+        const nightLon = astro.subsolarLon + 165;
+        const dir = this.latLonToWorldDirection(66, nightLon);
+        this.cameraController.flyToDirection(dir, 2.08);
+        break;
+      }
+      case 'himalayas': {
+        this.followingSatelliteId = null;
+        this.cameraController.setFollowMode(false);
+        // Dramatic low-angle oblique view over Mount Everest & Tibetan Plateau
+        if (!this.layers.terrainRelief) this.layers.terrainRelief = true;
+        this.layers.displacementScale = Math.max(this.layers.displacementScale, 0.028);
+        const dir = this.latLonToWorldDirection(17.5, 84.5);
+        this.cameraController.flyToDirection(dir, 1.56);
+        break;
+      }
+      case 'earth-moon': {
+        this.followingSatelliteId = null;
+        this.cameraController.setFollowMode(false);
+        this.layers.moon = true;
+        this.layers.trueMoonScale = false;
+        // Position camera behind Earth looking past its limb toward the Moon so both sit clearly in frame
+        const moonWorld = astro.moonDirectionEq
+          .clone()
+          .applyQuaternion(this.eclipticTiltGroup.quaternion)
+          .normalize();
+        const up = new THREE.Vector3(0, 1, 0);
+        const side = new THREE.Vector3().crossVectors(up, moonWorld);
+        if (side.lengthSq() < 0.01) side.set(1, 0, 0);
+        side.normalize();
+        // Prefer the sunlit hemisphere so both Earth and Moon show crisp illuminated phases
+        if (side.dot(this.tmpSunWorld) < 0) side.negate();
+        this.tmpWorldDir
+          .copy(side)
+          .multiplyScalar(0.94)
+          .addScaledVector(up, 0.14)
+          .addScaledVector(moonWorld, -0.22)
+          .normalize();
+        this.cameraController.flyToDirection(this.tmpWorldDir, 12.8, moonWorld.clone().multiplyScalar(4.4), 1.5);
+        break;
+      }
+    }
+
+    this.emitTelemetryNow();
+  }
+
+  public getCurrentInspection(): SurfaceInspection | null {
+    return this.currentInspection;
+  }
+
+  private disposeTextures(textures: PlanetaryTextures): void {
+    textures.day.dispose();
+    textures.night.dispose();
+    textures.clouds.dispose();
+    textures.normal.dispose();
+    textures.specular.dispose();
+    textures.elevation.dispose();
+    textures.stars.dispose();
+    textures.moonAlbedo.dispose();
+    textures.moonNormal.dispose();
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    if (this.frameTimerId !== null) window.clearTimeout(this.frameTimerId);
+    this.resizeObserver.disconnect();
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+
+    this.earthMesh?.geometry.dispose();
+    this.earthMaterial?.dispose();
+    this.cloudMesh?.geometry.dispose();
+    this.cloudMaterial?.dispose();
+    this.atmosphereMesh?.geometry.dispose();
+    this.atmosphereMaterial?.dispose();
+    this.auroraLayer?.dispose();
+    this.landmarkLayer?.dispose();
+    this.satelliteSystem?.dispose();
+    this.starfield?.dispose();
+    this.sunSystem?.dispose();
+    this.moonSystem?.dispose();
+    if (this.textures) this.disposeTextures(this.textures);
+
+    this.cameraController.dispose();
+    this.postProcessing.dispose();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

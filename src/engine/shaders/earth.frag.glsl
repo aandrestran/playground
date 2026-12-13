@@ -1,0 +1,233 @@
+precision highp float;
+
+#define PI 3.14159265359
+#define TWO_PI 6.28318530718
+
+uniform sampler2D uDayMap;
+uniform sampler2D uNightMap;
+uniform sampler2D uNormalMap;
+uniform sampler2D uSpecularMap;
+uniform sampler2D uCloudsMap;
+uniform sampler2D uElevationMap;
+
+uniform vec3 uSunDirWorld;
+uniform vec3 uSunDirLocal;
+uniform float uTime;
+uniform float uCloudOffset;
+uniform float uCloudRadius;
+uniform float uCloudsEnabled;
+uniform float uCloudShadowsEnabled;
+uniform float uCityLightsEnabled;
+uniform float uAtmosphereEnabled;
+uniform float uTerrainRelief;
+uniform float uDisplacementScale;
+uniform float uSeaLevel;
+
+varying vec2 vUv;
+varying vec3 vLocalDir;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vWorldTangent;
+varying vec3 vWorldBitangent;
+varying float vLandHeight;
+
+// Compact value noise for shimmering orbital ocean micro-waves
+float hash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float noise3D(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+
+  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+
+  float nx00 = mix(n000, n100, f.x);
+  float nx10 = mix(n010, n110, f.x);
+  float nx01 = mix(n001, n101, f.x);
+  float nx11 = mix(n011, n111, f.x);
+
+  float nxy0 = mix(nx00, nx10, f.y);
+  float nxy1 = mix(nx01, nx11, f.y);
+
+  return mix(nxy0, nxy1, f.z);
+}
+
+vec2 dirToEquirectUv(vec3 d) {
+  float lon = atan(-d.z, d.x);
+  float lat = asin(clamp(d.y, -1.0, 1.0));
+  return vec2(lon / TWO_PI + 0.5, lat / PI + 0.5);
+}
+
+// GGX Microfacet distribution for realistic orbital ocean sun-glint
+float distributionGGX(float NdotH, float roughness) {
+  float a = roughness * roughness;
+  float a2 = a * a;
+  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
+  return a2 / max(PI * denom * denom, 0.0001);
+}
+
+float schlickFresnel(float cosTheta, float F0) {
+  float x = clamp(1.0 - cosTheta, 0.0, 1.0);
+  float x2 = x * x;
+  return F0 + (1.0 - F0) * (x2 * x2 * x);
+}
+
+vec3 srgbToLinear(vec3 c) {
+  vec3 safe = max(c, vec3(0.0));
+  return mix(safe / 12.92, pow((safe + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), safe));
+}
+
+void main() {
+  vec3 P = normalize(vLocalDir);
+  vec3 Ngeom = normalize(vWorldNormal);
+  vec3 T = normalize(vWorldTangent);
+  vec3 B = normalize(vWorldBitangent);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  vec3 L = normalize(uSunDirWorld);
+
+  // Sample planetary maps (RGBA8 upload -> explicit linear decode for WebGL2 consistency)
+  vec3 dayAlbedo = srgbToLinear(texture2D(uDayMap, vUv).rgb);
+  vec3 nightLinear = srgbToLinear(texture2D(uNightMap, vUv).rgb);
+  float oceanMask = smoothstep(0.25, 0.78, texture2D(uSpecularMap, vUv).r);
+
+  // Tangent-space terrain normal map + GEBCO macro elevation gradient for dramatic mountain shadows
+  vec3 mapN = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
+  vec2 texel = vec2(1.0 / 4096.0, 1.0 / 2048.0);
+  float hL = max(0.0, texture2D(uElevationMap, vec2(fract(vUv.x - texel.x), vUv.y)).r - uSeaLevel);
+  float hR = max(0.0, texture2D(uElevationMap, vec2(fract(vUv.x + texel.x), vUv.y)).r - uSeaLevel);
+  float hD = max(0.0, texture2D(uElevationMap, vec2(vUv.x, clamp(vUv.y - texel.y, 0.001, 0.999))).r - uSeaLevel);
+  float hU = max(0.0, texture2D(uElevationMap, vec2(vUv.x, clamp(vUv.y + texel.y, 0.001, 0.999))).r - uSeaLevel);
+
+  float reliefBoost = mix(0.25, 1.0 + uDisplacementScale * 38.0, uTerrainRelief);
+  vec2 macroSlope = vec2(hL - hR, hD - hU) * (12.0 * uTerrainRelief);
+
+  vec3 landNormalTangent = normalize(vec3(
+    mapN.x * (2.6 * reliefBoost) + macroSlope.x,
+    mapN.y * (2.6 * reliefBoost) + macroSlope.y,
+    1.0
+  ));
+
+  // Animated multi-octave ocean wave micro-normal for sun-glint shimmer
+  vec3 wavePos1 = P * 65.0 + vec3(uTime * 0.045, -uTime * 0.025, uTime * 0.03);
+  vec3 wavePos2 = P * 140.0 + vec3(-uTime * 0.06, uTime * 0.04, -uTime * 0.05);
+  float w1 = noise3D(wavePos1) - 0.5;
+  float w2 = noise3D(wavePos2) - 0.5;
+  float w3 = noise3D(wavePos1 + vec3(0.37, 0.19, 0.53)) - 0.5;
+  vec3 oceanNormalTangent = normalize(vec3((w1 + w2 * 0.55) * 0.09, (w3 - w2 * 0.5) * 0.09, 1.0));
+
+  vec3 finalTangentN = normalize(mix(landNormalTangent, oceanNormalTangent, oceanMask));
+  vec3 N = normalize(T * finalTangentN.x + B * finalTangentN.y + Ngeom * finalTangentN.z);
+
+  float NdotLgeom = dot(Ngeom, L);
+  float NdotL = dot(N, L);
+  float NdotV = max(dot(N, V), 0.001);
+  float geomNdotV = max(dot(Ngeom, V), 0.001);
+
+  // Real-time geometric cloud shadow projection from concentric cloud shell (R = uCloudRadius)
+  float cloudShadow = 1.0;
+  float overheadCloud = 0.0;
+  if (uCloudsEnabled > 0.5) {
+    vec2 cloudUv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
+    overheadCloud = texture2D(uCloudsMap, cloudUv).r;
+
+    if (uCloudShadowsEnabled > 0.5 && NdotLgeom > -0.05) {
+      vec3 sunLocal = normalize(uSunDirLocal);
+      float b = dot(P, sunLocal);
+      float c = 1.0 - uCloudRadius * uCloudRadius;
+      float disc = max(b * b - c, 0.0);
+      float tHit = -b + sqrt(disc);
+      vec3 cloudHitDir = normalize(P + sunLocal * tHit);
+      vec2 shadowUv = dirToEquirectUv(cloudHitDir);
+      shadowUv.x = fract(shadowUv.x + uCloudOffset);
+
+      // Soft 3-tap cloud shadow blur using meteorological cutoff so thin haze never darkens clear skies
+      float s0 = smoothstep(0.20, 0.85, texture2D(uCloudsMap, shadowUv).r);
+      float s1 = smoothstep(0.20, 0.85, texture2D(uCloudsMap, vec2(fract(shadowUv.x + 0.0005), clamp(shadowUv.y + 0.0004, 0.001, 0.999))).r);
+      float s2 = smoothstep(0.20, 0.85, texture2D(uCloudsMap, vec2(fract(shadowUv.x - 0.0005), clamp(shadowUv.y - 0.0004, 0.001, 0.999))).r);
+      float shadowDensity = (s0 * 0.5 + s1 * 0.25 + s2 * 0.25);
+      float shadowFade = smoothstep(-0.02, 0.14, NdotLgeom);
+      cloudShadow = 1.0 - shadowDensity * 0.48 * shadowFade;
+    }
+  }
+
+  // Physically-inspired Rayleigh atmospheric twilight extinction across the terminator
+  float dayFactor = smoothstep(-0.14, 0.22, NdotLgeom);
+  float diffuseTerm = max(NdotL, 0.0);
+  // Subtle wrap near terminator for atmospheric scattered sky light
+  float scatteredWrap = clamp((NdotL + 0.12) / 1.12, 0.0, 1.0);
+  float twDist = (NdotLgeom - 0.015) / 0.125;
+  float twilightBand = exp(-(twDist * twDist)) * uAtmosphereEnabled;
+
+  // Sunlight turns warm golden-crimson as airmass increases toward the terminator
+  float airmass = clamp(1.0 - smoothstep(-0.04, 0.36, NdotLgeom), 0.0, 1.0);
+  float airmassCurve = airmass > 0.0 ? pow(airmass, 1.35) : 0.0;
+  vec3 sunColor = mix(vec3(1.04, 1.01, 0.98), vec3(1.30, 0.46, 0.16), airmassCurve * uAtmosphereEnabled);
+
+  // Rich NASA Blue Marble sapphire water scattering + vibrant sunlit continents
+  vec3 oceanScatter = vec3(0.014, 0.056, 0.155) * oceanMask * diffuseTerm * (0.45 + 0.55 * cloudShadow);
+  vec3 surfaceAlbedo = mix(dayAlbedo * 1.18, dayAlbedo * vec3(0.95, 1.06, 1.24), oceanMask * 0.55);
+  vec3 diffuseLight = surfaceAlbedo * (sunColor * diffuseTerm * 1.62 * cloudShadow) + oceanScatter;
+
+  // Warm atmospheric twilight scatter glow right across sunrise/sunset landscapes
+  vec3 twilightGlow = surfaceAlbedo * vec3(0.46, 0.18, 0.08) * twilightBand * (0.45 + 0.55 * cloudShadow);
+
+  // Cool blue hemispherical sky fill on sunlit slopes + deep cosmic night floor
+  vec3 skyFill = surfaceAlbedo * vec3(0.048, 0.095, 0.19) * scatteredWrap * dayFactor * uAtmosphereEnabled;
+  vec3 nightAmbient = surfaceAlbedo * vec3(0.002, 0.0035, 0.008);
+
+  // Ocean specular sun-glint (dual-lobe GGX: sharp sun glint + wider atmospheric sky sheen)
+  vec3 specular = vec3(0.0);
+  if (oceanMask > 0.01 && NdotLgeom > -0.05) {
+    vec3 H = normalize(L + V);
+    float NdotH = max(dot(N, H), 0.0);
+    float VdotH = max(dot(V, H), 0.0);
+    float fresnel = schlickFresnel(VdotH, 0.025);
+
+    float Dsharp = distributionGGX(NdotH, 0.15);
+    float Dwide = distributionGGX(NdotH, 0.40);
+    float specEnergy = (Dsharp * 0.48 + Dwide * 0.12) * fresnel * max(NdotL, 0.0);
+    float sunVis = smoothstep(-0.04, 0.12, NdotLgeom);
+    specular = sunColor * specEnergy * oceanMask * cloudShadow * sunVis * 2.4;
+
+    // Grazing sky reflection across ocean limbs
+    float limbFresnel = schlickFresnel(NdotV, 0.02);
+    specular += vec3(0.14, 0.36, 0.72) * limbFresnel * oceanMask * dayFactor * uAtmosphereEnabled * 0.38;
+  }
+
+  // Subtle aerial perspective / Rayleigh in-scattering toward Earth's sunlit limb
+  float invLimb = clamp(1.0 - geomNdotV, 0.0, 1.0);
+  float fresnelLimb = invLimb > 0.0 ? pow(invLimb, 3.2) : 0.0;
+  vec3 limbColor = mix(vec3(0.18, 0.48, 0.98), vec3(0.95, 0.42, 0.16), twilightBand * 0.85);
+  vec3 aerialScatter = limbColor * fresnelLimb * (dayFactor * 0.45 + twilightBand * 0.30) * uAtmosphereEnabled;
+
+  // NASA Black Marble 8K night city lights (linear-space floor removal preserving medium towns & bright cores)
+  vec3 cityEmission = vec3(0.0);
+  if (uCityLightsEnabled > 0.5) {
+    float nightMask = smoothstep(0.08, -0.14, NdotLgeom);
+    // In linear space, unlit SSS background is ~0.002 R, 0.003 G, 0.011 B; real cities have strong R+G radiance
+    float warmR = max(nightLinear.r - 0.0035, 0.0);
+    float warmG = max(nightLinear.g - 0.0045, 0.0);
+    float cityIntensity = warmR * 0.62 + warmG * 0.38;
+    float cityRamp = smoothstep(0.002, 0.55, cityIntensity);
+    float cityShape = cityRamp > 0.0 ? pow(cityRamp, 0.72) : 0.0;
+    vec3 cityTint = mix(vec3(1.0, 0.54, 0.16), vec3(1.0, 0.88, 0.64), smoothstep(0.04, 0.42, cityIntensity));
+    float cloudAtten = mix(1.0, 1.0 - smoothstep(0.32, 0.90, overheadCloud) * 0.48, uCloudsEnabled);
+    // HDR peak pushes megacity cores > 1.0 so UnrealBloomPass renders natural warm halos on hardware GPUs
+    cityEmission = cityTint * (cityShape * 2.35 + cityIntensity * 1.95) * nightMask * cloudAtten;
+  }
+
+  vec3 color = diffuseLight + twilightGlow + skyFill + nightAmbient + specular + aerialScatter + cityEmission;
+
+  gl_FragColor = vec4(color, 1.0);
+}
