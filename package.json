@@ -11,6 +11,7 @@
     "fetch-textures": "python3 scripts/fetch-textures.py"
   },
   "dependencies": {
+    "@vercel/functions": "^4.0.0",
     "astronomy-engine": "^2.1.19",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

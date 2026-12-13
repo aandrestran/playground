@@ -2,10 +2,29 @@ import * as THREE from 'three';
 import { latLonToVector3 } from './math/geo';
 import auroraVert from './shaders/aurora.vert.glsl?raw';
 import auroraFrag from './shaders/aurora.frag.glsl?raw';
+import auroraCanopyVert from './shaders/aurora-canopy.vert.glsl?raw';
+import auroraCanopyFrag from './shaders/aurora-canopy.frag.glsl?raw';
 
 // Real IGRF geomagnetic dipole poles (approximate 2025-2026 epoch)
 const NORTH_GEOMAG = { lat: 80.8, lon: -72.8 };
 const SOUTH_GEOMAG = { lat: -80.8, lon: 107.2 };
+
+function createEmptyOvationTexture(): THREE.DataTexture {
+  const tex = new THREE.DataTexture(
+    new Uint8Array([0, 0, 0, 255]),
+    1,
+    1,
+    THREE.RGBAFormat,
+    THREE.UnsignedByteType,
+  );
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 function buildAuroraOvalGeometry(
   poleLat: number,
@@ -85,19 +104,35 @@ function buildAuroraOvalGeometry(
 
 export class AuroraLayer {
   public readonly group = new THREE.Group();
-  private material: THREE.ShaderMaterial;
-  private meshes: THREE.Mesh[] = [];
+  private readonly canopyGroup = new THREE.Group();
+  private readonly fallbackOvationTex: THREE.DataTexture;
+  private liveOvationTex: THREE.DataTexture | null = null;
 
-  constructor() {
+  private readonly curtainMaterial: THREE.ShaderMaterial;
+  private readonly curtainMeshes: THREE.Mesh[] = [];
+  private readonly stormOnlyCurtains: THREE.Mesh[] = [];
+
+  private readonly canopyMaterials: THREE.ShaderMaterial[] = [];
+  private readonly canopyMeshes: THREE.Mesh[] = [];
+
+  constructor(isSoftwareRenderer = false) {
     this.group.name = 'AuroraLayer';
+    this.canopyGroup.name = 'OvationVolumetricCanopy';
+    this.canopyGroup.visible = false;
+    this.group.add(this.canopyGroup);
 
-    this.material = new THREE.ShaderMaterial({
+    this.fallbackOvationTex = createEmptyOvationTexture();
+
+    this.curtainMaterial = new THREE.ShaderMaterial({
       vertexShader: auroraVert,
       fragmentShader: auroraFrag,
       uniforms: {
         uTime: { value: 0 },
         uSunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
         uIntensity: { value: 1.45 },
+        uOvationMap: { value: this.fallbackOvationTex },
+        uUseLiveOvation: { value: 0 },
+        uKpIndex: { value: 2.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -105,12 +140,17 @@ export class AuroraLayer {
       blending: THREE.AdditiveBlending,
     });
 
+    // Core oval curtains (always active) + wider storm-latitude curtains (used when live NOAA OVATION is active)
     const curtainConfigs = [
-      { colat: 17.0, base: 1.012, top: 1.064, phase: 0.0 },
-      { colat: 19.6, base: 1.011, top: 1.058, phase: 0.37 },
-      { colat: 21.8, base: 1.012, top: 1.050, phase: 0.71 },
+      { colat: 16.5, base: 1.012, top: 1.064, phase: 0.0, stormOnly: false },
+      { colat: 19.4, base: 1.011, top: 1.058, phase: 0.37, stormOnly: false },
+      { colat: 21.8, base: 1.012, top: 1.052, phase: 0.71, stormOnly: false },
+      { colat: 25.0, base: 1.012, top: 1.050, phase: 0.19, stormOnly: true },
+      { colat: 29.0, base: 1.012, top: 1.046, phase: 0.56, stormOnly: true },
     ];
 
+    const segs = isSoftwareRenderer ? 96 : 192;
+    const rings = isSoftwareRenderer ? 5 : 8;
     for (const pole of [NORTH_GEOMAG, SOUTH_GEOMAG]) {
       for (const cfg of curtainConfigs) {
         const geo = buildAuroraOvalGeometry(
@@ -120,26 +160,152 @@ export class AuroraLayer {
           cfg.base,
           cfg.top,
           cfg.phase,
+          segs,
+          rings,
         );
-        const mesh = new THREE.Mesh(geo, this.material);
+        const mesh = new THREE.Mesh(geo, this.curtainMaterial);
         mesh.renderOrder = 6;
-        this.meshes.push(mesh);
+        if (cfg.stormOnly) {
+          mesh.visible = false;
+          this.stormOnlyCurtains.push(mesh);
+        }
+        this.curtainMeshes.push(mesh);
         this.group.add(mesh);
+      }
+    }
+
+    // Multi-shell volumetric NOAA OVATION polar canopy (North & South |lat| 38°..89.5°)
+    // Renders exact real-time NOAA probability at any latitude, including mid-latitude G3-G5 storms.
+    const shellDefs = isSoftwareRenderer
+      ? [
+          { radius: 1.018, h: 0.22 },
+          { radius: 1.036, h: 0.56 },
+        ]
+      : [
+          { radius: 1.015, h: 0.10 },
+          { radius: 1.022, h: 0.25 },
+          { radius: 1.030, h: 0.42 },
+          { radius: 1.038, h: 0.58 },
+          { radius: 1.047, h: 0.74 },
+          { radius: 1.056, h: 0.88 },
+        ];
+
+    const capSegW = isSoftwareRenderer ? 48 : 96;
+    const capSegH = isSoftwareRenderer ? 10 : 20;
+    const northThetaStart = THREE.MathUtils.degToRad(0.5);
+    const northThetaLen = THREE.MathUtils.degToRad(51.5); // 89.5°N down to 38°N
+    const southThetaStart = THREE.MathUtils.degToRad(128.0); // 38°S down to 89.5°S
+    const southThetaLen = THREE.MathUtils.degToRad(51.5);
+
+    const shellWeight = 2.55 / shellDefs.length;
+    for (const def of shellDefs) {
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: auroraCanopyVert,
+        fragmentShader: auroraCanopyFrag,
+        uniforms: {
+          uTime: { value: 0 },
+          uSunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
+          uOvationMap: { value: this.fallbackOvationTex },
+          uKpIndex: { value: 2.0 },
+          uLayerHeight: { value: def.h },
+          uShellWeight: { value: shellWeight },
+        },
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+      this.canopyMaterials.push(mat);
+
+      const northGeo = new THREE.SphereGeometry(
+        def.radius,
+        capSegW,
+        capSegH,
+        0,
+        Math.PI * 2,
+        northThetaStart,
+        northThetaLen,
+      );
+      const southGeo = new THREE.SphereGeometry(
+        def.radius,
+        capSegW,
+        capSegH,
+        0,
+        Math.PI * 2,
+        southThetaStart,
+        southThetaLen,
+      );
+
+      for (const geo of [northGeo, southGeo]) {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.renderOrder = 5;
+        this.canopyMeshes.push(mesh);
+        this.canopyGroup.add(mesh);
       }
     }
   }
 
-  public update(elapsedSec: number, sunDirWorld: THREE.Vector3, visible: boolean): void {
+  public hasLiveOvation(): boolean {
+    return this.liveOvationTex !== null;
+  }
+
+  public setLiveOvationTexture(texture: THREE.DataTexture | null): void {
+    if (this.liveOvationTex && this.liveOvationTex !== texture) {
+      this.liveOvationTex.dispose();
+    }
+    this.liveOvationTex = texture;
+    const activeTex = texture ?? this.fallbackOvationTex;
+    this.curtainMaterial.uniforms.uOvationMap.value = activeTex;
+    for (const mat of this.canopyMaterials) {
+      mat.uniforms.uOvationMap.value = activeTex;
+    }
+  }
+
+  public update(
+    elapsedSec: number,
+    sunDirWorld: THREE.Vector3,
+    visible: boolean,
+    preferLiveOvation: boolean,
+    kpIndex: number | null,
+  ): void {
     this.group.visible = visible;
     if (!visible) return;
-    this.material.uniforms.uTime.value = elapsedSec;
-    this.material.uniforms.uSunDirWorld.value.copy(sunDirWorld);
+
+    const liveActive = preferLiveOvation && this.liveOvationTex !== null;
+    const kpVal = kpIndex !== null && Number.isFinite(kpIndex) ? kpIndex : 2.0;
+
+    this.curtainMaterial.uniforms.uTime.value = elapsedSec;
+    this.curtainMaterial.uniforms.uSunDirWorld.value.copy(sunDirWorld);
+    this.curtainMaterial.uniforms.uUseLiveOvation.value = liveActive ? 1.0 : 0.0;
+    this.curtainMaterial.uniforms.uKpIndex.value = kpVal;
+
+    for (const m of this.stormOnlyCurtains) {
+      m.visible = liveActive;
+    }
+
+    this.canopyGroup.visible = liveActive;
+    if (liveActive) {
+      for (const mat of this.canopyMaterials) {
+        mat.uniforms.uTime.value = elapsedSec;
+        mat.uniforms.uSunDirWorld.value.copy(sunDirWorld);
+        mat.uniforms.uKpIndex.value = kpVal;
+      }
+    }
   }
 
   public dispose(): void {
-    for (const m of this.meshes) {
+    for (const m of this.curtainMeshes) {
       m.geometry.dispose();
     }
-    this.material.dispose();
+    for (const m of this.canopyMeshes) {
+      m.geometry.dispose();
+    }
+    this.curtainMaterial.dispose();
+    for (const mat of this.canopyMaterials) {
+      mat.dispose();
+    }
+    this.fallbackOvationTex.dispose();
+    this.liveOvationTex?.dispose();
+    this.liveOvationTex = null;
   }
 }

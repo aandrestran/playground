@@ -26,11 +26,20 @@ import atmosphereFrag from './shaders/atmosphere.frag.glsl?raw';
 
 import { findNearestLocation } from '@/data/locations';
 import { TRACKED_SATELLITES } from '@/data/satellites';
+import { fetchLiveSatelliteClouds } from '@/services/liveCloudService';
+import {
+  createOvationDataTexture,
+  fetchLiveSpaceWeather,
+  findNightsideNorthAuroraTarget,
+  sampleOvationProbability,
+  type ParsedOvationGrid,
+} from '@/services/spaceWeatherService';
 import { fetchLiveTles } from '@/services/tleService';
 import type {
   CameraPresetId,
   GeoLocation,
   LayerSettings,
+  LiveFeedStatus,
   LoadProgress,
   SurfaceInspection,
   TelemetrySnapshot,
@@ -39,9 +48,11 @@ import type {
 export const DEFAULT_LAYERS: LayerSettings = {
   atmosphere: true,
   clouds: true,
+  liveClouds: true,
   cloudShadows: true,
   cityLights: true,
   auroras: true,
+  liveAurora: true,
   terrainRelief: true,
   displacementScale: 0.018,
   landmarks: true,
@@ -54,6 +65,8 @@ export const DEFAULT_LAYERS: LayerSettings = {
 const CLOUD_RADIUS = 1.0085;
 const ATMO_RADIUS = 1.055;
 const SEA_LEVEL_NORM = 143 / 255;
+const SPACE_WEATHER_REFRESH_MS = 15 * 60 * 1000;
+const LIVE_CLOUDS_REFRESH_MS = 60 * 60 * 1000;
 
 export class EarthEngine {
   private readonly container: HTMLElement;
@@ -68,6 +81,7 @@ export class EarthEngine {
   private readonly sunLight: THREE.DirectionalLight;
 
   private textures: PlanetaryTextures | null = null;
+  private liveCloudTexture: THREE.Texture | null = null;
   private earthMesh: THREE.Mesh | null = null;
   private earthMaterial: THREE.ShaderMaterial | null = null;
   private cloudMesh: THREE.Mesh | null = null;
@@ -92,12 +106,24 @@ export class EarthEngine {
   private followingSatelliteId: number | null = null;
   private inspectedCoords: { lat: number; lon: number; matchedLocation?: GeoLocation } | null = null;
   private currentInspection: SurfaceInspection | null = null;
-  private tleSyncStatus: 'syncing' | 'live' | 'cached' = 'syncing';
+  private tleSyncStatus: LiveFeedStatus = 'syncing';
+  private cloudSyncStatus: LiveFeedStatus = 'syncing';
+  private cloudSourceLabel = 'NASA 8K Mosaic';
+  private liveCloudSourceLabel = 'EUMETSAT (3h)';
+  private auroraSyncStatus: LiveFeedStatus = 'syncing';
+  private ovationGrid: ParsedOvationGrid | null = null;
+  private kpIndex: number | null = null;
+  private geomagneticScale = 'Syncing';
+  private auroraMaxProb: number | null = null;
+  private auroraObservationIso: string | null = null;
 
   private readonly isSoftwareRenderer: boolean;
 
   private rafId: number | null = null;
   private frameTimerId: number | null = null;
+  private bootSyncTimerId: number | null = null;
+  private spaceWeatherTimerId: number | null = null;
+  private liveCloudTimerId: number | null = null;
   private disposed = false;
   private lastFrameMs = performance.now();
   private elapsedSec = 0;
@@ -217,7 +243,23 @@ export class EarthEngine {
       this.buildSceneObjects(textures);
       this.frameInitialOrbitalView();
       this.startLoop();
-      void this.syncLiveTles();
+
+      // Launch background live feeds right after Frame 1 WebGL shader compilation completes
+      // so initial GPU compilation never eats into network timeout budgets.
+      this.bootSyncTimerId = window.setTimeout(() => {
+        this.bootSyncTimerId = null;
+        if (this.disposed) return;
+        void this.syncLiveTles();
+        void this.syncLiveClouds();
+        void this.syncLiveSpaceWeather();
+      }, 250);
+
+      this.spaceWeatherTimerId = window.setInterval(() => {
+        if (!this.disposed) void this.syncLiveSpaceWeather();
+      }, SPACE_WEATHER_REFRESH_MS);
+      this.liveCloudTimerId = window.setInterval(() => {
+        if (!this.disposed) void this.syncLiveClouds();
+      }, LIVE_CLOUDS_REFRESH_MS);
     } catch (err) {
       if (!this.disposed) {
         this.onProgress({
@@ -266,6 +308,7 @@ export class EarthEngine {
         uCloudRadius: { value: CLOUD_RADIUS },
         uCloudsEnabled: { value: 1 },
         uCloudShadowsEnabled: { value: 1 },
+        uIsLiveClouds: { value: 0 },
         uCityLightsEnabled: { value: 1 },
         uAtmosphereEnabled: { value: 1 },
         uTerrainRelief: { value: 1 },
@@ -277,7 +320,7 @@ export class EarthEngine {
     this.earthMesh.name = 'EarthSurface';
     this.earthSpinGroup.add(this.earthMesh);
 
-    // 5. Concentric 8K animated cloud deck
+    // 5. Concentric animated cloud deck (hot-swaps between 8K NASA mosaic & live EUMETSAT 3h feed)
     const cloudGeo = new THREE.SphereGeometry(CLOUD_RADIUS, 128, 64);
     this.cloudMaterial = new THREE.ShaderMaterial({
       vertexShader: cloudsVert,
@@ -289,6 +332,7 @@ export class EarthEngine {
         uCloudOffset: { value: 0 },
         uTime: { value: 0 },
         uAtmosphereEnabled: { value: 1 },
+        uIsLiveClouds: { value: 0 },
       },
       transparent: true,
       depthWrite: false,
@@ -318,8 +362,8 @@ export class EarthEngine {
     this.atmosphereMesh.renderOrder = 4;
     this.scene.add(this.atmosphereMesh);
 
-    // 7. Animated Polar Auroras around geomagnetic dipole ovals
-    this.auroraLayer = new AuroraLayer();
+    // 7. Live NOAA SWPC OVATION volumetric polar auroras + animated geomagnetic curtains
+    this.auroraLayer = new AuroraLayer(this.isSoftwareRenderer);
     this.earthSpinGroup.add(this.auroraLayer.group);
 
     // 8. Curated landmarks & interactive target reticle
@@ -355,6 +399,79 @@ export class EarthEngine {
     if (this.disposed || !this.satelliteSystem) return;
     const applied = this.satelliteSystem.applyLiveTles(liveRecords);
     this.tleSyncStatus = applied > 0 ? 'live' : 'cached';
+    this.emitTelemetryNow();
+  }
+
+  private applyActiveCloudTexture(): void {
+    if (!this.textures || !this.earthMaterial || !this.cloudMaterial) return;
+    const useLive = this.layers.liveClouds && this.liveCloudTexture !== null;
+    const activeTex = useLive ? this.liveCloudTexture! : this.textures.clouds;
+
+    this.earthMaterial.uniforms.uCloudsMap.value = activeTex;
+    this.earthMaterial.uniforms.uIsLiveClouds.value = useLive ? 1 : 0;
+    this.cloudMaterial.uniforms.uCloudsMap.value = activeTex;
+    this.cloudMaterial.uniforms.uIsLiveClouds.value = useLive ? 1 : 0;
+    this.cloudSourceLabel = useLive ? this.liveCloudSourceLabel : 'NASA 8K Mosaic';
+  }
+
+  private async syncLiveClouds(): Promise<void> {
+    if (!this.liveCloudTexture) {
+      this.cloudSyncStatus = 'syncing';
+    }
+    const asset = await fetchLiveSatelliteClouds(
+      this.renderer,
+      this.isSoftwareRenderer
+        ? { maxUploadSize: 2048, anisotropyCap: 1 }
+        : { anisotropyCap: 8 },
+    );
+    if (this.disposed) {
+      asset?.texture.dispose();
+      return;
+    }
+    if (asset) {
+      if (this.liveCloudTexture && this.liveCloudTexture !== asset.texture) {
+        this.liveCloudTexture.dispose();
+      }
+      this.liveCloudTexture = asset.texture;
+      this.liveCloudSourceLabel = asset.sourceLabel;
+      this.cloudSyncStatus = 'live';
+      this.applyActiveCloudTexture();
+    } else if (!this.liveCloudTexture) {
+      this.cloudSyncStatus = 'cached';
+      this.applyActiveCloudTexture();
+    }
+    this.emitTelemetryNow();
+  }
+
+  private async syncLiveSpaceWeather(): Promise<void> {
+    if (!this.ovationGrid) {
+      this.auroraSyncStatus = 'syncing';
+    }
+    const data = await fetchLiveSpaceWeather();
+    if (this.disposed || !this.auroraLayer) return;
+
+    if (data?.kp) {
+      this.kpIndex = data.kp.kpIndex;
+      this.geomagneticScale = data.kp.scale.label;
+    }
+
+    if (data?.ovation) {
+      this.ovationGrid = data.ovation;
+      this.auroraMaxProb = data.ovation.maxProb;
+      this.auroraObservationIso = data.ovation.observationTimeIso;
+      const ovationTex = createOvationDataTexture(data.ovation.rgba);
+      this.auroraLayer.setLiveOvationTexture(ovationTex);
+      this.auroraSyncStatus = 'live';
+      if (!data.kp && this.kpIndex === null) {
+        this.geomagneticScale = 'OVATION Live';
+      }
+    } else if (!this.ovationGrid) {
+      this.auroraSyncStatus = 'cached';
+      if (this.kpIndex === null) {
+        this.geomagneticScale = 'Procedural';
+      }
+    }
+
     this.emitTelemetryNow();
   }
 
@@ -416,9 +533,17 @@ export class EarthEngine {
       const astro = computeAstronomyState(simDate);
       this.applyAstronomyFrame(astro);
 
-      // Gentle global zonal cloud drift (accelerates smoothly when scrubbing/fast-forwarding)
-      const cloudSpeed = 0.00055 * (this.isPlaying ? Math.min(Math.pow(Math.abs(this.timeScale), 0.35), 14) : 0);
-      this.cloudOffset = (this.cloudOffset + dtSec * cloudSpeed) % 1.0;
+      // Lock live satellite storms to exact real-world geography in live UTC mode;
+      // gently animate drift when viewing static 8K NASA clouds or scrubbing/time-warping.
+      const usingLiveClouds = this.layers.liveClouds && this.liveCloudTexture !== null;
+      const lockLiveCloudGeo = usingLiveClouds && this.isLiveUtc && this.timeScale === 1;
+      if (lockLiveCloudGeo) {
+        this.cloudOffset = 0;
+      } else {
+        const cloudSpeed =
+          0.00055 * (this.isPlaying ? Math.min(Math.pow(Math.abs(this.timeScale), 0.35), 14) : 0);
+        this.cloudOffset = (this.cloudOffset + dtSec * cloudSpeed) % 1.0;
+      }
 
       const effectiveDisp = this.layers.terrainRelief ? this.layers.displacementScale : 0;
       const dynamicCloudRadius = Math.max(CLOUD_RADIUS, 1.0055 + effectiveDisp);
@@ -433,6 +558,7 @@ export class EarthEngine {
         u.uCloudRadius.value = dynamicCloudRadius;
         u.uCloudsEnabled.value = this.layers.clouds ? 1 : 0;
         u.uCloudShadowsEnabled.value = this.layers.clouds && this.layers.cloudShadows ? 1 : 0;
+        u.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
         u.uCityLightsEnabled.value = this.layers.cityLights ? 1 : 0;
         u.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
         u.uTerrainRelief.value = this.layers.terrainRelief ? 1 : 0;
@@ -449,6 +575,7 @@ export class EarthEngine {
           this.cloudMaterial.uniforms.uCloudOffset.value = this.cloudOffset;
           this.cloudMaterial.uniforms.uTime.value = this.elapsedSec;
           this.cloudMaterial.uniforms.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
+          this.cloudMaterial.uniforms.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
         }
       }
 
@@ -460,8 +587,14 @@ export class EarthEngine {
         }
       }
 
-      // Update Polar Auroras
-      this.auroraLayer?.update(this.elapsedSec, this.tmpSunWorld, this.layers.auroras);
+      // Update Polar Auroras (live NOAA SWPC OVATION or procedural dipole fallback)
+      this.auroraLayer?.update(
+        this.elapsedSec,
+        this.tmpSunWorld,
+        this.layers.auroras,
+        this.layers.liveAurora,
+        this.kpIndex,
+      );
 
       // Update Moon
       this.moonSystem?.update(
@@ -533,6 +666,7 @@ export class EarthEngine {
       daylightPhase: solar.daylightPhase,
       nearestLocation,
       matchedLocation,
+      auroraProbPct: sampleOvationProbability(this.ovationGrid, lat, lon),
     };
     this.currentInspection = inspection;
     return inspection;
@@ -562,6 +696,13 @@ export class EarthEngine {
       followingSatelliteId: this.followingSatelliteId,
       inspection,
       tleSyncStatus: this.tleSyncStatus,
+      cloudSyncStatus: this.cloudSyncStatus,
+      cloudSourceLabel: this.cloudSourceLabel,
+      auroraSyncStatus: this.auroraSyncStatus,
+      kpIndex: this.kpIndex,
+      geomagneticScale: this.geomagneticScale,
+      auroraMaxProb: this.auroraMaxProb,
+      auroraObservationIso: this.auroraObservationIso,
     });
   }
 
@@ -640,7 +781,20 @@ export class EarthEngine {
   // --- Public Imperative Controls called by React HUD ---
 
   public updateLayers(patch: Partial<LayerSettings>): void {
+    const cloudModeChanged =
+      patch.liveClouds !== undefined && patch.liveClouds !== this.layers.liveClouds;
+    const auroraModeChanged =
+      patch.liveAurora !== undefined && patch.liveAurora !== this.layers.liveAurora;
     this.layers = { ...this.layers, ...patch };
+    if (cloudModeChanged) {
+      this.applyActiveCloudTexture();
+      if (this.layers.liveClouds && !this.liveCloudTexture && this.cloudSyncStatus !== 'syncing') {
+        void this.syncLiveClouds();
+      }
+    }
+    if (auroraModeChanged && this.layers.liveAurora && !this.ovationGrid && this.auroraSyncStatus !== 'syncing') {
+      void this.syncLiveSpaceWeather();
+    }
     this.emitTelemetryNow();
   }
 
@@ -777,9 +931,18 @@ export class EarthEngine {
       case 'aurora': {
         this.followingSatelliteId = null;
         this.cameraController.setFollowMode(false);
-        // Frame North Geomagnetic Aurora Oval on the night hemisphere
-        const nightLon = astro.subsolarLon + 165;
-        const dir = this.latLonToWorldDirection(66, nightLon);
+        this.layers.auroras = true;
+        // Frame the active night-side northern NOAA OVATION hotspot when live data is ready
+        let targetLat = 66;
+        let targetLon = astro.subsolarLon + 165;
+        if (this.layers.liveAurora && this.ovationGrid && this.ovationGrid.maxProb >= 3) {
+          const hot = findNightsideNorthAuroraTarget(this.ovationGrid, astro.subsolarLon);
+          if (hot.prob > 0) {
+            targetLat = THREE.MathUtils.clamp(hot.lat, 58, 72);
+            targetLon = hot.lon;
+          }
+        }
+        const dir = this.latLonToWorldDirection(targetLat, targetLon);
         this.cameraController.flyToDirection(dir, 2.08);
         break;
       }
@@ -843,6 +1006,9 @@ export class EarthEngine {
     this.disposed = true;
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     if (this.frameTimerId !== null) window.clearTimeout(this.frameTimerId);
+    if (this.bootSyncTimerId !== null) window.clearTimeout(this.bootSyncTimerId);
+    if (this.spaceWeatherTimerId !== null) window.clearInterval(this.spaceWeatherTimerId);
+    if (this.liveCloudTimerId !== null) window.clearInterval(this.liveCloudTimerId);
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
@@ -859,6 +1025,10 @@ export class EarthEngine {
     this.starfield?.dispose();
     this.sunSystem?.dispose();
     this.moonSystem?.dispose();
+    if (this.liveCloudTexture) {
+      this.liveCloudTexture.dispose();
+      this.liveCloudTexture = null;
+    }
     if (this.textures) this.disposeTextures(this.textures);
 
     this.cameraController.dispose();

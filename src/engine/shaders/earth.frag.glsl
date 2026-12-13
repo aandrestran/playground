@@ -17,6 +17,7 @@ uniform float uCloudOffset;
 uniform float uCloudRadius;
 uniform float uCloudsEnabled;
 uniform float uCloudShadowsEnabled;
+uniform float uIsLiveClouds;
 uniform float uCityLightsEnabled;
 uniform float uAtmosphereEnabled;
 uniform float uTerrainRelief;
@@ -88,6 +89,16 @@ vec3 srgbToLinear(vec3 c) {
   return mix(safe / 12.92, pow((safe + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), safe));
 }
 
+float calibrateCloudDensity(float rawDensity, float absSinLat, float isLive) {
+  float staticDensity = smoothstep(0.20, 0.85, rawDensity);
+  float polarFactor = smoothstep(0.74, 0.96, absSinLat);
+  float lowCut = mix(0.28, 0.62, polarFactor);
+  float liveBase = smoothstep(lowCut, 0.96, rawDensity);
+  float liveShaped = liveBase > 0.0 ? pow(liveBase, 1.38) : 0.0;
+  float liveDensity = liveShaped * mix(1.0, 0.42, polarFactor);
+  return mix(staticDensity, liveDensity, isLive);
+}
+
 void main() {
   vec3 P = normalize(vLocalDir);
   vec3 Ngeom = normalize(vWorldNormal);
@@ -139,7 +150,7 @@ void main() {
   float overheadCloud = 0.0;
   if (uCloudsEnabled > 0.5) {
     vec2 cloudUv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
-    overheadCloud = texture2D(uCloudsMap, cloudUv).r;
+    overheadCloud = calibrateCloudDensity(texture2D(uCloudsMap, cloudUv).r, abs(P.y), uIsLiveClouds);
 
     if (uCloudShadowsEnabled > 0.5 && NdotLgeom > -0.05) {
       vec3 sunLocal = normalize(uSunDirLocal);
@@ -151,10 +162,11 @@ void main() {
       vec2 shadowUv = dirToEquirectUv(cloudHitDir);
       shadowUv.x = fract(shadowUv.x + uCloudOffset);
 
-      // Soft 3-tap cloud shadow blur using meteorological cutoff so thin haze never darkens clear skies
-      float s0 = smoothstep(0.20, 0.85, texture2D(uCloudsMap, shadowUv).r);
-      float s1 = smoothstep(0.20, 0.85, texture2D(uCloudsMap, vec2(fract(shadowUv.x + 0.0005), clamp(shadowUv.y + 0.0004, 0.001, 0.999))).r);
-      float s2 = smoothstep(0.20, 0.85, texture2D(uCloudsMap, vec2(fract(shadowUv.x - 0.0005), clamp(shadowUv.y - 0.0004, 0.001, 0.999))).r);
+      // Soft 3-tap cloud shadow blur calibrated to match both 8K NASA and live EUMETSAT IR clouds
+      float hitAbsLat = abs(cloudHitDir.y);
+      float s0 = calibrateCloudDensity(texture2D(uCloudsMap, shadowUv).r, hitAbsLat, uIsLiveClouds);
+      float s1 = calibrateCloudDensity(texture2D(uCloudsMap, vec2(fract(shadowUv.x + 0.0005), clamp(shadowUv.y + 0.0004, 0.001, 0.999))).r, hitAbsLat, uIsLiveClouds);
+      float s2 = calibrateCloudDensity(texture2D(uCloudsMap, vec2(fract(shadowUv.x - 0.0005), clamp(shadowUv.y - 0.0004, 0.001, 0.999))).r, hitAbsLat, uIsLiveClouds);
       float shadowDensity = (s0 * 0.5 + s1 * 0.25 + s2 * 0.25);
       float shadowFade = smoothstep(-0.02, 0.14, NdotLgeom);
       cloudShadow = 1.0 - shadowDensity * 0.48 * shadowFade;
@@ -222,7 +234,7 @@ void main() {
     float cityRamp = smoothstep(0.002, 0.55, cityIntensity);
     float cityShape = cityRamp > 0.0 ? pow(cityRamp, 0.72) : 0.0;
     vec3 cityTint = mix(vec3(1.0, 0.54, 0.16), vec3(1.0, 0.88, 0.64), smoothstep(0.04, 0.42, cityIntensity));
-    float cloudAtten = mix(1.0, 1.0 - smoothstep(0.32, 0.90, overheadCloud) * 0.48, uCloudsEnabled);
+    float cloudAtten = mix(1.0, 1.0 - smoothstep(0.18, 0.86, overheadCloud) * 0.46, uCloudsEnabled);
     // HDR peak pushes megacity cores > 1.0 so UnrealBloomPass renders natural warm halos on hardware GPUs
     cityEmission = cityTint * (cityShape * 2.35 + cityIntensity * 1.95) * nightMask * cloudAtten;
   }

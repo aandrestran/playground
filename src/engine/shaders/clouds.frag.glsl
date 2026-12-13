@@ -6,11 +6,27 @@ uniform vec3 uSunDirLocal;
 uniform float uCloudOffset;
 uniform float uTime;
 uniform float uAtmosphereEnabled;
+uniform float uIsLiveClouds;
 
 varying vec2 vUv;
 varying vec3 vLocalDir;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
+
+float calibrateCloudDensity(float rawDensity, float absSinLat, float isLive) {
+  // Static 8K NASA visible-light mosaic: clean thin-haze cutoff
+  float staticDensity = smoothstep(0.18, 0.88, rawDensity);
+
+  // Live EUMETSAT thermal IR composite: cold polar ice & winter ground read bright white in IR.
+  // Smoothly raise the high-latitude floor & attenuate uniform polar IR bias while keeping real storm systems crisp.
+  float polarFactor = smoothstep(0.74, 0.96, absSinLat);
+  float lowCut = mix(0.28, 0.62, polarFactor);
+  float liveBase = smoothstep(lowCut, 0.96, rawDensity);
+  float liveShaped = liveBase > 0.0 ? pow(liveBase, 1.38) : 0.0;
+  float liveDensity = liveShaped * mix(1.0, 0.42, polarFactor);
+
+  return mix(staticDensity, liveDensity, isLive);
+}
 
 void main() {
   vec3 P = normalize(vLocalDir);
@@ -18,13 +34,12 @@ void main() {
   vec3 L = normalize(uSunDirWorld);
   vec3 V = normalize(cameraPosition - vWorldPos);
 
-  // Subtle zonal shear gives living atmospheric motion while keeping 8K swirls crisp
-  float shear = sin(vUv.y * 12.566 + uTime * 0.03) * 0.0007;
+  // Keep live satellite storms locked to exact real-world geography; gently animate static 8K NASA clouds
+  float shear = (1.0 - uIsLiveClouds) * sin(vUv.y * 12.566 + uTime * 0.03) * 0.0007;
   vec2 driftedUv = vec2(fract(vUv.x + uCloudOffset + shear), vUv.y);
 
   float rawDensity = texture2D(uCloudsMap, driftedUv).r;
-  // Filter thin global haze so real storm systems & cloud bands float over crisp visible continents and oceans
-  float density = smoothstep(0.18, 0.88, rawDensity);
+  float density = calibrateCloudDensity(rawDensity, abs(P.y), uIsLiveClouds);
   if (density < 0.01) discard;
 
   // Volumetric-feeling directional cloud self-shadowing along tangent projection of sun vector
@@ -35,13 +50,13 @@ void main() {
 
   vec3 sunLocal = normalize(uSunDirLocal);
   vec2 sunUvStep = vec2(dot(sunLocal, Tlocal), dot(sunLocal, Blocal)) * 0.0014;
-  float densityTowardSun = smoothstep(
-    0.18,
-    0.88,
+  float densityTowardSun = calibrateCloudDensity(
     texture2D(
       uCloudsMap,
       vec2(fract(driftedUv.x + sunUvStep.x), clamp(driftedUv.y + sunUvStep.y, 0.001, 0.999))
-    ).r
+    ).r,
+    abs(P.y),
+    uIsLiveClouds
   );
 
   float reliefShade = clamp(1.0 - (densityTowardSun - density) * 1.5, 0.62, 1.18);
@@ -66,7 +81,8 @@ void main() {
   // Keep daytime clouds crisp & wispy while making night clouds delicate so Black Marble cities blaze cleanly below
   float invView = clamp(1.0 - NdotV, 0.0, 1.0);
   float limbBoost = mix(1.0, 1.14, invView > 0.0 ? pow(invView, 2.5) : 0.0);
-  float alpha = clamp(pow(max(density, 1e-5), 1.25) * 0.78 * limbBoost * mix(0.24, 1.0, dayLit + twilight * 0.45), 0.0, 0.88);
+  float shapedAlpha = density > 0.0 ? pow(density, 1.25) : 0.0;
+  float alpha = clamp(shapedAlpha * 0.80 * limbBoost * mix(0.24, 1.0, dayLit + twilight * 0.45), 0.0, 0.88);
 
   vec3 color = dayColor + sunsetTint + nightCloud + silverLining;
   gl_FragColor = vec4(color, alpha);

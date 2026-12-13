@@ -147,6 +147,12 @@ export function InspectorCard({
         </div>
       </div>
 
+      {Math.abs(inspection.lat) >= 40 && inspection.auroraProbPct !== null && (
+        <div className="inspector-sub mono">
+          NOAA OVATION Aurora Chance: {inspection.auroraProbPct}%
+        </div>
+      )}
+
       {!inspection.matchedLocation && (
         <div className="inspector-sub mono">
           Nearest: {inspection.nearestLocation.location.name} (

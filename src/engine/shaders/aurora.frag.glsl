@@ -1,10 +1,17 @@
 precision highp float;
 
+#define PI 3.14159265359
+#define TWO_PI 6.28318530718
+
 uniform float uTime;
 uniform vec3 uSunDirWorld;
 uniform float uIntensity;
+uniform sampler2D uOvationMap;
+uniform float uUseLiveOvation;
+uniform float uKpIndex;
 
 varying vec2 vUv;
+varying vec3 vLocalDir;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying float vCurtainPhase;
@@ -37,9 +44,17 @@ float fbm(vec2 p) {
   return v;
 }
 
+vec2 dirToOvationUv(vec3 d) {
+  float lon = atan(-d.z, d.x);
+  float lat = asin(clamp(d.y, -1.0, 1.0));
+  float u = fract(lon / TWO_PI + 0.5 + 0.5 / 360.0);
+  float v = (lat / PI + 0.5) * (180.0 / 181.0) + 0.5 / 181.0;
+  return vec2(u, clamp(v, 0.002, 0.998));
+}
+
 void main() {
   // Seamless periodic angle along the oval ring
-  float angle = vUv.x * 6.28318530718;
+  float angle = vUv.x * TWO_PI;
   vec2 ringCoord = vec2(cos(angle), sin(angle));
 
   // Fine vertical magnetic field-line rays drifting slowly around the oval
@@ -49,6 +64,19 @@ void main() {
 
   float rayBase = clamp(rays1 * 0.65 + rays2 * 0.55, 0.0, 1.0);
   float rayPattern = (rayBase > 0.0 ? pow(rayBase, 1.35) : 0.0) * (0.28 + 0.72 * patches);
+
+  // Live NOAA SWPC OVATION probability modulation
+  float liveGain = 1.0;
+  float stormRedBoost = 0.0;
+  if (uUseLiveOvation > 0.5) {
+    vec2 ovUv = dirToOvationUv(normalize(vLocalDir));
+    float prob = texture2D(uOvationMap, ovUv).r;
+    float ovationMask = smoothstep(0.012, 0.048, prob);
+    float ovationLog = log(1.0 + prob * 45.0) / log(46.0);
+    float kpBoost = clamp(0.85 + uKpIndex * 0.14, 0.85, 1.95);
+    liveGain = ovationMask * mix(ovationLog, prob, 0.18) * kpBoost * 1.65;
+    stormRedBoost = smoothstep(0.25, 0.75, prob) * 0.65;
+  }
 
   // Vertical altitude emission profile: sharp lower green cutoff -> shimmering upper crimson/violet
   float h = vUv.y;
@@ -60,24 +88,24 @@ void main() {
   // Authentic emission spectrum: 557.7 nm atomic oxygen emerald -> 630.0 nm upper crimson/magenta
   vec3 oxygenGreen = vec3(0.12, 1.15, 0.52);
   vec3 tealMid = vec3(0.08, 0.92, 0.78);
-  vec3 crimsonTop = vec3(0.92, 0.18, 0.48);
+  vec3 crimsonTop = vec3(0.95, 0.18, 0.50) * (1.0 + stormRedBoost);
   vec3 nitrogenViolet = vec3(0.38, 0.28, 1.0);
 
   vec3 spectral = mix(oxygenGreen, tealMid, smoothstep(0.14, 0.46, h));
-  spectral = mix(spectral, crimsonTop, smoothstep(0.48, 0.84, h));
+  spectral = mix(spectral, crimsonTop, smoothstep(0.45 - stormRedBoost * 0.12, 0.82, h));
   spectral += nitrogenViolet * smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.12, 0.25, h)) * 0.5;
 
   // Auroras glow intensely in polar night and vanish in direct sunlight
   vec3 N = normalize(vWorldNormal);
   vec3 L = normalize(uSunDirWorld);
   float NdotL = dot(N, L);
-  float nightVisibility = smoothstep(0.08, -0.18, NdotL);
+  float nightVisibility = smoothstep(0.10, -0.16, NdotL);
 
-  // Soften harsh edge-on views slightly while keeping oblique curtains rich
+  // Vertical curtains soar vividly at oblique/limb angles and gently soften when viewed edge-on from straight above
   vec3 V = normalize(cameraPosition - vWorldPos);
-  float viewFade = 0.55 + 0.45 * abs(dot(N, V));
+  float viewFade = mix(0.24, 1.0, smoothstep(0.95, 0.42, abs(dot(N, V))));
 
-  float alpha = clamp(rayPattern * verticalEnvelope * nightVisibility * viewFade * uIntensity, 0.0, 1.0);
+  float alpha = clamp(rayPattern * verticalEnvelope * nightVisibility * viewFade * uIntensity * liveGain, 0.0, 1.0);
   if (alpha < 0.005) discard;
 
   // Push brightest curtain cores into HDR for subtle bloom

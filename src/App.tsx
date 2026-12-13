@@ -32,6 +32,13 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   followingSatelliteId: null,
   inspection: null,
   tleSyncStatus: 'syncing',
+  cloudSyncStatus: 'syncing',
+  cloudSourceLabel: 'NASA 8K Mosaic',
+  auroraSyncStatus: 'syncing',
+  kpIndex: null,
+  geomagneticScale: 'Syncing',
+  auroraMaxProb: null,
+  auroraObservationIso: null,
 };
 
 const INITIAL_PROGRESS: LoadProgress = {
@@ -116,6 +123,8 @@ export function App() {
       setLayers((prev) => ({ ...prev, moon: true, trueMoonScale: false }));
     } else if (preset === 'iss') {
       setLayers((prev) => ({ ...prev, satellites: true }));
+    } else if (preset === 'aurora') {
+      setLayers((prev) => ({ ...prev, auroras: true }));
     }
     engineRef.current?.applyCameraPreset(preset);
   }, []);

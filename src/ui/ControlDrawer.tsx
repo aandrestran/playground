@@ -17,13 +17,25 @@ interface SwitchRowProps {
   sublabel: string;
   checked: boolean;
   onToggle: () => void;
+  nested?: boolean;
+  badge?: {
+    text: string;
+    isLive?: boolean;
+  };
 }
 
-function SwitchRow({ id, label, sublabel, checked, onToggle }: SwitchRowProps) {
+function SwitchRow({ id, label, sublabel, checked, onToggle, nested, badge }: SwitchRowProps) {
   return (
-    <div className="toggle-row">
+    <div className={`toggle-row${nested ? ' is-nested' : ''}`}>
       <div className="toggle-text">
-        <span className="toggle-title">{label}</span>
+        <span className="toggle-title-row">
+          <span className="toggle-title">{label}</span>
+          {badge && (
+            <span className={`status-badge status-badge-xs mono${badge.isLive ? ' is-live' : ''}`}>
+              {badge.text}
+            </span>
+          )}
+        </span>
         <span className="toggle-sub">{sublabel}</span>
       </div>
       <button
@@ -50,6 +62,32 @@ export function ControlDrawer({
   const toggle = (key: keyof LayerSettings) => {
     onUpdateLayers({ [key]: !layers[key] } as Partial<LayerSettings>);
   };
+
+  const cloudBadge = !layers.liveClouds
+    ? { text: '8K NASA', isLive: false }
+    : telemetry.cloudSyncStatus === 'live'
+      ? { text: 'LIVE', isLive: true }
+      : telemetry.cloudSyncStatus === 'syncing'
+        ? { text: 'SYNCING', isLive: false }
+        : { text: '8K FALLBACK', isLive: false };
+
+  const auroraBadge = !layers.liveAurora
+    ? { text: 'PROCEDURAL', isLive: false }
+    : telemetry.auroraSyncStatus === 'live'
+      ? { text: 'LIVE', isLive: true }
+      : telemetry.auroraSyncStatus === 'syncing'
+        ? { text: 'SYNCING', isLive: false }
+        : { text: 'FALLBACK', isLive: false };
+
+  const liveAuroraSub =
+    layers.liveAurora && telemetry.auroraSyncStatus === 'live'
+      ? `Kp ${telemetry.kpIndex !== null ? telemetry.kpIndex.toFixed(2) : '—'} · ${telemetry.geomagneticScale} · Peak ${telemetry.auroraMaxProb ?? 0}%`
+      : 'NOAA SWPC 5-min oval & Planetary Kp index';
+
+  const liveCloudSub =
+    layers.liveClouds && telemetry.cloudSyncStatus === 'live'
+      ? `${telemetry.cloudSourceLabel} · real-time weather`
+      : 'EUMETSAT 3h global feed vs 8K NASA mosaic';
 
   return (
     <aside id="control-drawer" className="control-drawer glass-panel hud-interactive" aria-label="Simulation controls">
@@ -99,11 +137,22 @@ export function ControlDrawer({
             />
             <SwitchRow
               id="toggle-clouds"
-              label="Animated Cloud Deck"
-              sublabel="8K drifting weather systems"
+              label="Global Cloud Deck"
+              sublabel={layers.liveClouds && telemetry.cloudSyncStatus === 'live' ? 'Live EUMETSAT weather satellite imagery' : '8K drifting weather systems'}
               checked={layers.clouds}
               onToggle={() => toggle('clouds')}
             />
+            {layers.clouds && (
+              <SwitchRow
+                id="toggle-live-clouds"
+                label="Live Satellite Clouds"
+                sublabel={liveCloudSub}
+                checked={layers.liveClouds}
+                onToggle={() => toggle('liveClouds')}
+                nested
+                badge={cloudBadge}
+              />
+            )}
             <SwitchRow
               id="toggle-cloud-shadows"
               label="Projected Cloud Shadows"
@@ -121,10 +170,21 @@ export function ControlDrawer({
             <SwitchRow
               id="toggle-auroras"
               label="Geomagnetic Polar Auroras"
-              sublabel="Animated night-side auroral oval curtains"
+              sublabel="Volumetric night-side auroral curtains"
               checked={layers.auroras}
               onToggle={() => toggle('auroras')}
             />
+            {layers.auroras && (
+              <SwitchRow
+                id="toggle-live-aurora"
+                label="Live NOAA OVATION"
+                sublabel={liveAuroraSub}
+                checked={layers.liveAurora}
+                onToggle={() => toggle('liveAurora')}
+                nested
+                badge={auroraBadge}
+              />
+            )}
             <SwitchRow
               id="toggle-terrain"
               label="3D Elevation Relief"
@@ -240,6 +300,45 @@ export function ControlDrawer({
 
         {tab === 'telemetry' && (
           <>
+            <span className="section-label">Live Feeds &amp; Space Weather</span>
+            <div className="metric-grid">
+              <div className="metric-cell">
+                <span className="metric-label">Planetary Kp</span>
+                <span id="telemetry-kp" className="metric-value mono">
+                  {telemetry.kpIndex !== null
+                    ? `Kp ${telemetry.kpIndex.toFixed(2)} · ${telemetry.geomagneticScale}`
+                    : telemetry.geomagneticScale}
+                </span>
+              </div>
+              <div className="metric-cell">
+                <span className="metric-label">Aurora Peak</span>
+                <span id="telemetry-aurora" className="metric-value mono">
+                  {telemetry.auroraMaxProb !== null
+                    ? `${telemetry.auroraMaxProb}% · OVATION`
+                    : telemetry.auroraSyncStatus === 'syncing'
+                      ? 'Syncing…'
+                      : 'Procedural'}
+                </span>
+              </div>
+              <div className="metric-cell">
+                <span className="metric-label">Cloud Feed</span>
+                <span id="telemetry-clouds" className="metric-value mono">
+                  {telemetry.cloudSourceLabel}
+                </span>
+              </div>
+              <div className="metric-cell">
+                <span className="metric-label">Orbit TLEs</span>
+                <span className="metric-value mono">
+                  {telemetry.tleSyncStatus === 'live'
+                    ? 'NORAD Live'
+                    : telemetry.tleSyncStatus === 'syncing'
+                      ? 'Syncing…'
+                      : 'Cached Epoch'}
+                </span>
+              </div>
+            </div>
+
+            <span className="section-label">Ephemeris &amp; Renderer</span>
             <div className="metric-grid">
               <div className="metric-cell">
                 <span className="metric-label">Frame Rate</span>
@@ -280,10 +379,13 @@ export function ControlDrawer({
             <span className="section-label">Scientific Data Sources</span>
             <div className="credits-block">
               <span>
-                Planetary maps derived from NASA Blue Marble &amp; Black Marble via Solar System Scope (CC BY 4.0).
+                Live global cloud cover from EUMETSAT near-real-time satellite composites (3h refresh); fallback 8K NASA Blue &amp; Black Marble (Solar System Scope, CC BY 4.0).
               </span>
               <span>
-                Global elevation &amp; bathymetry from GEBCO / NASA Visible Earth; Lunar maps from NASA SVS CGI Moon Kit (LRO/LOLA).
+                Live space-weather auroral ovals &amp; Planetary Kp index from NOAA Space Weather Prediction Center (OVATION Prime).
+              </span>
+              <span>
+                Elevation &amp; bathymetry from GEBCO / NASA Visible Earth; Lunar relief from NASA SVS CGI Moon Kit (LRO/LOLA).
               </span>
               <span>
                 Ephemeris powered by astronomy-engine (VSOP87/ELP2000) &amp; satellite.js (SGP4) with live NORAD TLE sync.

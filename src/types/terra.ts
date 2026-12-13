@@ -37,6 +37,7 @@ export interface SurfaceInspection {
     distanceKm: number;
   };
   matchedLocation?: GeoLocation;
+  auroraProbPct: number | null;
 }
 
 export interface SatelliteDefinition {
@@ -77,9 +78,11 @@ export interface SatelliteTelemetry {
 export interface LayerSettings {
   atmosphere: boolean;
   clouds: boolean;
+  liveClouds: boolean;
   cloudShadows: boolean;
   cityLights: boolean;
   auroras: boolean;
+  liveAurora: boolean;
   terrainRelief: boolean;
   displacementScale: number;
   landmarks: boolean;
@@ -96,6 +99,8 @@ export type CameraPresetId =
   | 'aurora'
   | 'himalayas'
   | 'earth-moon';
+
+export type LiveFeedStatus = 'syncing' | 'live' | 'cached';
 
 export interface TelemetrySnapshot {
   simulationDateMs: number;
@@ -115,7 +120,14 @@ export interface TelemetrySnapshot {
   selectedSatelliteId: number | null;
   followingSatelliteId: number | null;
   inspection: SurfaceInspection | null;
-  tleSyncStatus: 'syncing' | 'live' | 'cached';
+  tleSyncStatus: LiveFeedStatus;
+  cloudSyncStatus: LiveFeedStatus;
+  cloudSourceLabel: string;
+  auroraSyncStatus: LiveFeedStatus;
+  kpIndex: number | null;
+  geomagneticScale: string;
+  auroraMaxProb: number | null;
+  auroraObservationIso: string | null;
 }
 
 export interface LoadProgress {
