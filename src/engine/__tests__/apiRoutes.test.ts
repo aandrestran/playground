@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GET as getPlanetaryEvents } from '../../../api/planetary-events';
 import { GET as getWeather } from '../../../api/weather';
+import { fetchLivePlanetaryEvents } from '@/services/planetaryEventsService';
 import { fetchSurfaceWeather } from '@/services/weatherService';
 
 describe('Vercel API route handlers & client fallbacks', () => {
@@ -147,7 +148,7 @@ describe('Vercel API route handlers & client fallbacks', () => {
     expect(res5?.pressureHpa).toBe(1013);
   });
 
-  it('aggregates and compacts USGS + NASA EONET payloads in /api/planetary-events', async () => {
+  it('aggregates USGS + NASA EONET payloads and preserves null per feed on partial failures', async () => {
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
         new Response(
@@ -182,13 +183,66 @@ describe('Vercel API route handlers & client fallbacks', () => {
 
     const res = await getPlanetaryEvents();
     expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toContain('s-maxage=300');
     const json = (await res.json()) as {
-      earthquakes: { id: string; mag: number }[];
-      naturalEvents: { id: string; category: string }[];
+      earthquakes: { id: string; mag: number }[] | null;
+      naturalEvents: { id: string; category: string }[] | null;
     };
     expect(json.earthquakes).toHaveLength(1);
-    expect(json.earthquakes[0].mag).toBe(5.1);
+    expect(json.earthquakes![0].mag).toBe(5.1);
     expect(json.naturalEvents).toHaveLength(1);
-    expect(json.naturalEvents[0].category).toBe('severeStorms');
+    expect(json.naturalEvents![0].category).toBe('severeStorms');
+
+    vi.restoreAllMocks();
+
+    // Partial failure: USGS succeeds while EONET fails -> API returns naturalEvents: null & short cache TTL
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            features: [
+              {
+                id: 'eq2',
+                properties: { mag: 4.8, place: 'Aleutian Arc', time: 1700000000000, tsunami: 0, url: 'https://earthquake.usgs.gov/eq2' },
+                geometry: { type: 'Point', coordinates: [-175.0, 52.0, 35.0] },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response('service unavailable', { status: 503 }));
+
+    const partialRes = await getPlanetaryEvents();
+    expect(partialRes.status).toBe(200);
+    expect(partialRes.headers.get('cache-control')).toContain('s-maxage=30');
+    const partialJson = (await partialRes.json()) as {
+      earthquakes: unknown[] | null;
+      naturalEvents: unknown[] | null;
+    };
+    expect(partialJson.earthquakes).toHaveLength(1);
+    expect(partialJson.naturalEvents).toBeNull();
+
+    vi.restoreAllMocks();
+
+    // Client retries only the failed feed directly and leaves it null if direct also fails
+    const clientFetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            earthquakes: partialJson.earthquakes,
+            naturalEvents: null,
+            fetchedAtIso: '2026-12-14T01:00:00Z',
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(new Response('eonet down', { status: 503 }));
+
+    const clientBundle = await fetchLivePlanetaryEvents();
+    expect(clientFetch).toHaveBeenCalledTimes(2);
+    expect(clientBundle?.earthquakes).toHaveLength(1);
+    expect(clientBundle?.naturalEvents).toBeNull();
   });
 });

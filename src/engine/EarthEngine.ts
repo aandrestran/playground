@@ -483,10 +483,19 @@ export class EarthEngine {
     if (this.disposed || !this.planetaryEventsLayer) return;
 
     if (bundle) {
-      this.earthquakes = bundle.earthquakes;
-      this.naturalEvents = bundle.naturalEvents;
-      this.planetaryEventsLayer.setData(this.earthquakes, this.naturalEvents);
-      this.eventsSyncStatus = 'live';
+      let updated = false;
+      if (bundle.earthquakes !== null) {
+        this.earthquakes = bundle.earthquakes;
+        updated = true;
+      }
+      if (bundle.naturalEvents !== null) {
+        this.naturalEvents = bundle.naturalEvents;
+        updated = true;
+      }
+      if (updated) {
+        this.planetaryEventsLayer.setData(this.earthquakes, this.naturalEvents);
+        this.eventsSyncStatus = 'live';
+      }
     } else if (this.earthquakes.length === 0 && this.naturalEvents.length === 0) {
       this.eventsSyncStatus = 'cached';
     }

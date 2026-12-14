@@ -233,15 +233,18 @@ export async function GET(): Promise<Response> {
     );
   }
 
+  const isComplete = earthquakes !== null && naturalEvents !== null;
   return Response.json(
     {
-      earthquakes: earthquakes ?? [],
-      naturalEvents: naturalEvents ?? [],
+      earthquakes,
+      naturalEvents,
       fetchedAtIso: new Date().toISOString(),
     },
     {
       headers: {
-        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+        'Cache-Control': isComplete
+          ? 'public, s-maxage=300, stale-while-revalidate=600'
+          : 'public, s-maxage=30, stale-while-revalidate=60',
       },
     },
   );

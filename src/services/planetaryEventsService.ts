@@ -10,8 +10,8 @@ const REQUEST_TIMEOUT_MS = 12000;
 export type MagnitudeTier = 'minor' | 'moderate' | 'strong';
 
 export interface LivePlanetaryEventsBundle {
-  earthquakes: LiveEarthquake[];
-  naturalEvents: LiveNaturalEvent[];
+  earthquakes: LiveEarthquake[] | null;
+  naturalEvents: LiveNaturalEvent[] | null;
   fetchedAtIso: string;
 }
 
@@ -180,7 +180,7 @@ export function parseEonetEvents(payload: unknown): LiveNaturalEvent[] | null {
 
 async function fetchJson(url: string): Promise<unknown | null> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const res = await fetch(url, { signal: controller.signal, mode: 'cors' });
     if (!res.ok) return null;
@@ -188,38 +188,68 @@ async function fetchJson(url: string): Promise<unknown | null> {
   } catch {
     return null;
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 
-function isNormalizedBundle(raw: unknown): raw is LivePlanetaryEventsBundle {
-  if (!raw || typeof raw !== 'object') return false;
+function extractProxyFeeds(
+  raw: unknown,
+): { earthquakes: LiveEarthquake[] | null; naturalEvents: LiveNaturalEvent[] | null; fetchedAtIso?: string } | null {
+  if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
-  return Array.isArray(obj.earthquakes) && Array.isArray(obj.naturalEvents);
+  const hasQuakesKey = 'earthquakes' in obj;
+  const hasNaturalKey = 'naturalEvents' in obj;
+  if (!hasQuakesKey && !hasNaturalKey) return null;
+
+  const earthquakes = Array.isArray(obj.earthquakes) ? (obj.earthquakes as LiveEarthquake[]) : null;
+  const naturalEvents = Array.isArray(obj.naturalEvents)
+    ? (obj.naturalEvents as LiveNaturalEvent[])
+    : null;
+  if (earthquakes === null && naturalEvents === null) return null;
+
+  return {
+    earthquakes,
+    naturalEvents,
+    fetchedAtIso: typeof obj.fetchedAtIso === 'string' ? obj.fetchedAtIso : undefined,
+  };
 }
 
 /**
  * Fetches live USGS earthquakes and NASA EONET natural events.
- * Prefers the edge-cached same-origin /api/planetary-events endpoint with direct CORS fallback.
+ * Prefers the edge-cached same-origin /api/planetary-events endpoint and retries any missing
+ * feed individually against direct CORS upstream endpoints without clobbering failed feeds as [].
  */
 export async function fetchLivePlanetaryEvents(): Promise<LivePlanetaryEventsBundle | null> {
-  const proxy = await fetchJson(SAME_ORIGIN_EVENTS_URL);
-  if (isNormalizedBundle(proxy)) {
-    return proxy;
+  const proxyRaw = await fetchJson(SAME_ORIGIN_EVENTS_URL);
+  const proxy = extractProxyFeeds(proxyRaw);
+
+  let earthquakes: LiveEarthquake[] | null = proxy?.earthquakes ?? null;
+  let naturalEvents: LiveNaturalEvent[] | null = proxy?.naturalEvents ?? null;
+
+  if (earthquakes !== null && naturalEvents !== null) {
+    return {
+      earthquakes,
+      naturalEvents,
+      fetchedAtIso: proxy?.fetchedAtIso ?? new Date().toISOString(),
+    };
   }
 
   const [usgsRaw, eonetRaw] = await Promise.all([
-    fetchJson(USGS_DIRECT_URL),
-    fetchJson(EONET_DIRECT_URL),
+    earthquakes === null ? fetchJson(USGS_DIRECT_URL) : Promise.resolve(null),
+    naturalEvents === null ? fetchJson(EONET_DIRECT_URL) : Promise.resolve(null),
   ]);
 
-  const earthquakes = parseUsgsGeoJson(usgsRaw);
-  const naturalEvents = parseEonetEvents(eonetRaw);
+  if (earthquakes === null) {
+    earthquakes = parseUsgsGeoJson(usgsRaw);
+  }
+  if (naturalEvents === null) {
+    naturalEvents = parseEonetEvents(eonetRaw);
+  }
 
-  if (!earthquakes && !naturalEvents) return null;
+  if (earthquakes === null && naturalEvents === null) return null;
   return {
-    earthquakes: earthquakes ?? [],
-    naturalEvents: naturalEvents ?? [],
+    earthquakes,
+    naturalEvents,
     fetchedAtIso: new Date().toISOString(),
   };
 }

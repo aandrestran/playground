@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   computeChaseCameraPosition,
+  slerpUnitDirections,
   stepCollisionSafeChaseAcquisition,
 } from '@/engine/CameraController';
 import { LandmarkLayer } from '@/engine/LandmarkLayer';
@@ -36,6 +37,12 @@ describe('camera chase acquisition, displaced terrain picking & landmark alignme
 
     const desired = computeChaseCameraPosition(pausedSatellite);
     expect(cameraPos.distanceTo(desired)).toBeLessThan(0.001);
+
+    // Near-antipodal fly-to (0°, 0°) -> (0°, 179.5°) must land on exact requested destination at t=1
+    const from = latLonToVector3(0, 0, 1.0).normalize();
+    const to = latLonToVector3(0, 179.5, 1.0).normalize();
+    const end = slerpUnitDirections(from, to, 1.0);
+    expect(end.distanceTo(to)).toBeLessThan(1e-5);
   });
 
   it('intersects raised terrain extending past the unit-sphere silhouette and oblique mountain slopes', () => {

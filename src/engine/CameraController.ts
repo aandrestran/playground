@@ -28,28 +28,25 @@ export function slerpUnitDirections(
   const dot = THREE.MathUtils.clamp(from.dot(to), -1, 1);
   const omega = Math.acos(dot);
 
-  if (omega < 0.001) {
+  if (omega < 1e-5) {
     return out.copy(to).normalize();
   }
 
-  if (Math.abs(Math.PI - omega) < 0.01) {
-    const ortho = new THREE.Vector3(0, 1, 0);
-    if (Math.abs(from.dot(ortho)) > 0.9) ortho.set(1, 0, 0);
-    ortho.crossVectors(from, ortho).normalize();
-    return out
-      .copy(from)
-      .multiplyScalar(Math.cos(t * Math.PI))
-      .addScaledVector(ortho, Math.sin(t * Math.PI))
-      .normalize();
+  // Orthonormal tangent inside the exact (from, to) plane; only pick an arbitrary
+  // detour axis when vectors are genuinely collinear/antipodal (|to - (from·to)from| < 1e-6).
+  const tangent = to.clone().addScaledVector(from, -dot);
+  if (tangent.lengthSq() < 1e-12) {
+    const ref = Math.abs(from.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    tangent.crossVectors(from, ref).normalize();
+  } else {
+    tangent.normalize();
   }
 
-  const sinOmega = Math.sin(omega);
-  const w1 = Math.sin((1 - t) * omega) / sinOmega;
-  const w2 = Math.sin(t * omega) / sinOmega;
+  const angle = t * omega;
   return out
     .copy(from)
-    .multiplyScalar(w1)
-    .addScaledVector(to, w2)
+    .multiplyScalar(Math.cos(angle))
+    .addScaledVector(tangent, Math.sin(angle))
     .normalize();
 }
 
