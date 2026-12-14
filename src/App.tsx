@@ -85,7 +85,12 @@ export function App() {
 
       if (e.key.toLowerCase() === 'h') {
         e.preventDefault();
-        setZenMode((z) => !z);
+        setZenMode((z) => {
+          if (!z && document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
+          return !z;
+        });
       } else if (e.code === 'Space') {
         e.preventDefault();
         engineRef.current?.setPlaying(!telemetry.isPlaying);
@@ -117,7 +122,7 @@ export function App() {
       setLayers((prev) => ({
         ...prev,
         terrainRelief: true,
-        displacementScale: Math.max(prev.displacementScale, 0.026),
+        displacementScale: Math.max(prev.displacementScale, 0.028),
       }));
     } else if (preset === 'earth-moon') {
       setLayers((prev) => ({ ...prev, moon: true, trueMoonScale: false }));
@@ -145,6 +150,13 @@ export function App() {
     return telemetry.satellites.find((s) => s.noradId === telemetry.selectedSatelliteId) ?? null;
   }, [telemetry.satellites, telemetry.selectedSatelliteId]);
 
+  const enterZenMode = useCallback(() => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setZenMode(true);
+  }, []);
+
   return (
     <main className="terra-shell">
       <div ref={canvasHostRef} id="terra-canvas-host" className="terra-canvas-host" />
@@ -162,7 +174,7 @@ export function App() {
         </button>
       )}
 
-      <div className={`hud-layer${zenMode ? ' is-zen' : ''}`} aria-hidden={zenMode}>
+      <div className={`hud-layer${zenMode ? ' is-zen' : ''}`} aria-hidden={zenMode} inert={zenMode}>
         <TopBar
           simulationDateMs={telemetry.simulationDateMs}
           subsolarLat={telemetry.subsolarLat}
@@ -173,7 +185,7 @@ export function App() {
           onSelectLocation={handleSelectLocation}
           onSelectSatellite={(id) => handleSelectSatellite(id, false)}
           onToggleDrawer={() => setDrawerOpen((o) => !o)}
-          onEnterZenMode={() => setZenMode(true)}
+          onEnterZenMode={enterZenMode}
         />
 
         {drawerOpen && (

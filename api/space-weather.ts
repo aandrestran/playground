@@ -34,9 +34,11 @@ function compactOvationPayload(raw: unknown): CompactOvationPayload | null {
   for (let i = 0; i < coords.length; i++) {
     const pt = coords[i];
     if (!Array.isArray(pt) || pt.length < 3) continue;
+    const lon = Number(pt[0]);
+    const lat = Number(pt[1]);
     const prob = Number(pt[2]);
-    if (Number.isFinite(prob) && prob > 0) {
-      activeCoords.push([Number(pt[0]), Number(pt[1]), Math.round(prob)]);
+    if (Number.isFinite(lon) && Number.isFinite(lat) && Number.isFinite(prob) && prob > 0) {
+      activeCoords.push([lon, lat, Math.round(prob)]);
     }
   }
 

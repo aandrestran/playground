@@ -274,6 +274,7 @@ export class SatelliteSystem {
     sunDirectionEq: THREE.Vector3,
     cameraDistance: number,
     visible: boolean,
+    footprintClearanceRadius = 1.006,
   ): void {
     this.group.visible = visible;
     if (!visible) return;
@@ -338,15 +339,16 @@ export class SatelliteSystem {
       this.nadirLine.visible = true;
       this.footprintRing.visible = true;
 
-      this.tmpVec.copy(selectedState.positionEq).normalize().multiplyScalar(1.006);
+      this.tmpVec.copy(selectedState.positionEq).normalize();
+      this.tmpFootPos.copy(this.tmpVec).multiplyScalar(footprintClearanceRadius);
       const attr = this.nadirLine.geometry.getAttribute('position') as THREE.BufferAttribute;
       attr.setXYZ(0, selectedState.positionEq.x, selectedState.positionEq.y, selectedState.positionEq.z);
-      attr.setXYZ(1, this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
+      attr.setXYZ(1, this.tmpFootPos.x, this.tmpFootPos.y, this.tmpFootPos.z);
       attr.needsUpdate = true;
 
-      this.tmpFootPos.copy(this.tmpVec);
       this.footprintRing.position.copy(this.tmpFootPos);
-      this.footprintRing.lookAt(this.tmpFootPos.clone().multiplyScalar(2));
+      // Pure local-space orientation so ring stays tangent to Earth under the 23.44° axial tilt group
+      this.footprintRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.tmpVec);
       const fpScale = THREE.MathUtils.clamp(selectedState.telemetry.altitudeKm / 420, 0.8, 3.2);
       this.footprintRing.scale.setScalar(fpScale);
     } else {
@@ -356,20 +358,27 @@ export class SatelliteSystem {
   }
 
   public dispose(): void {
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
     for (const state of this.sats.values()) {
-      state.orbitLine.geometry.dispose();
-      (state.orbitLine.material as THREE.Material).dispose();
+      disposedGeos.add(state.orbitLine.geometry);
+      disposedMats.add(state.orbitLine.material as THREE.Material);
       state.markerGroup.traverse((child) => {
         if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
-          else child.material.dispose();
+          disposedGeos.add(child.geometry);
+          if (Array.isArray(child.material)) {
+            child.material.forEach((m) => disposedMats.add(m));
+          } else {
+            disposedMats.add(child.material);
+          }
         }
       });
     }
-    this.nadirLine.geometry.dispose();
-    (this.nadirLine.material as THREE.Material).dispose();
-    this.footprintRing.geometry.dispose();
-    (this.footprintRing.material as THREE.Material).dispose();
+    disposedGeos.add(this.nadirLine.geometry);
+    disposedMats.add(this.nadirLine.material as THREE.Material);
+    disposedGeos.add(this.footprintRing.geometry);
+    disposedMats.add(this.footprintRing.material as THREE.Material);
+    for (const geo of disposedGeos) geo.dispose();
+    for (const mat of disposedMats) mat.dispose();
   }
 }

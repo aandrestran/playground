@@ -27,9 +27,13 @@ const SUN_FRAG = /* glsl */ `
     float innerCorona = exp(-d * 6.8) * 1.15;
     float outerCorona = exp(-d * 2.8) * 0.34;
 
-    // Subtle optical diffraction rays & horizontal orbital lens glint
+    // Subtle optical diffraction rays & horizontal orbital lens glint (zero-safe integer power)
     float angle = atan(p.y, p.x);
-    float rays = pow(abs(cos(angle * 3.0 + 0.35)), 14.0) * exp(-d * 4.2) * 0.24;
+    float cRay = abs(cos(angle * 3.0 + 0.35));
+    float c2 = cRay * cRay;
+    float c4 = c2 * c2;
+    float c8 = c4 * c4;
+    float rays = (c8 * c4 * c2) * exp(-d * 4.2) * 0.24;
     float anamorphic = exp(-abs(p.y) * 26.0) * exp(-abs(p.x) * 2.4) * 0.42;
 
     vec3 coreColor = vec3(1.0, 0.98, 0.92) * disc * 3.2;
@@ -58,6 +62,7 @@ export class SunSystem {
   private readonly sunWorldPos = new THREE.Vector3();
   private readonly toSun = new THREE.Vector3();
   private readonly toEarth = new THREE.Vector3();
+  private readonly parentWorldQuat = new THREE.Quaternion();
 
   constructor() {
     this.group.name = 'SunSystem';
@@ -87,7 +92,9 @@ export class SunSystem {
     elapsedSec: number,
   ): void {
     this.spriteMesh.position.copy(sunDirectionEq).multiplyScalar(this.sunDistance);
-    this.spriteMesh.quaternion.copy(camera.quaternion);
+    // Compensate for eclipticTiltGroup rotation so solar billboard & lens flare stay perfectly screen-aligned
+    this.group.getWorldQuaternion(this.parentWorldQuat).invert();
+    this.spriteMesh.quaternion.copy(this.parentWorldQuat).multiply(camera.quaternion);
     this.material.uniforms.uTime.value = elapsedSec;
 
     // Analytic Earth-sphere eclipse occlusion from camera perspective

@@ -10,10 +10,17 @@ const CATEGORY_COLORS: Record<LocationCategory, THREE.Color> = {
   spaceport: new THREE.Color('#38bdf8'),
 };
 
+const LOCAL_Z = new THREE.Vector3(0, 0, 1);
+const MARKER_SURFACE_CLEARANCE = 0.0048;
+const PIN_SURFACE_CLEARANCE = 0.0025;
+
+type LandHeightSampler = (latDeg: number, lonDeg: number) => number;
+
 export class LandmarkLayer {
   public readonly group = new THREE.Group();
   public readonly markerMeshes: THREE.Mesh[] = [];
   private readonly markerByMesh = new Map<THREE.Object3D, GeoLocation>();
+  private readonly markerEntries: { mesh: THREE.Mesh; loc: GeoLocation }[] = [];
 
   // Precision animated target reticle for inspected/selected coordinates
   private readonly pinGroup = new THREE.Group();
@@ -22,9 +29,15 @@ export class LandmarkLayer {
   private readonly coreDot: THREE.Mesh;
   private readonly stalkLine: THREE.Line;
   private pinVisible = false;
+  private pinCoords: { lat: number; lon: number } | null = null;
+
+  private terrainRelief = true;
+  private displacementScale = 0.018;
+  private sampleShapedLandHeight: LandHeightSampler = () => 0;
 
   private readonly sharedDotGeo: THREE.SphereGeometry;
   private readonly sharedMats: THREE.MeshBasicMaterial[] = [];
+  private readonly tmpOutward = new THREE.Vector3();
 
   constructor() {
     this.group.name = 'LandmarkLayer';
@@ -44,14 +57,15 @@ export class LandmarkLayer {
     for (const loc of GLOBAL_LOCATIONS) {
       const mat = matCache.get(loc.category)!;
       const mesh = new THREE.Mesh(this.sharedDotGeo, mat);
-      latLonToVector3(loc.lat, loc.lon, 1.0055, mesh.position);
+      latLonToVector3(loc.lat, loc.lon, 1.0 + MARKER_SURFACE_CLEARANCE, mesh.position);
       mesh.userData = { locationId: loc.id };
       this.markerByMesh.set(mesh, loc);
       this.markerMeshes.push(mesh);
+      this.markerEntries.push({ mesh, loc });
       this.group.add(mesh);
     }
 
-    // Build precision animated inspection reticle pin (aligned along +Z, oriented by lookAt)
+    // Build precision animated inspection reticle pin (local +Z points radially outward from Earth)
     const outerGeo = new THREE.RingGeometry(0.011, 0.0145, 40);
     const outerMat = new THREE.MeshBasicMaterial({
       color: '#f59e0b',
@@ -93,6 +107,45 @@ export class LandmarkLayer {
     this.group.add(this.pinGroup);
   }
 
+  private getSurfaceRadius(latDeg: number, lonDeg: number): number {
+    if (!this.terrainRelief || this.displacementScale <= 0) {
+      return 1.0;
+    }
+    return 1.0 + this.sampleShapedLandHeight(latDeg, lonDeg) * this.displacementScale;
+  }
+
+  private positionPinAt(latDeg: number, lonDeg: number): void {
+    const radius = this.getSurfaceRadius(latDeg, lonDeg) + PIN_SURFACE_CLEARANCE;
+    latLonToVector3(latDeg, lonDeg, 1.0, this.tmpOutward).normalize();
+    this.pinGroup.position.copy(this.tmpOutward).multiplyScalar(radius);
+    // Orient entirely in Earth-local space so pin stays flush with the surface regardless of sidereal spin or axial tilt
+    this.pinGroup.quaternion.setFromUnitVectors(LOCAL_Z, this.tmpOutward);
+  }
+
+  /**
+   * Synchronizes landmark beacon and inspection pin altitudes with current 3D terrain displacement settings.
+   */
+  public syncTerrainRelief(
+    terrainRelief: boolean,
+    displacementScale: number,
+    sampleShapedLandHeight?: LandHeightSampler,
+  ): void {
+    this.terrainRelief = terrainRelief;
+    this.displacementScale = displacementScale;
+    if (sampleShapedLandHeight) {
+      this.sampleShapedLandHeight = sampleShapedLandHeight;
+    }
+
+    for (const { mesh, loc } of this.markerEntries) {
+      const r = this.getSurfaceRadius(loc.lat, loc.lon) + MARKER_SURFACE_CLEARANCE;
+      latLonToVector3(loc.lat, loc.lon, r, mesh.position);
+    }
+
+    if (this.pinVisible && this.pinCoords) {
+      this.positionPinAt(this.pinCoords.lat, this.pinCoords.lon);
+    }
+  }
+
   public setLandmarksVisible(visible: boolean): void {
     for (const m of this.markerMeshes) {
       m.visible = visible;
@@ -100,9 +153,8 @@ export class LandmarkLayer {
   }
 
   public setPin(latDeg: number, lonDeg: number): void {
-    const pos = latLonToVector3(latDeg, lonDeg, 1.0075);
-    this.pinGroup.position.copy(pos);
-    this.pinGroup.lookAt(pos.clone().multiplyScalar(2));
+    this.pinCoords = { lat: latDeg, lon: lonDeg };
+    this.positionPinAt(latDeg, lonDeg);
     this.pinGroup.visible = true;
     this.pinVisible = true;
   }
@@ -110,6 +162,7 @@ export class LandmarkLayer {
   public clearPin(): void {
     this.pinGroup.visible = false;
     this.pinVisible = false;
+    this.pinCoords = null;
   }
 
   public getLocationFromObject(obj: THREE.Object3D): GeoLocation | undefined {

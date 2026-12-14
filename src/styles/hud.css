@@ -113,6 +113,12 @@
 
 .hud-layer.is-zen {
   opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.hud-layer.is-zen .hud-interactive {
+  pointer-events: none;
 }
 
 .hud-interactive {

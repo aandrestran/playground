@@ -15,10 +15,11 @@ export interface PlanetaryTextures {
     elevationM: number;
     isOcean: boolean;
   };
+  sampleShapedLandHeight: (latDeg: number, lonDeg: number) => number;
 }
 
 interface TextureSpec {
-  key: keyof Omit<PlanetaryTextures, 'sampleElevationMeters'>;
+  key: keyof Omit<PlanetaryTextures, 'sampleElevationMeters' | 'sampleShapedLandHeight'>;
   url: string;
   label: string;
   srgb: boolean;
@@ -37,7 +38,20 @@ const TEXTURE_SPECS: TextureSpec[] = [
   { key: 'moonNormal', url: '/textures/moon_normal_2k.webp', label: 'NASA LOLA Lunar Relief', srgb: false, wrapX: true },
 ];
 
-const SEA_LEVEL_NORM = 143 / 255;
+export const SEA_LEVEL_NORM = 143 / 255;
+
+/**
+ * Matches earth.vert.glsl radial elevation shaping verbatim so CPU picking and landmark anchoring
+ * align tightly with GPU-displaced terrain vertices.
+ */
+export function computeShapedLandHeight(rawElevNorm: number, seaLevelNorm = SEA_LEVEL_NORM): number {
+  const landHeight = THREE.MathUtils.clamp(
+    (rawElevNorm - seaLevelNorm) / (1 - seaLevelNorm),
+    0,
+    1,
+  );
+  return landHeight > 0 ? THREE.MathUtils.lerp(landHeight, Math.sqrt(landHeight), 0.28) : 0;
+}
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -85,10 +99,16 @@ function buildTextureFromImage(
   return tex;
 }
 
-function createSurfaceSampler(
+function createSurfaceSamplers(
   elevImg: HTMLImageElement,
   specImg: HTMLImageElement,
-): (latDeg: number, lonDeg: number) => { elevationM: number; isOcean: boolean } {
+): {
+  sampleElevationMeters: (latDeg: number, lonDeg: number) => {
+    elevationM: number;
+    isOcean: boolean;
+  };
+  sampleShapedLandHeight: (latDeg: number, lonDeg: number) => number;
+} {
   const w = 1024;
   const h = 512;
 
@@ -105,11 +125,33 @@ function createSurfaceSampler(
   const elevData = sampleCanvas(elevImg);
   const specData = sampleCanvas(specImg);
 
-  return (latDeg: number, lonDeg: number) => {
+  const sampleBilinearElevNorm = (latDeg: number, lonDeg: number): number => {
+    if (!elevData) return SEA_LEVEL_NORM;
+    const u = ((((lonDeg + 180) % 360) + 360) % 360) / 360;
+    const v = THREE.MathUtils.clamp((90 - latDeg) / 180, 0, 1);
+    const fx = u * w - 0.5;
+    const fy = v * (h - 1);
+    const x0 = ((Math.floor(fx) % w) + w) % w;
+    const x1 = (x0 + 1) % w;
+    const y0 = Math.min(h - 1, Math.max(0, Math.floor(fy)));
+    const y1 = Math.min(h - 1, y0 + 1);
+    const tx = fx - Math.floor(fx);
+    const ty = fy - Math.floor(fy);
+
+    const r00 = elevData[(y0 * w + x0) * 4] / 255;
+    const r10 = elevData[(y0 * w + x1) * 4] / 255;
+    const r01 = elevData[(y1 * w + x0) * 4] / 255;
+    const r11 = elevData[(y1 * w + x1) * 4] / 255;
+    const top = r00 + (r10 - r00) * tx;
+    const bot = r01 + (r11 - r01) * tx;
+    return top + (bot - top) * ty;
+  };
+
+  const sampleElevationMeters = (latDeg: number, lonDeg: number) => {
     if (!elevData || !specData) {
       return { elevationM: 0, isOcean: false };
     }
-    const u = ((lonDeg + 180) % 360 + 360) % 360 / 360;
+    const u = ((((lonDeg + 180) % 360) + 360) % 360) / 360;
     const v = THREE.MathUtils.clamp((90 - latDeg) / 180, 0, 1);
     const px = Math.min(w - 1, Math.max(0, Math.round(u * (w - 1))));
     const py = Math.min(h - 1, Math.max(0, Math.round(v * (h - 1))));
@@ -129,6 +171,13 @@ function createSurfaceSampler(
     if (!isOcean && elevationM < 0) elevationM = 0;
     return { elevationM: Math.round(elevationM), isOcean };
   };
+
+  const sampleShapedLandHeight = (latDeg: number, lonDeg: number): number => {
+    const elevNorm = sampleBilinearElevNorm(latDeg, lonDeg);
+    return computeShapedLandHeight(elevNorm);
+  };
+
+  return { sampleElevationMeters, sampleShapedLandHeight };
 }
 
 export async function loadPlanetaryTextures(
@@ -174,7 +223,7 @@ export async function loadPlanetaryTextures(
     built[spec.key] = buildTextureFromImage(img, spec, maxTextureSize, maxAnisotropy);
   }
 
-  const sampleElevationMeters = createSurfaceSampler(
+  const { sampleElevationMeters, sampleShapedLandHeight } = createSurfaceSamplers(
     images.get('elevation')!,
     images.get('specular')!,
   );
@@ -182,5 +231,6 @@ export async function loadPlanetaryTextures(
   return {
     ...built,
     sampleElevationMeters,
+    sampleShapedLandHeight,
   };
 }

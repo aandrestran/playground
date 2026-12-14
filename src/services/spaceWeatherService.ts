@@ -104,7 +104,7 @@ export function parseOvationToGrid(payload: unknown): ParsedOvationGrid | null {
   if (!payload || typeof payload !== 'object') return null;
   const data = payload as Record<string, unknown>;
   const coords = data.coordinates;
-  if (!Array.isArray(coords) || coords.length === 0) return null;
+  if (!Array.isArray(coords)) return null;
 
   const rawGrid = new Uint8Array(OVATION_WIDTH * OVATION_HEIGHT);
   let maxProb = 0;

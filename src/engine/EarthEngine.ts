@@ -8,8 +8,8 @@ import {
   EARTH_RADIUS_KM,
   formatCoordDMS,
   latLonToVector3,
-  vector3ToLatLon,
 } from './math/geo';
+import { intersectDisplacedEarth } from './math/terrainRaycast';
 import { MoonSystem } from './MoonSystem';
 import { PostProcessingPipeline } from './PostProcessing';
 import { SatelliteSystem } from './SatelliteSystem';
@@ -139,8 +139,13 @@ export class EarthEngine {
   private readonly tmpSunWorld = new THREE.Vector3();
   private readonly tmpSunLocal = new THREE.Vector3();
   private readonly tmpSatWorld = new THREE.Vector3();
-  private readonly tmpLocalHit = new THREE.Vector3();
   private readonly tmpWorldDir = new THREE.Vector3();
+  private readonly tmpRayOriginLocal = new THREE.Vector3();
+  private readonly tmpRayDirLocal = new THREE.Vector3();
+  private readonly tmpCamLocal = new THREE.Vector3();
+  private readonly tmpMarkerNormal = new THREE.Vector3();
+  private readonly tmpToCam = new THREE.Vector3();
+  private readonly invEarthWorldMatrix = new THREE.Matrix4();
   private readonly invSpinQuat = new THREE.Quaternion();
 
   private readonly resizeObserver: ResizeObserver;
@@ -220,6 +225,7 @@ export class EarthEngine {
 
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     void this.init();
   }
@@ -366,8 +372,13 @@ export class EarthEngine {
     this.auroraLayer = new AuroraLayer(this.isSoftwareRenderer);
     this.earthSpinGroup.add(this.auroraLayer.group);
 
-    // 8. Curated landmarks & interactive target reticle
+    // 8. Curated landmarks & interactive target reticle (anchored above displaced terrain)
     this.landmarkLayer = new LandmarkLayer();
+    this.landmarkLayer.syncTerrainRelief(
+      this.layers.terrainRelief,
+      this.layers.displacementScale,
+      textures.sampleShapedLandHeight,
+    );
     this.earthSpinGroup.add(this.landmarkLayer.group);
 
     // 9. Real-time SGP4 satellite fleet (lives in inertial EQJ frame)
@@ -518,15 +529,16 @@ export class EarthEngine {
       if (this.disposed) return;
       const workStart = performance.now();
 
-      const dtSec = Math.min((nowMs - this.lastFrameMs) / 1000, 0.12);
+      const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
+      const dtSec = Math.min(rawDtMs / 1000, 0.12);
       this.lastFrameMs = nowMs;
       this.elapsedSec += dtSec;
 
-      // Advance simulation clock
+      // Advance simulation clock using the actual unclamped frame duration so slow GPUs stay accurate
       if (this.isLiveUtc) {
         this.simulationDateMs = Date.now();
       } else if (this.isPlaying) {
-        this.simulationDateMs += dtSec * 1000 * this.timeScale;
+        this.simulationDateMs += rawDtMs * this.timeScale;
       }
 
       const simDate = new Date(this.simulationDateMs);
@@ -542,7 +554,7 @@ export class EarthEngine {
       } else {
         const cloudSpeed =
           0.00055 * (this.isPlaying ? Math.min(Math.pow(Math.abs(this.timeScale), 0.35), 14) : 0);
-        this.cloudOffset = (this.cloudOffset + dtSec * cloudSpeed) % 1.0;
+        this.cloudOffset = (this.cloudOffset + (rawDtMs / 1000) * cloudSpeed) % 1.0;
       }
 
       const effectiveDisp = this.layers.terrainRelief ? this.layers.displacementScale : 0;
@@ -607,7 +619,13 @@ export class EarthEngine {
 
       // Update Satellites & Camera Follow
       const camDist = this.camera.position.length();
-      this.satelliteSystem?.update(simDate, astro.sunDirectionEq, camDist, this.layers.satellites);
+      this.satelliteSystem?.update(
+        simDate,
+        astro.sunDirectionEq,
+        camDist,
+        this.layers.satellites,
+        1.006 + effectiveDisp,
+      );
 
       let followPos: THREE.Vector3 | null = null;
       if (this.followingSatelliteId !== null && this.satelliteSystem && this.layers.satellites) {
@@ -723,6 +741,13 @@ export class EarthEngine {
     this.postProcessing.resize(width, height, pr);
   }
 
+  private handleVisibilityChange = (): void => {
+    if (!document.hidden) {
+      // Prevent multi-minute simulation clock jumps when returning to a backgrounded tab
+      this.lastFrameMs = performance.now();
+    }
+  };
+
   private handlePointerDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -742,11 +767,33 @@ export class EarthEngine {
     this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
-    // 1. Check Satellite hits first
+    // Compute Earth's displaced-terrain intersection first so far-hemisphere markers & satellites
+    // occluded behind Earth are cleanly rejected and oblique mountain clicks match visible relief.
+    this.earthSpinGroup.updateMatrixWorld(true);
+    this.invEarthWorldMatrix.copy(this.earthSpinGroup.matrixWorld).invert();
+    this.tmpRayOriginLocal.copy(this.raycaster.ray.origin).applyMatrix4(this.invEarthWorldMatrix);
+    this.tmpRayDirLocal
+      .copy(this.raycaster.ray.direction)
+      .transformDirection(this.invEarthWorldMatrix)
+      .normalize();
+
+    const earthHit = this.earthMesh
+      ? intersectDisplacedEarth(
+          this.tmpRayOriginLocal,
+          this.tmpRayDirLocal,
+          this.textures?.sampleShapedLandHeight ?? (() => 0),
+          this.layers.terrainRelief,
+          this.layers.displacementScale,
+        )
+      : null;
+    const earthHitDist = earthHit ? earthHit.distance : Infinity;
+
+    // 1. Check Satellite hits strictly in front of Earth
     if (this.layers.satellites && this.satelliteSystem) {
       const satHits = this.raycaster.intersectObjects(this.satelliteSystem.hitMeshes, false);
-      if (satHits.length > 0) {
-        const noradId = this.satelliteSystem.getNoradFromObject(satHits[0].object);
+      const visibleSatHit = satHits.find((h) => h.distance < earthHitDist);
+      if (visibleSatHit) {
+        const noradId = this.satelliteSystem.getNoradFromObject(visibleSatHit.object);
         if (noradId !== null) {
           this.selectSatellite(noradId, false);
           return;
@@ -754,11 +801,18 @@ export class EarthEngine {
       }
     }
 
-    // 2. Check Landmark beacon hits
+    // 2. Check Landmark beacon hits strictly in front of Earth & facing the camera
     if (this.layers.landmarks && this.landmarkLayer) {
+      this.tmpCamLocal.copy(this.camera.position).applyMatrix4(this.invEarthWorldMatrix);
       const lmHits = this.raycaster.intersectObjects(this.landmarkLayer.markerMeshes, false);
-      if (lmHits.length > 0) {
-        const loc = this.landmarkLayer.getLocationFromObject(lmHits[0].object);
+      const visibleLmHit = lmHits.find((h) => {
+        if (h.distance > earthHitDist + 0.015) return false;
+        this.tmpMarkerNormal.copy(h.object.position).normalize();
+        this.tmpToCam.subVectors(this.tmpCamLocal, h.object.position);
+        return this.tmpMarkerNormal.dot(this.tmpToCam) > -0.02;
+      });
+      if (visibleLmHit) {
+        const loc = this.landmarkLayer.getLocationFromObject(visibleLmHit.object);
         if (loc) {
           this.focusLocation(loc);
           return;
@@ -766,15 +820,9 @@ export class EarthEngine {
       }
     }
 
-    // 3. Check Earth surface hit for arbitrary lat/lon inspection
-    if (this.earthMesh) {
-      const earthHits = this.raycaster.intersectObject(this.earthMesh, false);
-      if (earthHits.length > 0) {
-        this.tmpLocalHit.copy(earthHits[0].point);
-        this.earthSpinGroup.worldToLocal(this.tmpLocalHit);
-        const { lat, lon } = vector3ToLatLon(this.tmpLocalHit);
-        this.inspectSurfacePoint(lat, lon);
-      }
+    // 3. Inspect displaced Earth surface coordinates
+    if (earthHit) {
+      this.inspectSurfacePoint(earthHit.lat, earthHit.lon);
     }
   };
 
@@ -785,6 +833,10 @@ export class EarthEngine {
       patch.liveClouds !== undefined && patch.liveClouds !== this.layers.liveClouds;
     const auroraModeChanged =
       patch.liveAurora !== undefined && patch.liveAurora !== this.layers.liveAurora;
+    const reliefChanged =
+      (patch.terrainRelief !== undefined && patch.terrainRelief !== this.layers.terrainRelief) ||
+      (patch.displacementScale !== undefined &&
+        patch.displacementScale !== this.layers.displacementScale);
     this.layers = { ...this.layers, ...patch };
     if (cloudModeChanged) {
       this.applyActiveCloudTexture();
@@ -794,6 +846,12 @@ export class EarthEngine {
     }
     if (auroraModeChanged && this.layers.liveAurora && !this.ovationGrid && this.auroraSyncStatus !== 'syncing') {
       void this.syncLiveSpaceWeather();
+    }
+    if (reliefChanged) {
+      this.landmarkLayer?.syncTerrainRelief(
+        this.layers.terrainRelief,
+        this.layers.displacementScale,
+      );
     }
     this.emitTelemetryNow();
   }
@@ -952,6 +1010,10 @@ export class EarthEngine {
         // Dramatic low-angle oblique view over Mount Everest & Tibetan Plateau
         if (!this.layers.terrainRelief) this.layers.terrainRelief = true;
         this.layers.displacementScale = Math.max(this.layers.displacementScale, 0.028);
+        this.landmarkLayer?.syncTerrainRelief(
+          this.layers.terrainRelief,
+          this.layers.displacementScale,
+        );
         const dir = this.latLonToWorldDirection(17.5, 84.5);
         this.cameraController.flyToDirection(dir, 1.56);
         break;
@@ -1012,6 +1074,7 @@ export class EarthEngine {
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
 
     this.earthMesh?.geometry.dispose();
     this.earthMaterial?.dispose();
