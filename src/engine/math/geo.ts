@@ -129,3 +129,92 @@ export function formatCoordDD(
   const dir = deg >= 0 ? posLabel : negLabel;
   return `${Math.abs(deg).toFixed(decimals)}° ${dir}`;
 }
+
+/**
+ * Computes initial great-circle forward azimuth (compass bearing in [0, 360) degrees)
+ * from (lat1, lon1) toward (lat2, lon2).
+ */
+export function initialBearingDeg(
+  lat1Deg: number,
+  lon1Deg: number,
+  lat2Deg: number,
+  lon2Deg: number,
+): number {
+  const lat1 = THREE.MathUtils.degToRad(lat1Deg);
+  const lat2 = THREE.MathUtils.degToRad(lat2Deg);
+  const dLon = THREE.MathUtils.degToRad(lon2Deg - lon1Deg);
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  const deg = THREE.MathUtils.radToDeg(Math.atan2(y, x));
+  return ((deg % 360) + 360) % 360;
+}
+
+const COMPASS_16 = [
+  'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
+  'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW',
+] as const;
+
+export function degreesToCompass(deg: number): string {
+  if (!Number.isFinite(deg)) return 'N';
+  const norm = ((deg % 360) + 360) % 360;
+  return COMPASS_16[Math.round(norm / 22.5) % 16];
+}
+
+/**
+ * Generates an elevated 3D great-circle slerp polyline in Earth-local coordinates between two lat/lon endpoints.
+ * Safely detours via an orthogonal meridian for near-antipodal pairs and lifts smoothly above terrain.
+ */
+export function slerpGreatCirclePoints(
+  lat1Deg: number,
+  lon1Deg: number,
+  lat2Deg: number,
+  lon2Deg: number,
+  segments = 96,
+  baseClearanceRadius = 1.005,
+  startRadius?: number,
+  endRadius?: number,
+): THREE.Vector3[] {
+  const v1 = latLonToVector3(lat1Deg, lon1Deg, 1.0).normalize();
+  const v2 = latLonToVector3(lat2Deg, lon2Deg, 1.0).normalize();
+  const dot = THREE.MathUtils.clamp(v1.dot(v2), -1, 1);
+  const omega = Math.acos(dot);
+
+  const rStart = startRadius ?? baseClearanceRadius;
+  const rEnd = endRadius ?? baseClearanceRadius;
+  const clearanceBoost = Math.max(0, baseClearanceRadius - Math.min(rStart, rEnd));
+
+  // Subtle parabolic orbital arc lift proportional to angular separation (max ~0.16 Earth radii)
+  const peakLift = Math.min(0.16, omega * 0.055) + clearanceBoost;
+  const points: THREE.Vector3[] = [];
+
+  let ortho: THREE.Vector3 | null = null;
+  if (Math.abs(Math.PI - omega) < 0.01) {
+    const ref = Math.abs(v1.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    ortho = new THREE.Vector3().crossVectors(v1, ref).normalize();
+  }
+
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const dir = new THREE.Vector3();
+    if (omega < 1e-4) {
+      dir.copy(v1);
+    } else if (ortho) {
+      dir
+        .copy(v1)
+        .multiplyScalar(Math.cos(t * Math.PI))
+        .addScaledVector(ortho, Math.sin(t * Math.PI))
+        .normalize();
+    } else {
+      const sinOmega = Math.sin(omega);
+      const w1 = Math.sin((1 - t) * omega) / sinOmega;
+      const w2 = Math.sin(t * omega) / sinOmega;
+      dir.copy(v1).multiplyScalar(w1).addScaledVector(v2, w2).normalize();
+    }
+
+    const r = THREE.MathUtils.lerp(rStart, rEnd, t) + Math.sin(t * Math.PI) * peakLift;
+    points.push(dir.multiplyScalar(r));
+  }
+
+  return points;
+}

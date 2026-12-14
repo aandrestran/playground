@@ -10,10 +10,14 @@ interface TopBarProps {
   subsolarLon: number;
   activePreset: CameraPresetId | null;
   drawerOpen: boolean;
+  isMeasuring: boolean;
   onSelectPreset: (preset: CameraPresetId) => void;
   onSelectLocation: (loc: GeoLocation) => void;
   onSelectSatellite: (noradId: number) => void;
   onToggleDrawer: () => void;
+  onToggleMeasure: () => void;
+  onShareView: () => void;
+  onCaptureSnapshot: () => void;
   onEnterZenMode: () => void;
 }
 
@@ -36,10 +40,14 @@ export function TopBar({
   subsolarLon,
   activePreset,
   drawerOpen,
+  isMeasuring,
   onSelectPreset,
   onSelectLocation,
   onSelectSatellite,
   onToggleDrawer,
+  onToggleMeasure,
+  onShareView,
+  onCaptureSnapshot,
   onEnterZenMode,
 }: TopBarProps) {
   const [query, setQuery] = useState('');
@@ -226,7 +234,7 @@ export function TopBar({
           className={`icon-btn glass-panel${drawerOpen ? ' is-active' : ''}`}
           onClick={onToggleDrawer}
           aria-expanded={drawerOpen}
-          title="Layers, satellites & telemetry"
+          title="Layers, events, satellites & telemetry"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
             <path d="M4 7h16M4 12h16M4 17h16" />
@@ -238,9 +246,53 @@ export function TopBar({
         </button>
 
         <button
+          id="measure-tool-btn"
+          type="button"
+          className={`icon-btn icon-only glass-panel${isMeasuring ? ' is-active' : ''}`}
+          onClick={onToggleMeasure}
+          aria-pressed={isMeasuring}
+          title="Measure 3D distance (Shift+Click)"
+          aria-label="Measure 3D great-circle distance"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+            <path d="M4 18c4-9 12-9 16 0" />
+            <circle cx="4" cy="18" r="2" fill="currentColor" />
+            <circle cx="20" cy="18" r="2" fill="currentColor" />
+          </svg>
+        </button>
+
+        <button
+          id="share-view-btn"
+          type="button"
+          className="icon-btn icon-only glass-panel"
+          onClick={onShareView}
+          title="Copy shareable viewpoint link"
+          aria-label="Copy shareable viewpoint link"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+            <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+            <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+          </svg>
+        </button>
+
+        <button
+          id="snapshot-btn"
+          type="button"
+          className="icon-btn icon-only glass-panel"
+          onClick={onCaptureSnapshot}
+          title="Download clean PNG snapshot"
+          aria-label="Download clean PNG snapshot"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+            <circle cx="12" cy="13" r="4" />
+          </svg>
+        </button>
+
+        <button
           id="zen-mode-btn"
           type="button"
-          className="icon-btn glass-panel"
+          className="icon-btn icon-only glass-panel"
           onClick={onEnterZenMode}
           title="Hide HUD (H)"
           aria-label="Hide HUD"

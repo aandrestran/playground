@@ -1,15 +1,24 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { formatCoordDD } from '@/engine/math/geo';
-import type { LayerSettings, SatelliteTelemetry, TelemetrySnapshot } from '@/types/terra';
+import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
+import type {
+  LayerSettings,
+  NaturalEventCategory,
+  PlanetaryEventSelection,
+  SatelliteTelemetry,
+  TelemetrySnapshot,
+} from '@/types/terra';
 
 interface ControlDrawerProps {
   layers: LayerSettings;
   telemetry: TelemetrySnapshot;
   onUpdateLayers: (patch: Partial<LayerSettings>) => void;
   onSelectSatellite: (noradId: number, follow?: boolean) => void;
+  onSelectEvent: (selection: PlanetaryEventSelection) => void;
 }
 
-type DrawerTab = 'layers' | 'satellites' | 'telemetry';
+type DrawerTab = 'layers' | 'events' | 'satellites' | 'telemetry';
+type EventFilter = 'all' | 'quakes' | 'storms' | 'volcanoes' | 'wildfires';
 
 interface SwitchRowProps {
   id: string;
@@ -51,13 +60,37 @@ function SwitchRow({ id, label, sublabel, checked, onToggle, nested, badge }: Sw
   );
 }
 
+const NATURAL_DOT_COLORS: Record<NaturalEventCategory, string> = {
+  volcanoes: '#fb7185',
+  severeStorms: '#38bdf8',
+  wildfires: '#fb923c',
+  seaLakeIce: '#7dd3fc',
+};
+
+const NATURAL_SHORT_LABEL: Record<NaturalEventCategory, string> = {
+  volcanoes: 'VOLCANO',
+  severeStorms: 'STORM',
+  wildfires: 'WILDFIRE',
+  seaLakeIce: 'SEA ICE',
+};
+
+function formatCompactAge(timeMs: number): string {
+  const diffMin = Math.max(0, Math.round((Date.now() - timeMs) / 60000));
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const hrs = Math.floor(diffMin / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
 export function ControlDrawer({
   layers,
   telemetry,
   onUpdateLayers,
   onSelectSatellite,
+  onSelectEvent,
 }: ControlDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('layers');
+  const [eventFilter, setEventFilter] = useState<EventFilter>('all');
 
   const toggle = (key: keyof LayerSettings) => {
     onUpdateLayers({ [key]: !layers[key] } as Partial<LayerSettings>);
@@ -79,6 +112,13 @@ export function ControlDrawer({
         ? { text: 'SYNCING', isLive: false }
         : { text: 'FALLBACK', isLive: false };
 
+  const eventsBadge =
+    telemetry.eventsSyncStatus === 'live'
+      ? { text: 'LIVE', isLive: true }
+      : telemetry.eventsSyncStatus === 'syncing'
+        ? { text: 'SYNCING', isLive: false }
+        : { text: 'OFFLINE', isLive: false };
+
   const liveAuroraSub =
     layers.liveAurora && telemetry.auroraSyncStatus === 'live'
       ? `Kp ${telemetry.kpIndex !== null ? telemetry.kpIndex.toFixed(2) : '—'} · ${telemetry.geomagneticScale} · Peak ${telemetry.auroraMaxProb ?? 0}%`
@@ -88,6 +128,44 @@ export function ControlDrawer({
     layers.liveClouds && telemetry.cloudSyncStatus === 'live'
       ? `${telemetry.cloudSourceLabel} · real-time weather`
       : 'EUMETSAT 3h global feed vs 8K NASA mosaic';
+
+  const { nonFireNatural, wildfireEvents } = useMemo(() => {
+    const nonFire = telemetry.naturalEvents.filter((e) => e.category !== 'wildfires');
+    const fires = telemetry.naturalEvents.filter((e) => e.category === 'wildfires');
+    return { nonFireNatural: nonFire, wildfireEvents: fires };
+  }, [telemetry.naturalEvents]);
+
+  const filteredEvents = useMemo<PlanetaryEventSelection[]>(() => {
+    const quakes: PlanetaryEventSelection[] = telemetry.earthquakes.map((event) => ({
+      kind: 'earthquake',
+      event,
+    }));
+    const storms: PlanetaryEventSelection[] = telemetry.naturalEvents
+      .filter((e) => e.category === 'severeStorms' || e.category === 'seaLakeIce')
+      .map((event) => ({ kind: 'natural', event }));
+    const volcanoes: PlanetaryEventSelection[] = telemetry.naturalEvents
+      .filter((e) => e.category === 'volcanoes')
+      .map((event) => ({ kind: 'natural', event }));
+    const fires: PlanetaryEventSelection[] = wildfireEvents.map((event) => ({
+      kind: 'natural',
+      event,
+    }));
+
+    switch (eventFilter) {
+      case 'quakes':
+        return quakes;
+      case 'storms':
+        return storms;
+      case 'volcanoes':
+        return volcanoes;
+      case 'wildfires':
+        return fires;
+      case 'all':
+      default:
+        // Interleave top non-fire hazards first alongside top seismic events for balanced discovery
+        return [...storms, ...volcanoes, ...quakes, ...fires].slice(0, 80);
+    }
+  }, [eventFilter, telemetry.earthquakes, telemetry.naturalEvents, wildfireEvents]);
 
   return (
     <aside id="control-drawer" className="control-drawer glass-panel hud-interactive" aria-label="Simulation controls">
@@ -103,6 +181,16 @@ export function ControlDrawer({
           Layers
         </button>
         <button
+          id="tab-events"
+          type="button"
+          role="tab"
+          aria-selected={tab === 'events'}
+          className={`drawer-tab${tab === 'events' ? ' is-active' : ''}`}
+          onClick={() => setTab('events')}
+        >
+          Events
+        </button>
+        <button
           id="tab-satellites"
           type="button"
           role="tab"
@@ -110,7 +198,7 @@ export function ControlDrawer({
           className={`drawer-tab${tab === 'satellites' ? ' is-active' : ''}`}
           onClick={() => setTab('satellites')}
         >
-          Satellites ({telemetry.satellites.length})
+          Satellites
         </button>
         <button
           id="tab-telemetry"
@@ -212,6 +300,31 @@ export function ControlDrawer({
               </label>
             )}
 
+            <span className="section-label">Live Planetary Events</span>
+            <SwitchRow
+              id="toggle-earthquakes"
+              label="Earthquakes (USGS 24h)"
+              sublabel={`${telemetry.earthquakes.length} live M2.5+ seismic pulse rings`}
+              checked={layers.earthquakes}
+              onToggle={() => toggle('earthquakes')}
+              badge={eventsBadge}
+            />
+            <SwitchRow
+              id="toggle-natural-events"
+              label="Storms, Volcanoes & Ice"
+              sublabel={`${nonFireNatural.length} active NASA EONET hazard beacons`}
+              checked={layers.naturalEvents}
+              onToggle={() => toggle('naturalEvents')}
+            />
+            <SwitchRow
+              id="toggle-wildfires"
+              label="Active Wildfires (EONET)"
+              sublabel={`${wildfireEvents.length} open wildfire hotspots (opt-in)`}
+              checked={layers.wildfires}
+              onToggle={() => toggle('wildfires')}
+              nested
+            />
+
             <span className="section-label">Space &amp; Overlays</span>
             <SwitchRow
               id="toggle-satellites"
@@ -248,6 +361,123 @@ export function ControlDrawer({
               checked={layers.eclipticTilt}
               onToggle={() => toggle('eclipticTilt')}
             />
+          </>
+        )}
+
+        {tab === 'events' && (
+          <>
+            <div className="sat-status-bar">
+              <span>USGS Seismic + NASA EONET</span>
+              <span
+                id="events-status-badge"
+                className={`status-badge mono${telemetry.eventsSyncStatus === 'live' ? ' is-live' : ''}`}
+              >
+                {telemetry.eventsSyncStatus === 'live'
+                  ? 'LIVE'
+                  : telemetry.eventsSyncStatus === 'syncing'
+                    ? 'SYNCING'
+                    : 'OFFLINE'}
+              </span>
+            </div>
+
+            <div className="event-filter-bar" role="group" aria-label="Filter planetary events">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'quakes', label: `Quakes (${telemetry.earthquakes.length})` },
+                  { id: 'storms', label: 'Storms' },
+                  { id: 'volcanoes', label: 'Volcanoes' },
+                  { id: 'wildfires', label: `Fires (${wildfireEvents.length})` },
+                ] as { id: EventFilter; label: string }[]
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  id={`event-filter-${f.id}`}
+                  type="button"
+                  className={`event-filter-btn mono${eventFilter === f.id ? ' is-active' : ''}`}
+                  onClick={() => setEventFilter(f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {filteredEvents.length === 0 ? (
+              <div className="credits-block mono">
+                {telemetry.eventsSyncStatus === 'syncing'
+                  ? 'Syncing live planetary hazards…'
+                  : 'No active events in this filter.'}
+              </div>
+            ) : (
+              <div className="sat-list">
+                {filteredEvents.map((sel, idx) => {
+                  const isSelected =
+                    telemetry.selectedEvent?.kind === sel.kind &&
+                    telemetry.selectedEvent?.event.id === sel.event.id;
+
+                  if (sel.kind === 'earthquake') {
+                    const eq = sel.event;
+                    const tier = classifyMagnitudeTier(eq.mag);
+                    const dotColor =
+                      tier === 'strong' ? '#ef4444' : tier === 'moderate' ? '#f97316' : '#f59e0b';
+                    return (
+                      <button
+                        key={`eq-${eq.id}`}
+                        id={idx === 0 ? 'first-event-item' : undefined}
+                        type="button"
+                        className={`sat-row${isSelected ? ' is-selected' : ''}`}
+                        onClick={() => onSelectEvent(sel)}
+                      >
+                        <div className="sat-row-head">
+                          <span className="sat-name-wrap">
+                            <span className="sat-dot" style={{ background: dotColor }} />
+                            <span className="event-title-ellipsis">{eq.place}</span>
+                          </span>
+                          <span className={`event-mag-pill mono is-quake-${tier}`}>
+                            M{eq.mag.toFixed(1)}
+                          </span>
+                        </div>
+                        <div className="sat-row-metrics mono">
+                          <span>Depth {eq.depthKm.toFixed(0)} km</span>
+                          <span>{formatCompactAge(eq.timeMs)}</span>
+                          <span>
+                            {formatCoordDD(eq.lat, 'N', 'S', 1)}, {formatCoordDD(eq.lon, 'E', 'W', 1)}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  }
+
+                  const ev = sel.event;
+                  return (
+                    <button
+                      key={`ev-${ev.id}`}
+                      id={idx === 0 ? 'first-event-item' : undefined}
+                      type="button"
+                      className={`sat-row${isSelected ? ' is-selected' : ''}`}
+                      onClick={() => onSelectEvent(sel)}
+                    >
+                      <div className="sat-row-head">
+                        <span className="sat-name-wrap">
+                          <span
+                            className="sat-dot"
+                            style={{ background: NATURAL_DOT_COLORS[ev.category] }}
+                          />
+                          <span className="event-title-ellipsis">{ev.title}</span>
+                        </span>
+                        <span className="sat-regime mono">{NATURAL_SHORT_LABEL[ev.category]}</span>
+                      </div>
+                      <div className="sat-row-metrics mono">
+                        <span>{ev.dateIso ? ev.dateIso.slice(0, 10) : 'Active'}</span>
+                        <span>
+                          {formatCoordDD(ev.lat, 'N', 'S', 1)}, {formatCoordDD(ev.lon, 'E', 'W', 1)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
 
@@ -336,6 +566,26 @@ export function ControlDrawer({
                       : 'Cached Epoch'}
                 </span>
               </div>
+              <div className="metric-cell">
+                <span className="metric-label">Quakes (24h)</span>
+                <span id="telemetry-quakes" className="metric-value mono">
+                  {telemetry.eventsSyncStatus === 'live'
+                    ? `${telemetry.earthquakes.length} M2.5+`
+                    : telemetry.eventsSyncStatus === 'syncing'
+                      ? 'Syncing…'
+                      : 'Offline'}
+                </span>
+              </div>
+              <div className="metric-cell">
+                <span className="metric-label">Active Hazards</span>
+                <span id="telemetry-hazards" className="metric-value mono">
+                  {telemetry.eventsSyncStatus === 'live'
+                    ? `${telemetry.naturalEvents.length} EONET`
+                    : telemetry.eventsSyncStatus === 'syncing'
+                      ? 'Syncing…'
+                      : 'Offline'}
+                </span>
+              </div>
             </div>
 
             <span className="section-label">Ephemeris &amp; Renderer</span>
@@ -373,7 +623,8 @@ export function ControlDrawer({
               <span>/ or ⌘K — Search locations &amp; satellites</span>
               <span>Space — Play / Pause simulation clock</span>
               <span>H — Toggle Zen Mode (hide HUD)</span>
-              <span>Click Earth — Inspect surface coordinates</span>
+              <span>Click Earth — Inspect coords &amp; live weather</span>
+              <span>Shift + Click — Measure 3D great-circle arc</span>
             </div>
 
             <span className="section-label">Scientific Data Sources</span>
@@ -383,6 +634,12 @@ export function ControlDrawer({
               </span>
               <span>
                 Live space-weather auroral ovals &amp; Planetary Kp index from NOAA Space Weather Prediction Center (OVATION Prime).
+              </span>
+              <span>
+                Real-time seismic activity from USGS Earthquake Hazards Program (M2.5+ 24h) &amp; global active volcanoes, storms, ice, and wildfires from NASA EONET v3.
+              </span>
+              <span>
+                Live surface temperature, wind, cloud cover, and sea-level pressure via Open-Meteo real-time weather API.
               </span>
               <span>
                 Elevation &amp; bathymetry from GEBCO / NASA Visible Earth; Lunar relief from NASA SVS CGI Moon Kit (LRO/LOLA).

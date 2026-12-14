@@ -19,6 +19,10 @@
   cursor: grabbing;
 }
 
+.terra-canvas-host.is-measuring {
+  cursor: crosshair;
+}
+
 /* Shared Glass Surface */
 .glass-panel {
   background: var(--surface-glass);
@@ -352,6 +356,12 @@
   transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
 }
 
+.icon-btn.icon-only {
+  width: 36px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
 .icon-btn:hover {
   color: var(--text-primary);
   background: var(--surface-glass-strong);
@@ -491,7 +501,7 @@
   position: absolute;
   top: 66px;
   right: var(--hud-inset);
-  width: min(320px, calc(100vw - 36px));
+  width: min(344px, calc(100vw - 36px));
   max-height: calc(100vh - 180px);
   border-radius: var(--radius-lg);
   display: flex;
@@ -513,19 +523,20 @@
 
 .drawer-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   padding: 5px;
-  gap: 4px;
+  gap: 3px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .drawer-tab {
-  padding: 7px 6px;
+  padding: 7px 4px;
   border-radius: var(--radius-sm);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 500;
   color: var(--text-secondary);
   transition: all var(--transition-fast);
+  white-space: nowrap;
 }
 
 .drawer-tab:hover {
@@ -722,6 +733,13 @@
   font-size: 0.77rem;
   font-weight: 500;
   color: var(--text-primary);
+  min-width: 0;
+}
+
+.event-title-ellipsis {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sat-dot {
@@ -734,6 +752,7 @@
 .sat-regime {
   font-size: 0.64rem;
   color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .sat-row-metrics {
@@ -741,6 +760,71 @@
   justify-content: space-between;
   font-size: 0.68rem;
   color: var(--text-secondary);
+}
+
+/* Live Planetary Events Filter & Badges */
+.event-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.event-filter-btn {
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  transition: all var(--transition-fast);
+}
+
+.event-filter-btn:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.event-filter-btn.is-active {
+  color: #e0f2fe;
+  background: var(--accent-orbital-soft);
+  border-color: rgba(56, 189, 248, 0.38);
+}
+
+.event-mag-pill {
+  font-size: 0.64rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.is-quake-minor {
+  color: #fbbf24;
+}
+
+.is-quake-moderate {
+  color: #fb923c;
+}
+
+.is-quake-strong {
+  color: #f87171;
+}
+
+.is-event-volcanoes {
+  color: #fb7185;
+}
+
+.is-event-severeStorms {
+  color: #38bdf8;
+}
+
+.is-event-wildfires {
+  color: #fb923c;
+}
+
+.is-event-seaLakeIce {
+  color: #7dd3fc;
 }
 
 /* Telemetry & Credits Tab */
@@ -773,6 +857,12 @@
   color: var(--text-primary);
 }
 
+.metric-sub {
+  font-size: 0.63rem;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
 .credits-block {
   font-size: 0.71rem;
   line-height: 1.5;
@@ -787,7 +877,7 @@
   position: absolute;
   left: var(--hud-inset);
   bottom: var(--hud-inset);
-  width: min(312px, calc(100vw - 36px));
+  width: min(326px, calc(100vw - 36px));
   padding: 13px 15px;
   border-radius: var(--radius-lg);
   display: flex;
@@ -829,6 +919,85 @@
   line-height: 1.4;
 }
 
+/* Live Surface Weather Strip inside InspectorCard */
+.weather-strip {
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(56, 189, 248, 0.05);
+  border: 1px solid rgba(56, 189, 248, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.weather-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.unit-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.65rem;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  transition: all var(--transition-fast);
+}
+
+.unit-toggle:hover {
+  border-color: var(--border-strong);
+}
+
+.unit-toggle .is-active {
+  color: var(--accent-orbital);
+  font-weight: 600;
+}
+
+.weather-primary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.weather-temp {
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.weather-cond {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: #bae6fd;
+}
+
+.weather-feels {
+  margin-left: auto;
+  font-size: 0.67rem;
+  color: var(--text-secondary);
+}
+
+.weather-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.67rem;
+  color: var(--text-secondary);
+}
+
+.weather-loading {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
 .inspector-close {
   width: 24px;
   height: 24px;
@@ -862,6 +1031,14 @@
   transition: all var(--transition-fast);
 }
 
+.action-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  flex: 0.8;
+}
+
 .action-btn:hover {
   background: rgba(255, 255, 255, 0.13);
   border-color: var(--border-strong);
@@ -885,6 +1062,27 @@
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.measure-hint-accent {
+  color: var(--accent-orbital);
+  font-weight: 600;
+}
+
+/* Transient Toast Feedback Pill */
+.hud-toast {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  color: #e0f2fe;
+  border-color: rgba(56, 189, 248, 0.38);
+  pointer-events: none;
+  animation: drawerEnter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Zen Mode Floating Exit Pill */
@@ -931,11 +1129,12 @@
 
   .top-right-cluster {
     justify-content: space-between;
+    flex-wrap: wrap;
   }
 
   .preset-strip {
     overflow-x: auto;
-    max-width: calc(100vw - 130px);
+    max-width: calc(100vw - 250px);
   }
 
   .inspector-card {
@@ -956,6 +1155,11 @@
   .brand-subsolar,
   .search-kbd {
     display: none;
+  }
+
+  .preset-strip {
+    max-width: 100%;
+    order: 2;
   }
 
   .time-sliders {

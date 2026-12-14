@@ -1,17 +1,23 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { GET as getSpaceWeather } from './api/space-weather.ts';
+import { GET as getPlanetaryEvents } from './api/planetary-events.ts';
+import { GET as getWeather } from './api/weather.ts';
 
-const NOAA_OVATION_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json';
-const NOAA_KP_URL = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json';
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const LOCAL_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 200;
 
-interface CachedSpaceWeather {
+interface CachedResponse {
   expiresAt: number;
+  status: number;
+  contentType: string;
+  cacheControl: string;
   body: string;
 }
 
 interface MiddlewareReq {
   url?: string;
+  headers?: Record<string, string | string[] | undefined>;
 }
 
 interface MiddlewareRes {
@@ -20,73 +26,82 @@ interface MiddlewareRes {
   end: (chunk?: string) => void;
 }
 
-function spaceWeatherApiPlugin(): Plugin {
-  let cache: CachedSpaceWeather | null = null;
+function terraLocalApiPlugin(): Plugin {
+  const cache = new Map<string, CachedResponse>();
+
+  const setCache = (key: string, entry: CachedResponse): void => {
+    if (cache.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) cache.delete(oldestKey);
+    }
+    cache.set(key, entry);
+  };
 
   const handler = async (
     req: MiddlewareReq,
     res: MiddlewareRes,
     next: () => void,
   ): Promise<void> => {
-    const pathname = (req.url ?? '').split('?')[0];
-    if (pathname !== '/api/space-weather') {
+    const rawUrl = req.url ?? '';
+    const pathname = rawUrl.split('?')[0];
+
+    let routeHandler: ((request: Request) => Promise<Response>) | null = null;
+    if (pathname === '/api/space-weather') {
+      routeHandler = () => getSpaceWeather();
+    } else if (pathname === '/api/planetary-events') {
+      routeHandler = () => getPlanetaryEvents();
+    } else if (pathname === '/api/weather') {
+      routeHandler = (request) => getWeather(request);
+    } else {
       next();
       return;
     }
 
-    if (cache && Date.now() < cache.expiresAt) {
-      res.setHeader('Content-Type', 'application/json');
-      res.setHeader('Cache-Control', 'public, max-age=300');
-      res.end(cache.body);
+    const host =
+      typeof req.headers?.host === 'string' && req.headers.host
+        ? req.headers.host
+        : '127.0.0.1:4173';
+    const fullUrl = `http://${host}${rawUrl}`;
+    const cacheKey = rawUrl;
+
+    const cached = cache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      res.statusCode = cached.status;
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', cached.cacheControl);
+      res.end(cached.body);
       return;
     }
 
     try {
-      const [ovRes, kpRes] = await Promise.all([
-        fetch(NOAA_OVATION_URL, { signal: AbortSignal.timeout(10000) }),
-        fetch(NOAA_KP_URL, { signal: AbortSignal.timeout(10000) }),
-      ]);
+      const webRes = await routeHandler(new Request(fullUrl, { method: 'GET' }));
+      const body = await webRes.text();
+      const contentType = webRes.headers.get('content-type') ?? 'application/json';
+      const cacheControl = webRes.headers.get('cache-control') ?? 'public, max-age=300';
 
-      const ovRaw = ovRes.ok ? ((await ovRes.json()) as Record<string, unknown>) : null;
-      const kpRaw = kpRes.ok ? ((await kpRes.json()) as unknown[]) : null;
-
-      let ovation: Record<string, unknown> | null = null;
-      if (ovRaw && Array.isArray(ovRaw.coordinates)) {
-        const active: [number, number, number][] = [];
-        for (const pt of ovRaw.coordinates as unknown[]) {
-          if (Array.isArray(pt) && pt.length >= 3 && Number(pt[2]) > 0) {
-            active.push([Number(pt[0]), Number(pt[1]), Math.round(Number(pt[2]))]);
-          }
-        }
-        ovation = {
-          'Observation Time': ovRaw['Observation Time'] ?? new Date().toISOString(),
-          'Forecast Time': ovRaw['Forecast Time'] ?? new Date().toISOString(),
-          coordinates: active,
-        };
+      if (webRes.ok) {
+        setCache(cacheKey, {
+          expiresAt: Date.now() + LOCAL_CACHE_TTL_MS,
+          status: webRes.status,
+          contentType,
+          cacheControl,
+          body,
+        });
       }
 
-      const kp = Array.isArray(kpRaw) && kpRaw.length > 0 ? [kpRaw[kpRaw.length - 1]] : null;
-      if (!ovation && !kp) {
-        res.statusCode = 502;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: 'NOAA SWPC upstream unavailable' }));
-        return;
-      }
-
-      const body = JSON.stringify({ ovation, kp, fetchedAtIso: new Date().toISOString() });
-      cache = { body, expiresAt: Date.now() + CACHE_TTL_MS };
-      res.setHeader('Content-Type', 'application/json');
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.statusCode = webRes.status;
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', cacheControl);
       res.end(body);
     } catch {
       res.statusCode = 502;
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ error: 'NOAA SWPC upstream unavailable' }));
+      res.end(JSON.stringify({ error: 'Local API middleware upstream error' }));
     }
   };
 
   return {
-    name: 'terra-space-weather-api',
+    name: 'terra-local-api',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         void handler(req as unknown as MiddlewareReq, res as unknown as MiddlewareRes, next);
@@ -101,7 +116,7 @@ function spaceWeatherApiPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), spaceWeatherApiPlugin()],
+  plugins: [react(), terraLocalApiPlugin()],
   resolve: {
     alias: {
       '@': decodeURIComponent(new URL('./src', import.meta.url).pathname),
@@ -113,6 +128,17 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
-    chunkSizeWarningLimit: 900,
+    chunkSizeWarningLimit: 700,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-three', test: /node_modules[\\/]three/ },
+            { name: 'vendor-ephemeris', test: /node_modules[\\/](astronomy-engine|satellite\.js)/ },
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)/ },
+          ],
+        },
+      },
+    },
   },
 });

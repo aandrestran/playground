@@ -8,9 +8,12 @@ import {
   EARTH_RADIUS_KM,
   formatCoordDMS,
   latLonToVector3,
+  vector3ToLatLon,
 } from './math/geo';
 import { intersectDisplacedEarth } from './math/terrainRaycast';
+import { MeasurementLayer } from './MeasurementLayer';
 import { MoonSystem } from './MoonSystem';
+import { PlanetaryEventsLayer } from './PlanetaryEventsLayer';
 import { PostProcessingPipeline } from './PostProcessing';
 import { SatelliteSystem } from './SatelliteSystem';
 import { Starfield } from './Starfield';
@@ -27,6 +30,7 @@ import atmosphereFrag from './shaders/atmosphere.frag.glsl?raw';
 import { findNearestLocation } from '@/data/locations';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { fetchLiveSatelliteClouds } from '@/services/liveCloudService';
+import { fetchLivePlanetaryEvents } from '@/services/planetaryEventsService';
 import {
   createOvationDataTexture,
   fetchLiveSpaceWeather,
@@ -39,8 +43,12 @@ import type {
   CameraPresetId,
   GeoLocation,
   LayerSettings,
+  LiveEarthquake,
   LiveFeedStatus,
+  LiveNaturalEvent,
   LoadProgress,
+  MeasurementEndpoint,
+  PlanetaryEventSelection,
   SurfaceInspection,
   TelemetrySnapshot,
 } from '@/types/terra';
@@ -56,6 +64,9 @@ export const DEFAULT_LAYERS: LayerSettings = {
   terrainRelief: true,
   displacementScale: 0.018,
   landmarks: true,
+  earthquakes: true,
+  naturalEvents: true,
+  wildfires: false,
   satellites: true,
   moon: true,
   trueMoonScale: false,
@@ -67,6 +78,7 @@ const ATMO_RADIUS = 1.055;
 const SEA_LEVEL_NORM = 143 / 255;
 const SPACE_WEATHER_REFRESH_MS = 15 * 60 * 1000;
 const LIVE_CLOUDS_REFRESH_MS = 60 * 60 * 1000;
+const PLANETARY_EVENTS_REFRESH_MS = 10 * 60 * 1000;
 
 export class EarthEngine {
   private readonly container: HTMLElement;
@@ -90,6 +102,8 @@ export class EarthEngine {
   private atmosphereMaterial: THREE.ShaderMaterial | null = null;
   private auroraLayer: AuroraLayer | null = null;
   private landmarkLayer: LandmarkLayer | null = null;
+  private planetaryEventsLayer: PlanetaryEventsLayer | null = null;
+  private measurementLayer: MeasurementLayer | null = null;
   private satelliteSystem: SatelliteSystem | null = null;
   private starfield: Starfield | null = null;
   private sunSystem: SunSystem | null = null;
@@ -106,6 +120,13 @@ export class EarthEngine {
   private followingSatelliteId: number | null = null;
   private inspectedCoords: { lat: number; lon: number; matchedLocation?: GeoLocation } | null = null;
   private currentInspection: SurfaceInspection | null = null;
+  private selectedEvent: PlanetaryEventSelection | null = null;
+  private earthquakes: LiveEarthquake[] = [];
+  private naturalEvents: LiveNaturalEvent[] = [];
+  private eventsSyncStatus: LiveFeedStatus = 'syncing';
+  private isMeasuring = false;
+  private pendingInitialView: { lat: number; lon: number; altKm?: number } | null = null;
+
   private tleSyncStatus: LiveFeedStatus = 'syncing';
   private cloudSyncStatus: LiveFeedStatus = 'syncing';
   private cloudSourceLabel = 'NASA 8K Mosaic';
@@ -124,6 +145,7 @@ export class EarthEngine {
   private bootSyncTimerId: number | null = null;
   private spaceWeatherTimerId: number | null = null;
   private liveCloudTimerId: number | null = null;
+  private planetaryEventsTimerId: number | null = null;
   private disposed = false;
   private lastFrameMs = performance.now();
   private elapsedSec = 0;
@@ -258,6 +280,7 @@ export class EarthEngine {
         void this.syncLiveTles();
         void this.syncLiveClouds();
         void this.syncLiveSpaceWeather();
+        void this.syncLivePlanetaryEvents();
       }, 250);
 
       this.spaceWeatherTimerId = window.setInterval(() => {
@@ -266,6 +289,9 @@ export class EarthEngine {
       this.liveCloudTimerId = window.setInterval(() => {
         if (!this.disposed) void this.syncLiveClouds();
       }, LIVE_CLOUDS_REFRESH_MS);
+      this.planetaryEventsTimerId = window.setInterval(() => {
+        if (!this.disposed) void this.syncLivePlanetaryEvents();
+      }, PLANETARY_EVENTS_REFRESH_MS);
     } catch (err) {
       if (!this.disposed) {
         this.onProgress({
@@ -327,7 +353,11 @@ export class EarthEngine {
     this.earthSpinGroup.add(this.earthMesh);
 
     // 5. Concentric animated cloud deck (hot-swaps between 8K NASA mosaic & live EUMETSAT 3h feed)
-    const cloudGeo = new THREE.SphereGeometry(CLOUD_RADIUS, 128, 64);
+    const cloudGeo = new THREE.SphereGeometry(
+      CLOUD_RADIUS,
+      this.isSoftwareRenderer ? 64 : 128,
+      this.isSoftwareRenderer ? 32 : 64,
+    );
     this.cloudMaterial = new THREE.ShaderMaterial({
       vertexShader: cloudsVert,
       fragmentShader: cloudsFrag,
@@ -348,7 +378,11 @@ export class EarthEngine {
     this.earthSpinGroup.add(this.cloudMesh);
 
     // 6. Physically-based Rayleigh + Mie atmospheric scattering shell
-    const atmoGeo = new THREE.SphereGeometry(ATMO_RADIUS, 96, 64);
+    const atmoGeo = new THREE.SphereGeometry(
+      ATMO_RADIUS,
+      this.isSoftwareRenderer ? 48 : 96,
+      this.isSoftwareRenderer ? 32 : 64,
+    );
     this.atmosphereMaterial = new THREE.ShaderMaterial({
       vertexShader: atmosphereVert,
       fragmentShader: atmosphereFrag,
@@ -381,18 +415,56 @@ export class EarthEngine {
     );
     this.earthSpinGroup.add(this.landmarkLayer.group);
 
-    // 9. Real-time SGP4 satellite fleet (lives in inertial EQJ frame)
+    // 9. Live Planetary Events (USGS Earthquakes & NASA EONET natural events)
+    this.planetaryEventsLayer = new PlanetaryEventsLayer();
+    this.planetaryEventsLayer.syncTerrainRelief(
+      this.layers.terrainRelief,
+      this.layers.displacementScale,
+      textures.sampleShapedLandHeight,
+    );
+    this.planetaryEventsLayer.setVisibility({
+      earthquakes: this.layers.earthquakes,
+      naturalEvents: this.layers.naturalEvents,
+      wildfires: this.layers.wildfires,
+    });
+    this.earthSpinGroup.add(this.planetaryEventsLayer.group);
+
+    // 10. Interactive 3D Great-Circle Measurement Arc
+    this.measurementLayer = new MeasurementLayer();
+    this.measurementLayer.syncTerrainRelief(
+      this.layers.terrainRelief,
+      this.layers.displacementScale,
+      textures.sampleShapedLandHeight,
+    );
+    this.earthSpinGroup.add(this.measurementLayer.group);
+
+    // 11. Real-time SGP4 satellite fleet (lives in inertial EQJ frame)
     this.satelliteSystem = new SatelliteSystem();
     this.eclipticTiltGroup.add(this.satelliteSystem.group);
   }
 
   private frameInitialOrbitalView(): void {
-    // Open on a dramatic cinematic terminator angle (~38° off subsolar meridian)
-    // so the user immediately sees sunlit continents, ocean sun-glint, sunset twilight band,
-    // glowing Black Marble cities, and crisp sapphire Rayleigh atmosphere limb!
     const astro = computeAstronomyState(new Date(this.simulationDateMs));
     this.applyAstronomyFrame(astro);
 
+    if (this.pendingInitialView) {
+      const { lat, lon, altKm } = this.pendingInitialView;
+      this.pendingInitialView = null;
+      const worldDir = this.latLonToWorldDirection(lat, lon);
+      const dist = THREE.MathUtils.clamp(
+        1.0 + (altKm ?? 14900) / EARTH_RADIUS_KM,
+        1.22,
+        24.0,
+      );
+      this.camera.position.copy(worldDir).multiplyScalar(Math.min(dist + 0.65, 24.0));
+      this.camera.lookAt(0, 0, 0);
+      this.cameraController.flyToDirection(worldDir, dist, new THREE.Vector3(0, 0, 0), 1.3);
+      return;
+    }
+
+    // Open on a dramatic cinematic terminator angle (~38° off subsolar meridian)
+    // so the user immediately sees sunlit continents, ocean sun-glint, sunset twilight band,
+    // glowing Black Marble cities, and crisp sapphire Rayleigh atmosphere limb!
     const viewLat = THREE.MathUtils.clamp(astro.subsolarLat * 0.55 + 18, -32, 36);
     const viewLon = astro.subsolarLon + 42;
     const worldDir = this.latLonToWorldDirection(viewLat, viewLon);
@@ -401,6 +473,24 @@ export class EarthEngine {
     this.camera.position.copy(worldDir).multiplyScalar(4.05);
     this.camera.lookAt(0, 0, 0);
     this.cameraController.flyToDirection(worldDir, 3.35, new THREE.Vector3(0, 0, 0), 1.5);
+  }
+
+  private async syncLivePlanetaryEvents(): Promise<void> {
+    if (this.earthquakes.length === 0 && this.naturalEvents.length === 0) {
+      this.eventsSyncStatus = 'syncing';
+    }
+    const bundle = await fetchLivePlanetaryEvents();
+    if (this.disposed || !this.planetaryEventsLayer) return;
+
+    if (bundle) {
+      this.earthquakes = bundle.earthquakes;
+      this.naturalEvents = bundle.naturalEvents;
+      this.planetaryEventsLayer.setData(this.earthquakes, this.naturalEvents);
+      this.eventsSyncStatus = 'live';
+    } else if (this.earthquakes.length === 0 && this.naturalEvents.length === 0) {
+      this.eventsSyncStatus = 'cached';
+    }
+    this.emitTelemetryNow();
   }
 
   private async syncLiveTles(): Promise<void> {
@@ -513,7 +603,9 @@ export class EarthEngine {
     const scheduleNext = (frameWorkMs: number) => {
       if (this.disposed) return;
       if (this.isSoftwareRenderer || frameWorkMs > 55) {
-        const delay = Math.min(90, Math.max(28, Math.round(frameWorkMs * 0.6)));
+        const delay = this.isSoftwareRenderer
+          ? Math.min(140, Math.max(48, Math.round(frameWorkMs * 0.85)))
+          : Math.min(90, Math.max(28, Math.round(frameWorkMs * 0.6)));
         this.frameTimerId = window.setTimeout(() => {
           this.frameTimerId = null;
           if (!this.disposed) {
@@ -637,9 +729,12 @@ export class EarthEngine {
       // Update Sun billboard + Earth occlusion after camera updates
       this.sunSystem?.update(astro.sunDirectionEq, this.camera, this.elapsedSec);
 
-      // Update Landmark markers & inspection reticle
+      // Update Landmark markers, live planetary events, and measurement arc
+      const postCamDist = this.camera.position.length();
       this.landmarkLayer?.setLandmarksVisible(this.layers.landmarks);
-      this.landmarkLayer?.update(this.elapsedSec, this.camera.position.length());
+      this.landmarkLayer?.update(this.elapsedSec, postCamDist);
+      this.planetaryEventsLayer?.update(this.elapsedSec, postCamDist);
+      this.measurementLayer?.update(this.elapsedSec, postCamDist);
 
       // Render HDR + Selective Bloom + ACES OutputPass
       this.postProcessing.render();
@@ -713,6 +808,12 @@ export class EarthEngine {
       selectedSatelliteId: this.selectedSatelliteId,
       followingSatelliteId: this.followingSatelliteId,
       inspection,
+      selectedEvent: this.selectedEvent,
+      earthquakes: this.earthquakes,
+      naturalEvents: this.naturalEvents,
+      eventsSyncStatus: this.eventsSyncStatus,
+      measurement: this.measurementLayer?.getTelemetry() ?? null,
+      isMeasuring: this.isMeasuring,
       tleSyncStatus: this.tleSyncStatus,
       cloudSyncStatus: this.cloudSyncStatus,
       cloudSourceLabel: this.cloudSourceLabel,
@@ -753,6 +854,38 @@ export class EarthEngine {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
   };
 
+  private pickVisiblePlanetaryEvent(earthHitDist: number): PlanetaryEventSelection | null {
+    if (!this.planetaryEventsLayer) return null;
+    const hitMeshes = this.planetaryEventsLayer.getVisibleHitMeshes();
+    if (hitMeshes.length === 0) return null;
+
+    this.tmpCamLocal.copy(this.camera.position).applyMatrix4(this.invEarthWorldMatrix);
+    const hits = this.raycaster.intersectObjects(hitMeshes, false);
+    const visibleHit = hits.find((h) => {
+      if (h.distance > earthHitDist + 0.015) return false;
+      const anchorPos = h.object.parent ? h.object.parent.position : h.object.position;
+      this.tmpMarkerNormal.copy(anchorPos).normalize();
+      this.tmpToCam.subVectors(this.tmpCamLocal, anchorPos);
+      return this.tmpMarkerNormal.dot(this.tmpToCam) > -0.02;
+    });
+    if (!visibleHit) return null;
+    return this.planetaryEventsLayer.getEventFromObject(visibleHit.object) ?? null;
+  }
+
+  private pickVisibleLandmark(earthHitDist: number): GeoLocation | null {
+    if (!this.layers.landmarks || !this.landmarkLayer) return null;
+    this.tmpCamLocal.copy(this.camera.position).applyMatrix4(this.invEarthWorldMatrix);
+    const lmHits = this.raycaster.intersectObjects(this.landmarkLayer.markerMeshes, false);
+    const visibleLmHit = lmHits.find((h) => {
+      if (h.distance > earthHitDist + 0.015) return false;
+      this.tmpMarkerNormal.copy(h.object.position).normalize();
+      this.tmpToCam.subVectors(this.tmpCamLocal, h.object.position);
+      return this.tmpMarkerNormal.dot(this.tmpToCam) > -0.02;
+    });
+    if (!visibleLmHit) return null;
+    return this.landmarkLayer.getLocationFromObject(visibleLmHit.object) ?? null;
+  }
+
   private handlePointerUp = (e: PointerEvent): void => {
     if (e.button !== 0 || !this.pointerDownPos) return;
     const dx = e.clientX - this.pointerDownPos.x;
@@ -788,6 +921,32 @@ export class EarthEngine {
       : null;
     const earthHitDist = earthHit ? earthHit.distance : Infinity;
 
+    // Measurement mode (Shift+Click shortcut or active Measure tool)
+    if (e.shiftKey || this.isMeasuring) {
+      const eventHit = this.pickVisiblePlanetaryEvent(earthHitDist);
+      if (eventHit) {
+        const label =
+          eventHit.kind === 'earthquake'
+            ? `M${eventHit.event.mag.toFixed(1)} ${eventHit.event.place}`
+            : eventHit.event.title;
+        this.dropMeasurementPoint({ lat: eventHit.event.lat, lon: eventHit.event.lon, label });
+        return;
+      }
+
+      const lmHit = this.pickVisibleLandmark(earthHitDist);
+      if (lmHit) {
+        this.dropMeasurementPoint({ lat: lmHit.lat, lon: lmHit.lon, label: lmHit.name });
+        return;
+      }
+
+      if (earthHit) {
+        const nearest = findNearestLocation(earthHit.lat, earthHit.lon);
+        const label = nearest.distanceKm <= 65 ? nearest.location.name : undefined;
+        this.dropMeasurementPoint({ lat: earthHit.lat, lon: earthHit.lon, label });
+      }
+      return;
+    }
+
     // 1. Check Satellite hits strictly in front of Earth
     if (this.layers.satellites && this.satelliteSystem) {
       const satHits = this.raycaster.intersectObjects(this.satelliteSystem.hitMeshes, false);
@@ -801,26 +960,21 @@ export class EarthEngine {
       }
     }
 
-    // 2. Check Landmark beacon hits strictly in front of Earth & facing the camera
-    if (this.layers.landmarks && this.landmarkLayer) {
-      this.tmpCamLocal.copy(this.camera.position).applyMatrix4(this.invEarthWorldMatrix);
-      const lmHits = this.raycaster.intersectObjects(this.landmarkLayer.markerMeshes, false);
-      const visibleLmHit = lmHits.find((h) => {
-        if (h.distance > earthHitDist + 0.015) return false;
-        this.tmpMarkerNormal.copy(h.object.position).normalize();
-        this.tmpToCam.subVectors(this.tmpCamLocal, h.object.position);
-        return this.tmpMarkerNormal.dot(this.tmpToCam) > -0.02;
-      });
-      if (visibleLmHit) {
-        const loc = this.landmarkLayer.getLocationFromObject(visibleLmHit.object);
-        if (loc) {
-          this.focusLocation(loc);
-          return;
-        }
-      }
+    // 2. Check Live Planetary Event markers strictly in front of Earth & facing the camera
+    const visibleEventHit = this.pickVisiblePlanetaryEvent(earthHitDist);
+    if (visibleEventHit) {
+      this.selectPlanetaryEvent(visibleEventHit, false);
+      return;
     }
 
-    // 3. Inspect displaced Earth surface coordinates
+    // 3. Check Landmark beacon hits strictly in front of Earth & facing the camera
+    const visibleLmHit = this.pickVisibleLandmark(earthHitDist);
+    if (visibleLmHit) {
+      this.focusLocation(visibleLmHit);
+      return;
+    }
+
+    // 4. Inspect displaced Earth surface coordinates
     if (earthHit) {
       this.inspectSurfacePoint(earthHit.lat, earthHit.lon);
     }
@@ -833,6 +987,10 @@ export class EarthEngine {
       patch.liveClouds !== undefined && patch.liveClouds !== this.layers.liveClouds;
     const auroraModeChanged =
       patch.liveAurora !== undefined && patch.liveAurora !== this.layers.liveAurora;
+    const eventsVisChanged =
+      (patch.earthquakes !== undefined && patch.earthquakes !== this.layers.earthquakes) ||
+      (patch.naturalEvents !== undefined && patch.naturalEvents !== this.layers.naturalEvents) ||
+      (patch.wildfires !== undefined && patch.wildfires !== this.layers.wildfires);
     const reliefChanged =
       (patch.terrainRelief !== undefined && patch.terrainRelief !== this.layers.terrainRelief) ||
       (patch.displacementScale !== undefined &&
@@ -847,8 +1005,23 @@ export class EarthEngine {
     if (auroraModeChanged && this.layers.liveAurora && !this.ovationGrid && this.auroraSyncStatus !== 'syncing') {
       void this.syncLiveSpaceWeather();
     }
+    if (eventsVisChanged) {
+      this.planetaryEventsLayer?.setVisibility({
+        earthquakes: this.layers.earthquakes,
+        naturalEvents: this.layers.naturalEvents,
+        wildfires: this.layers.wildfires,
+      });
+    }
     if (reliefChanged) {
       this.landmarkLayer?.syncTerrainRelief(
+        this.layers.terrainRelief,
+        this.layers.displacementScale,
+      );
+      this.planetaryEventsLayer?.syncTerrainRelief(
+        this.layers.terrainRelief,
+        this.layers.displacementScale,
+      );
+      this.measurementLayer?.syncTerrainRelief(
         this.layers.terrainRelief,
         this.layers.displacementScale,
       );
@@ -889,6 +1062,7 @@ export class EarthEngine {
     this.followingSatelliteId = null;
     this.cameraController.setFollowMode(false);
     this.selectedSatelliteId = null;
+    this.selectedEvent = null;
     this.satelliteSystem?.setSelected(null);
 
     this.inspectedCoords = { lat, lon, matchedLocation };
@@ -896,14 +1070,95 @@ export class EarthEngine {
     this.emitTelemetryNow();
   }
 
+  public selectPlanetaryEvent(selection: PlanetaryEventSelection, flyTo = true): void {
+    this.followingSatelliteId = null;
+    this.cameraController.setFollowMode(false);
+    this.selectedSatelliteId = null;
+    this.inspectedCoords = null;
+    this.currentInspection = null;
+    this.satelliteSystem?.setSelected(null);
+
+    // Ensure the event's corresponding 3D layer is visible when selected from the drawer
+    if (selection.kind === 'earthquake' && !this.layers.earthquakes) {
+      this.layers.earthquakes = true;
+    } else if (selection.kind === 'natural') {
+      if (selection.event.category === 'wildfires' && !this.layers.wildfires) {
+        this.layers.wildfires = true;
+      } else if (selection.event.category !== 'wildfires' && !this.layers.naturalEvents) {
+        this.layers.naturalEvents = true;
+      }
+    }
+    this.planetaryEventsLayer?.setVisibility({
+      earthquakes: this.layers.earthquakes,
+      naturalEvents: this.layers.naturalEvents,
+      wildfires: this.layers.wildfires,
+    });
+
+    this.selectedEvent = selection;
+    const { lat, lon } = selection.event;
+    this.landmarkLayer?.setPin(lat, lon);
+    if (flyTo) {
+      const dir = this.latLonToWorldDirection(lat, lon);
+      this.cameraController.flyToDirection(dir, 1.78);
+    }
+    this.emitTelemetryNow();
+  }
+
+  public startMeasurement(startEndpoint?: MeasurementEndpoint): void {
+    this.followingSatelliteId = null;
+    this.cameraController.setFollowMode(false);
+    this.selectedSatelliteId = null;
+    this.selectedEvent = null;
+    this.inspectedCoords = null;
+    this.currentInspection = null;
+    this.satelliteSystem?.setSelected(null);
+    this.landmarkLayer?.clearPin();
+
+    this.isMeasuring = true;
+    if (startEndpoint) {
+      this.measurementLayer?.setStart(startEndpoint);
+    } else {
+      this.measurementLayer?.clear();
+    }
+    this.emitTelemetryNow();
+  }
+
+  public dropMeasurementPoint(endpoint: MeasurementEndpoint): void {
+    const current = this.measurementLayer?.getTelemetry();
+    this.selectedSatelliteId = null;
+    this.selectedEvent = null;
+    this.inspectedCoords = null;
+    this.currentInspection = null;
+    this.satelliteSystem?.setSelected(null);
+    this.landmarkLayer?.clearPin();
+
+    if (!current || current.end !== null) {
+      this.measurementLayer?.setStart(endpoint);
+      this.isMeasuring = true;
+    } else {
+      this.measurementLayer?.setEnd(endpoint);
+      this.isMeasuring = false;
+    }
+    this.emitTelemetryNow();
+  }
+
+  public clearMeasurement(): void {
+    this.isMeasuring = false;
+    this.measurementLayer?.clear();
+    this.emitTelemetryNow();
+  }
+
   public clearSelection(): void {
     this.inspectedCoords = null;
     this.currentInspection = null;
+    this.selectedEvent = null;
     this.selectedSatelliteId = null;
     this.followingSatelliteId = null;
+    this.isMeasuring = false;
     this.cameraController.setFollowMode(false);
     this.satelliteSystem?.setSelected(null);
     this.landmarkLayer?.clearPin();
+    this.measurementLayer?.clear();
     this.emitTelemetryNow();
   }
 
@@ -914,14 +1169,16 @@ export class EarthEngine {
   }
 
   public zoomCloserToInspection(): void {
-    if (!this.inspectedCoords) return;
-    const dir = this.latLonToWorldDirection(this.inspectedCoords.lat, this.inspectedCoords.lon);
+    const coords = this.inspectedCoords ?? (this.selectedEvent ? this.selectedEvent.event : null);
+    if (!coords) return;
+    const dir = this.latLonToWorldDirection(coords.lat, coords.lon);
     this.cameraController.flyToDirection(dir, 1.32, new THREE.Vector3(0, 0, 0), 1.0);
   }
 
   public selectSatellite(noradId: number, follow = false): void {
     this.inspectedCoords = null;
     this.currentInspection = null;
+    this.selectedEvent = null;
     this.landmarkLayer?.clearPin();
 
     if (!this.layers.satellites) {
@@ -957,6 +1214,49 @@ export class EarthEngine {
       return;
     }
     this.emitTelemetryNow();
+  }
+
+  public getCameraViewState(): { lat: number; lon: number; altKm: number } {
+    this.earthSpinGroup.updateMatrixWorld(true);
+    this.invEarthWorldMatrix.copy(this.earthSpinGroup.matrixWorld).invert();
+    this.tmpCamLocal.copy(this.camera.position).applyMatrix4(this.invEarthWorldMatrix);
+    const { lat, lon } = vector3ToLatLon(this.tmpCamLocal);
+    const altKm = Math.max(0, Math.round((this.camera.position.length() - 1.0) * EARTH_RADIUS_KM));
+    return {
+      lat: Math.round(lat * 100) / 100,
+      lon: Math.round(lon * 100) / 100,
+      altKm,
+    };
+  }
+
+  public restoreViewState(lat: number, lon: number, altKm?: number): void {
+    const safeLat = THREE.MathUtils.clamp(lat, -89.5, 89.5);
+    const safeLon = ((((lon + 180) % 360) + 360) % 360) - 180;
+    const safeAlt = altKm !== undefined && Number.isFinite(altKm)
+      ? THREE.MathUtils.clamp(altKm, 1400, 150000)
+      : undefined;
+
+    if (!this.textures) {
+      this.pendingInitialView = { lat: safeLat, lon: safeLon, altKm: safeAlt };
+      return;
+    }
+
+    this.followingSatelliteId = null;
+    this.cameraController.setFollowMode(false);
+    const worldDir = this.latLonToWorldDirection(safeLat, safeLon);
+    const dist = THREE.MathUtils.clamp(
+      1.0 + (safeAlt ?? 14900) / EARTH_RADIUS_KM,
+      1.22,
+      24.0,
+    );
+    this.cameraController.flyToDirection(worldDir, dist, new THREE.Vector3(0, 0, 0), 1.2);
+  }
+
+  public captureCleanSnapshotDataUrl(): string {
+    // Render one fresh frame synchronously on the current JS turn before reading the WebGL drawing buffer
+    // so we get a crisp HUD-free PNG without paying the continuous preserveDrawingBuffer GPU penalty.
+    this.postProcessing.render();
+    return this.renderer.domElement.toDataURL('image/png');
   }
 
   public applyCameraPreset(preset: CameraPresetId): void {
@@ -1011,6 +1311,14 @@ export class EarthEngine {
         if (!this.layers.terrainRelief) this.layers.terrainRelief = true;
         this.layers.displacementScale = Math.max(this.layers.displacementScale, 0.028);
         this.landmarkLayer?.syncTerrainRelief(
+          this.layers.terrainRelief,
+          this.layers.displacementScale,
+        );
+        this.planetaryEventsLayer?.syncTerrainRelief(
+          this.layers.terrainRelief,
+          this.layers.displacementScale,
+        );
+        this.measurementLayer?.syncTerrainRelief(
           this.layers.terrainRelief,
           this.layers.displacementScale,
         );
@@ -1071,6 +1379,7 @@ export class EarthEngine {
     if (this.bootSyncTimerId !== null) window.clearTimeout(this.bootSyncTimerId);
     if (this.spaceWeatherTimerId !== null) window.clearInterval(this.spaceWeatherTimerId);
     if (this.liveCloudTimerId !== null) window.clearInterval(this.liveCloudTimerId);
+    if (this.planetaryEventsTimerId !== null) window.clearInterval(this.planetaryEventsTimerId);
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
@@ -1084,6 +1393,8 @@ export class EarthEngine {
     this.atmosphereMaterial?.dispose();
     this.auroraLayer?.dispose();
     this.landmarkLayer?.dispose();
+    this.planetaryEventsLayer?.dispose();
+    this.measurementLayer?.dispose();
     this.satelliteSystem?.dispose();
     this.starfield?.dispose();
     this.sunSystem?.dispose();

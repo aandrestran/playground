@@ -9,7 +9,9 @@ A real-time WebGL2 3D interactive Earth explorer and orbital satellite tracker b
 - **Live Weather Satellite Cloud Deck & Real-Time Surface Shadows**: Near-real-time global EUMETSAT cloud imagery (updated every 3 hours) with thermal-IR polar calibration, analytic ray-sphere cloud shadows cast onto Earth, and instant toggle/fallback to the bundled 8K NASA mosaic.
 - **Night-Side City Lights & Live NOAA Space-Weather Auroras**: 8K NASA Black Marble urban illumination with selective HDR bloom (attenuated by overhead cloud cover) and live NOAA SWPC OVATION volumetric polar auroras + real-time Planetary Kp geomagnetic telemetry (with procedural dipole fallback).
 - **Astronomical Accuracy**: Live UTC subsolar illumination, 23.44° axial obliquity, seasonal day-of-year scrubber, NASA LRO/LOLA Moon with Lommel-Seeliger regolith shading, and 4K Milky Way + spectral B-V starfield.
-- **Geospatial Explorer & Live SGP4 Satellites**: Instant search across 67 global cities, peaks, and spaceports; click-anywhere geodetic lat/lon, elevation, and local solar horizon inspector; real-time SGP4 propagation for ISS, Tiangong, Hubble, Terra, Aqua, NOAA-20, Sentinel-2A, and GOES-16 with live TLE sync and spacecraft chase-cam.
+- **Live Planetary Events 3D Layer**: Real-time USGS M2.5+ 24h earthquakes (magnitude-scaled seismic pulse rings) and NASA EONET v3 active volcanoes, severe storms, sea/lake ice, and opt-in wildfires, backed by edge-cached Vercel Functions.
+- **Geospatial Explorer, Live Weather & 3D Measurement**: Instant search across 67 global cities, peaks, and spaceports; click-anywhere geodetic lat/lon, elevation, solar horizon, and live Open-Meteo surface weather (`°C / °F`); interactive 3D great-circle distance & flight/ISS transit arc (`Shift + Click`); shareable `#lat=&lon=&alt=` viewpoint links; and clean HUD-free PNG snapshots.
+- **Live SGP4 Satellites**: Real-time propagation for ISS, Tiangong, Hubble, Terra, Aqua, NOAA-20, Sentinel-2A, and GOES-16 with live NORAD TLE sync and collision-safe spacecraft chase-cam.
 
 ## Development
 

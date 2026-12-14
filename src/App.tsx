@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
+import { fetchSurfaceWeather } from '@/services/weatherService';
 import type {
   CameraPresetId,
   GeoLocation,
   LayerSettings,
   LoadProgress,
+  MeasurementEndpoint,
+  PlanetaryEventSelection,
+  SurfaceWeather,
   TelemetrySnapshot,
 } from '@/types/terra';
 import { ControlDrawer } from '@/ui/ControlDrawer';
@@ -31,6 +35,12 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   selectedSatelliteId: null,
   followingSatelliteId: null,
   inspection: null,
+  selectedEvent: null,
+  earthquakes: [],
+  naturalEvents: [],
+  eventsSyncStatus: 'syncing',
+  measurement: null,
+  isMeasuring: false,
   tleSyncStatus: 'syncing',
   cloudSyncStatus: 'syncing',
   cloudSourceLabel: 'NASA 8K Mosaic',
@@ -49,9 +59,32 @@ const INITIAL_PROGRESS: LoadProgress = {
   ready: false,
 };
 
+function parseViewHash(hash: string): { lat: number; lon: number; altKm?: number } | null {
+  if (!hash || hash.length < 2) return null;
+  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
+  const params = new URLSearchParams(raw);
+  const latRaw = params.get('lat');
+  const lonRaw = params.get('lon');
+  if (latRaw === null || lonRaw === null || latRaw.trim() === '' || lonRaw.trim() === '') {
+    return null;
+  }
+
+  const lat = Number(latRaw);
+  const lon = Number(lonRaw);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+    return null;
+  }
+
+  const altRaw = params.get('alt');
+  const altNum = altRaw !== null && altRaw.trim() !== '' ? Number(altRaw) : undefined;
+  const altKm = altNum !== undefined && Number.isFinite(altNum) ? altNum : undefined;
+  return { lat, lon, altKm };
+}
+
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<EarthEngine | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
   const [progress, setProgress] = useState<LoadProgress>(INITIAL_PROGRESS);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
@@ -59,6 +92,21 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const [activePreset, setActivePreset] = useState<CameraPresetId | null>('orbital');
+  const [weather, setWeather] = useState<SurfaceWeather | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [weatherUnit, setWeatherUnit] = useState<'C' | 'F'>('C');
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastMessage(null);
+    }, 2400);
+  }, []);
 
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -70,13 +118,62 @@ export function App() {
     });
     engineRef.current = engine;
 
+    const initialHashView = parseViewHash(window.location.hash);
+    if (initialHashView) {
+      setActivePreset(null);
+      engine.restoreViewState(initialHashView.lat, initialHashView.lon, initialHashView.altKm);
+    }
+
+    const onHashChange = () => {
+      const parsed = parseViewHash(window.location.hash);
+      if (parsed) {
+        setActivePreset(null);
+        engine.restoreViewState(parsed.lat, parsed.lon, parsed.altKm);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+
     return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
       engine.dispose();
       engineRef.current = null;
     };
   }, []);
 
-  // Global keyboard shortcuts (H = Zen Mode, Space = Play/Pause, Escape = Close panels)
+  // Hydrate live Open-Meteo surface weather whenever an inspected coordinate changes (0.1° quantized)
+  const weatherLat = telemetry.inspection
+    ? Math.round(telemetry.inspection.lat * 10) / 10
+    : null;
+  const weatherLon = telemetry.inspection
+    ? Math.round(telemetry.inspection.lon * 10) / 10
+    : null;
+
+  useEffect(() => {
+    if (weatherLat === null || weatherLon === null) {
+      setWeather(null);
+      setWeatherLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setWeather(null);
+    setWeatherLoading(true);
+
+    void fetchSurfaceWeather(weatherLat, weatherLon, controller.signal).then((result) => {
+      if (controller.signal.aborted) return;
+      setWeather(result);
+      setWeatherLoading(false);
+    });
+
+    return () => {
+      controller.abort();
+    };
+  }, [weatherLat, weatherLon]);
+
+  // Global keyboard shortcuts (H = Zen Mode, Space = Play/Pause, Escape = Close panels/cancel measure)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -97,6 +194,8 @@ export function App() {
       } else if (e.key === 'Escape') {
         if (zenMode) {
           setZenMode(false);
+        } else if (telemetry.isMeasuring) {
+          engineRef.current?.clearMeasurement();
         } else if (drawerOpen) {
           setDrawerOpen(false);
         } else {
@@ -106,7 +205,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawerOpen, telemetry.isPlaying, zenMode]);
+  }, [drawerOpen, telemetry.isMeasuring, telemetry.isPlaying, zenMode]);
 
   const handleUpdateLayers = useCallback((patch: Partial<LayerSettings>) => {
     setLayers((prev) => {
@@ -145,6 +244,66 @@ export function App() {
     engineRef.current?.selectSatellite(noradId, follow);
   }, []);
 
+  const handleSelectEvent = useCallback((selection: PlanetaryEventSelection) => {
+    setActivePreset(null);
+    setLayers((prev) => {
+      if (selection.kind === 'earthquake' && !prev.earthquakes) {
+        return { ...prev, earthquakes: true };
+      }
+      if (selection.kind === 'natural') {
+        if (selection.event.category === 'wildfires' && !prev.wildfires) {
+          return { ...prev, wildfires: true };
+        }
+        if (selection.event.category !== 'wildfires' && !prev.naturalEvents) {
+          return { ...prev, naturalEvents: true };
+        }
+      }
+      return prev;
+    });
+    engineRef.current?.selectPlanetaryEvent(selection, true);
+  }, []);
+
+  const handleToggleMeasure = useCallback(() => {
+    if (telemetry.isMeasuring || telemetry.measurement !== null) {
+      engineRef.current?.clearMeasurement();
+    } else {
+      engineRef.current?.startMeasurement();
+    }
+  }, [telemetry.isMeasuring, telemetry.measurement]);
+
+  const handleStartMeasureFrom = useCallback((endpoint: MeasurementEndpoint) => {
+    engineRef.current?.startMeasurement(endpoint);
+  }, []);
+
+  const handleShareView = useCallback(() => {
+    const view = engineRef.current?.getCameraViewState();
+    if (!view) return;
+    const hash = `#lat=${view.lat.toFixed(2)}&lon=${view.lon.toFixed(2)}&alt=${view.altKm}`;
+    window.history.replaceState(null, '', hash);
+    const fullUrl = window.location.href;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard
+        .writeText(fullUrl)
+        .then(() => showToast('Viewpoint link copied'))
+        .catch(() => showToast('Viewpoint hash updated'));
+    } else {
+      showToast('Viewpoint hash updated');
+    }
+  }, [showToast]);
+
+  const handleCaptureSnapshot = useCallback(() => {
+    const dataUrl = engineRef.current?.captureCleanSnapshotDataUrl();
+    if (!dataUrl) return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `terra-${stamp}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('Clean PNG snapshot saved');
+  }, [showToast]);
+
   const selectedSatellite = useMemo(() => {
     if (telemetry.selectedSatelliteId === null) return null;
     return telemetry.satellites.find((s) => s.noradId === telemetry.selectedSatelliteId) ?? null;
@@ -159,7 +318,11 @@ export function App() {
 
   return (
     <main className="terra-shell">
-      <div ref={canvasHostRef} id="terra-canvas-host" className="terra-canvas-host" />
+      <div
+        ref={canvasHostRef}
+        id="terra-canvas-host"
+        className={`terra-canvas-host${telemetry.isMeasuring ? ' is-measuring' : ''}`}
+      />
 
       <LoadingCurtain progress={progress} />
 
@@ -174,6 +337,12 @@ export function App() {
         </button>
       )}
 
+      {toastMessage && (
+        <div id="hud-toast" className="hud-toast glass-panel mono" role="status" aria-live="polite">
+          {toastMessage}
+        </div>
+      )}
+
       <div className={`hud-layer${zenMode ? ' is-zen' : ''}`} aria-hidden={zenMode} inert={zenMode}>
         <TopBar
           simulationDateMs={telemetry.simulationDateMs}
@@ -181,10 +350,14 @@ export function App() {
           subsolarLon={telemetry.subsolarLon}
           activePreset={activePreset}
           drawerOpen={drawerOpen}
+          isMeasuring={telemetry.isMeasuring}
           onSelectPreset={handleSelectPreset}
           onSelectLocation={handleSelectLocation}
           onSelectSatellite={(id) => handleSelectSatellite(id, false)}
           onToggleDrawer={() => setDrawerOpen((o) => !o)}
+          onToggleMeasure={handleToggleMeasure}
+          onShareView={handleShareView}
+          onCaptureSnapshot={handleCaptureSnapshot}
           onEnterZenMode={enterZenMode}
         />
 
@@ -194,15 +367,26 @@ export function App() {
             telemetry={telemetry}
             onUpdateLayers={handleUpdateLayers}
             onSelectSatellite={handleSelectSatellite}
+            onSelectEvent={handleSelectEvent}
           />
         )}
 
         <InspectorCard
           inspection={telemetry.inspection}
           selectedSatellite={selectedSatellite}
+          selectedEvent={telemetry.selectedEvent}
+          measurement={telemetry.measurement}
+          isMeasuring={telemetry.isMeasuring}
           isFollowingSatellite={
             selectedSatellite !== null && telemetry.followingSatelliteId === selectedSatellite.noradId
           }
+          weather={weather}
+          weatherLoading={weatherLoading}
+          weatherUnit={weatherUnit}
+          onToggleWeatherUnit={() => setWeatherUnit((u) => (u === 'C' ? 'F' : 'C'))}
+          onStartMeasureFrom={handleStartMeasureFrom}
+          onClearMeasurement={() => engineRef.current?.clearMeasurement()}
+          onRestartMeasurement={() => engineRef.current?.startMeasurement()}
           onClose={() => engineRef.current?.clearSelection()}
           onZoomCloser={() => engineRef.current?.zoomCloserToInspection()}
           onToggleFollowSatellite={(id) => engineRef.current?.toggleFollowSatellite(id)}
@@ -220,9 +404,19 @@ export function App() {
         />
 
         <div className="altitude-chip glass-panel mono" aria-live="off">
-          <span>ALT {telemetry.cameraAltitudeKm.toLocaleString()} km</span>
-          <span>·</span>
-          <span>Click Earth to inspect</span>
+          {telemetry.isMeasuring ? (
+            <>
+              <span className="measure-hint-accent">MEASURE MODE</span>
+              <span>·</span>
+              <span>Click Earth to drop point · Esc cancels</span>
+            </>
+          ) : (
+            <>
+              <span>ALT {telemetry.cameraAltitudeKm.toLocaleString()} km</span>
+              <span>·</span>
+              <span>Click to inspect · Shift+Click to measure</span>
+            </>
+          )}
         </div>
       </div>
     </main>

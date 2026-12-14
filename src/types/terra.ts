@@ -75,6 +75,68 @@ export interface SatelliteTelemetry {
   tleEpochIso: string;
 }
 
+export type NaturalEventCategory = 'volcanoes' | 'severeStorms' | 'wildfires' | 'seaLakeIce';
+
+export interface LiveEarthquake {
+  id: string;
+  mag: number;
+  depthKm: number;
+  lat: number;
+  lon: number;
+  place: string;
+  timeMs: number;
+  tsunami: boolean;
+  url: string;
+}
+
+export interface LiveNaturalEvent {
+  id: string;
+  category: NaturalEventCategory;
+  title: string;
+  lat: number;
+  lon: number;
+  dateIso: string;
+  sourceUrl: string;
+}
+
+export type PlanetaryEventSelection =
+  | { kind: 'earthquake'; event: LiveEarthquake }
+  | { kind: 'natural'; event: LiveNaturalEvent };
+
+export interface SurfaceWeather {
+  lat: number;
+  lon: number;
+  temperatureC: number;
+  apparentTempC: number;
+  humidityPct: number;
+  weatherCode: number;
+  conditionLabel: string;
+  cloudCoverPct: number;
+  pressureHpa: number;
+  windSpeedKmh: number;
+  windDirectionDeg: number;
+  windCompass: string;
+  observedTimeUtc: string;
+}
+
+export interface MeasurementEndpoint {
+  lat: number;
+  lon: number;
+  label?: string;
+}
+
+export interface MeasurementTelemetry {
+  start: MeasurementEndpoint;
+  end: MeasurementEndpoint | null;
+  distanceKm: number | null;
+  distanceMi: number | null;
+  distanceNm: number | null;
+  initialBearingDeg: number | null;
+  bearingCompass: string | null;
+  jetFlightHours: number | null;
+  issTransitMin: number | null;
+}
+
 export interface LayerSettings {
   atmosphere: boolean;
   clouds: boolean;
@@ -86,6 +148,9 @@ export interface LayerSettings {
   terrainRelief: boolean;
   displacementScale: number;
   landmarks: boolean;
+  earthquakes: boolean;
+  naturalEvents: boolean;
+  wildfires: boolean;
   satellites: boolean;
   moon: boolean;
   trueMoonScale: boolean;
@@ -120,6 +185,12 @@ export interface TelemetrySnapshot {
   selectedSatelliteId: number | null;
   followingSatelliteId: number | null;
   inspection: SurfaceInspection | null;
+  selectedEvent: PlanetaryEventSelection | null;
+  earthquakes: LiveEarthquake[];
+  naturalEvents: LiveNaturalEvent[];
+  eventsSyncStatus: LiveFeedStatus;
+  measurement: MeasurementTelemetry | null;
+  isMeasuring: boolean;
   tleSyncStatus: LiveFeedStatus;
   cloudSyncStatus: LiveFeedStatus;
   cloudSourceLabel: string;
