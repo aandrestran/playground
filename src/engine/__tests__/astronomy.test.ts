@@ -1,7 +1,12 @@
+import * as Astronomy from 'astronomy-engine';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { computeAstronomyState, computeSurfaceSolarInfo } from '@/engine/AstronomySystem';
-import { latLonToVector3 } from '@/engine/math/geo';
+import {
+  classifyDaylightPhase,
+  computeAstronomyState,
+  computeSurfaceSolarInfo,
+} from '@/engine/AstronomySystem';
+import { eqjToThree, latLonToVector3 } from '@/engine/math/geo';
 
 describe('astronomical ephemeris system', () => {
   it('computes accurate subsolar declination on solstices and equinox', () => {
@@ -43,12 +48,33 @@ describe('astronomical ephemeris system', () => {
     expect(nightInfo.daylightPhase).toBe('Night');
   });
 
-  it('returns physically valid lunar distance and phase fraction', () => {
-    const astro = computeAstronomyState(new Date('2026-12-13T21:00:00Z'));
+  it('returns physically valid geocentric lunar direction (free of topocentric parallax) and phase fraction', () => {
+    const date = new Date('2026-12-13T21:00:00Z');
+    const astro = computeAstronomyState(date);
     expect(astro.moonDistanceKm).toBeGreaterThan(355_000);
     expect(astro.moonDistanceKm).toBeLessThan(407_000);
     expect(astro.moonPhaseFraction).toBeGreaterThanOrEqual(0);
     expect(astro.moonPhaseFraction).toBeLessThanOrEqual(1);
     expect(astro.moonDirectionEq.length()).toBeCloseTo(1, 5);
+
+    // Compare directly against geocentric GeoMoon rotated from EQJ to EQD (true equator of date)
+    const time = Astronomy.MakeTime(date);
+    const moonEqj = Astronomy.GeoMoon(time);
+    const moonEqd = Astronomy.RotateVector(Astronomy.Rotation_EQJ_EQD(time), moonEqj);
+    const expectedDir = eqjToThree(moonEqd.x, moonEqd.y, moonEqd.z).normalize();
+    const angErrDeg = THREE.MathUtils.radToDeg(
+      Math.acos(THREE.MathUtils.clamp(astro.moonDirectionEq.dot(expectedDir), -1, 1)),
+    );
+    expect(angErrDeg).toBeLessThan(0.01);
+  });
+
+  it('classifies twilight phases using geometric solar altitude without double-counting atmospheric refraction', () => {
+    expect(classifyDaylightPhase(6.5)).toBe('Daylight');
+    expect(classifyDaylightPhase(0.0)).toBe('Golden Hour');
+    expect(classifyDaylightPhase(-0.8)).toBe('Golden Hour');
+    expect(classifyDaylightPhase(-0.9)).toBe('Civil Twilight');
+    expect(classifyDaylightPhase(-6.1)).toBe('Nautical Twilight');
+    expect(classifyDaylightPhase(-12.1)).toBe('Astronomical Twilight');
+    expect(classifyDaylightPhase(-18.1)).toBe('Night');
   });
 });

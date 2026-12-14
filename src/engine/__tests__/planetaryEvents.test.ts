@@ -65,11 +65,13 @@ describe('Planetary events & weather parsing', () => {
           id: 'EONET_2',
           title: 'Regional Wildfire Perimeter',
           categories: [{ id: 'wildfires' }],
+          sources: [{ url: 'javascript:alert(1)' }],
           geometry: [
             {
               date: '2026-12-13T15:00:00Z',
               type: 'Polygon',
-              coordinates: [[[-120, 38], [-118, 38], [-118, 40], [-120, 40]]],
+              // RFC 7946 closed ring repeats first vertex at the end; centroid must stay unbiased at (39, -119)
+              coordinates: [[[-120, 38], [-118, 38], [-118, 40], [-120, 40], [-120, 38]]],
             },
           ],
         },
@@ -81,7 +83,7 @@ describe('Planetary events & weather parsing', () => {
             {
               date: '2026-12-13T16:00:00Z',
               type: 'Polygon',
-              coordinates: [[[179, -65], [-179, -65], [-179, -63], [179, -63]]],
+              coordinates: [[[179, -65], [-179, -65], [-179, -63], [179, -63], [179, -65]]],
             },
           ],
         },
@@ -105,9 +107,10 @@ describe('Planetary events & weather parsing', () => {
     expect(parsed![1]).toMatchObject({
       id: 'EONET_2',
       category: 'wildfires',
-      lat: 39,
-      lon: -119,
+      sourceUrl: 'https://eonet.gsfc.nasa.gov/',
     });
+    expect(parsed![1].lat).toBeCloseTo(39, 3);
+    expect(parsed![1].lon).toBeCloseTo(-119, 3);
     expect(parsed![2].id).toBe('EONET_DATE_LINE');
     expect(Math.abs(parsed![2].lon)).toBeGreaterThan(178);
     expect(parsed![2].lat).toBeCloseTo(-64, 1);
@@ -132,7 +135,7 @@ describe('Geodesic bearings and 3D great-circle arcs', () => {
     expect(degreesToCompass(270)).toBe('W');
   });
 
-  it('generates elevated finite slerp points including exact and near-antipodal pairs', () => {
+  it('generates elevated finite slerp points including exact, near-antipodal, and short-arc pairs', () => {
     const antipodal = slerpGreatCirclePoints(0, 0, 0, 180, 64, 1.01);
     expect(antipodal).toHaveLength(65);
     for (const p of antipodal) {
@@ -152,6 +155,12 @@ describe('Geodesic bearings and 3D great-circle arcs', () => {
     expect(endDir.distanceTo(expectedEnd)).toBeLessThan(1e-5);
     expect(nearAnti[0].length()).toBeCloseTo(1.004, 5);
     expect(nearAnti[64].length()).toBeCloseTo(1.004, 5);
+
+    // Very short arc (omega < 1e-4 rad) must interpolate cleanly between distinct endpoints without snapping to start
+    const shortArc = slerpGreatCirclePoints(35.0, 139.0, 35.002, 139.002, 16, 1.01, 1.005, 1.012);
+    const shortEndExpected = latLonToVector3(35.002, 139.002, 1.012);
+    expect(shortArc[0].length()).toBeCloseTo(1.005, 5);
+    expect(shortArc[16].distanceTo(shortEndExpected)).toBeLessThan(1e-6);
   });
 });
 
@@ -209,7 +218,7 @@ describe('PlanetaryEventsLayer & MeasurementLayer 3D local anchoring', () => {
     layer.dispose();
   });
 
-  it('computes accurate NYC -> Tokyo measurement telemetry and terrain-anchored pins', () => {
+  it('computes accurate NYC -> Tokyo measurement telemetry using ISS ground-track speed and returns cloned snapshots', () => {
     const measurement = new MeasurementLayer();
     measurement.syncTerrainRelief(true, 0.02, () => 0.5);
     measurement.setStart({ lat: 40.7128, lon: -74.006, label: 'New York' });
@@ -222,8 +231,17 @@ describe('PlanetaryEventsLayer & MeasurementLayer 3D local anchoring', () => {
     expect(tel!.distanceKm).toBeGreaterThan(10700);
     expect(tel!.distanceKm).toBeLessThan(11000);
     expect(tel!.jetFlightHours).toBeGreaterThan(12);
-    expect(tel!.issTransitMin).toBeGreaterThan(22);
+    // ISS ground-track speed ≈ 7.19 km/s -> ~25.1 min for ~10,840 km
+    expect(tel!.issTransitMin).toBeGreaterThan(24.5);
+    expect(tel!.issTransitMin).toBeLessThan(26.0);
     expect(tel!.bearingCompass).toBe('NNW');
+
+    // Mutating returned snapshot must not corrupt internal MeasurementLayer state
+    tel!.start.lat = 0;
+    tel!.end!.lon = 0;
+    const tel2 = measurement.getTelemetry();
+    expect(tel2!.start.lat).toBeCloseTo(40.7128, 4);
+    expect(tel2!.end!.lon).toBeCloseTo(139.6503, 4);
 
     measurement.dispose();
   });

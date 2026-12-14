@@ -22,13 +22,13 @@ const SUN_FRAG = /* glsl */ `
     if (d > 1.0) discard;
 
     // Blazing solar photosphere core
-    float disc = smoothstep(0.11, 0.055, d);
+    float disc = 1.0 - smoothstep(0.055, 0.11, d);
     // Exponential solar corona falloff
     float innerCorona = exp(-d * 6.8) * 1.15;
     float outerCorona = exp(-d * 2.8) * 0.34;
 
     // Subtle optical diffraction rays & horizontal orbital lens glint (zero-safe integer power)
-    float angle = atan(p.y, p.x);
+    float angle = d > 1e-6 ? atan(p.y, p.x) : 0.0;
     float cRay = abs(cos(angle * 3.0 + 0.35));
     float c2 = cRay * cRay;
     float c4 = c2 * c2;
@@ -46,11 +46,12 @@ const SUN_FRAG = /* glsl */ `
     float limbFlash = smoothstep(0.02, 0.35, uOcclusion) * (1.0 - smoothstep(0.35, 0.85, uOcclusion));
     vec3 diamondRing = vec3(1.0, 0.62, 0.28) * exp(-d * 3.5) * limbFlash * 0.65;
 
-    vec3 finalColor = (coreColor + coronaColor + diamondRing) * uOcclusion;
-    float alpha = clamp((disc + innerCorona + outerCorona + anamorphic) * uOcclusion, 0.0, 1.0);
-    if (alpha < 0.002) discard;
+    float baseAlpha = clamp(disc + innerCorona + outerCorona + anamorphic, 0.0, 1.0);
+    if (baseAlpha * uOcclusion < 0.002) discard;
 
-    gl_FragColor = vec4(finalColor, alpha);
+    // Apply uOcclusion linearly once with alpha = 1.0 under AdditiveBlending (SRC_ALPHA, ONE)
+    vec3 finalColor = (coreColor + coronaColor + diamondRing) * baseAlpha * uOcclusion;
+    gl_FragColor = vec4(finalColor, 1.0);
   }
 `;
 
@@ -59,10 +60,13 @@ export class SunSystem {
   public readonly sunDistance = 125;
   private spriteMesh: THREE.Mesh;
   private material: THREE.ShaderMaterial;
-  private readonly sunWorldPos = new THREE.Vector3();
-  private readonly toSun = new THREE.Vector3();
+  private readonly camWorldPos = new THREE.Vector3();
+  private readonly camLocalPos = new THREE.Vector3();
+  private readonly camWorldQuat = new THREE.Quaternion();
+  private readonly toSunWorld = new THREE.Vector3();
   private readonly toEarth = new THREE.Vector3();
   private readonly parentWorldQuat = new THREE.Quaternion();
+  private readonly parentWorldQuatInv = new THREE.Quaternion();
 
   constructor() {
     this.group.name = 'SunSystem';
@@ -83,6 +87,7 @@ export class SunSystem {
 
     this.spriteMesh = new THREE.Mesh(planeGeo, this.material);
     this.spriteMesh.renderOrder = 20;
+    this.spriteMesh.frustumCulled = false;
     this.group.add(this.spriteMesh);
   }
 
@@ -91,27 +96,32 @@ export class SunSystem {
     camera: THREE.Camera,
     elapsedSec: number,
   ): void {
-    this.spriteMesh.position.copy(sunDirectionEq).multiplyScalar(this.sunDistance);
+    camera.getWorldPosition(this.camWorldPos);
+    camera.getWorldQuaternion(this.camWorldQuat);
+    this.group.getWorldQuaternion(this.parentWorldQuat);
+    this.parentWorldQuatInv.copy(this.parentWorldQuat).invert();
+
+    // Place the Sun billboard camera-relative along sunDirectionEq so it behaves as a source at
+    // infinity with zero parallax even at Moon/true-scale distances.
+    this.camLocalPos.copy(this.camWorldPos);
+    this.group.worldToLocal(this.camLocalPos);
+    this.spriteMesh.position.copy(this.camLocalPos).addScaledVector(sunDirectionEq, this.sunDistance);
+
     // Compensate for eclipticTiltGroup rotation so solar billboard & lens flare stay perfectly screen-aligned
-    this.group.getWorldQuaternion(this.parentWorldQuat).invert();
-    this.spriteMesh.quaternion.copy(this.parentWorldQuat).multiply(camera.quaternion);
+    this.spriteMesh.quaternion.copy(this.parentWorldQuatInv).multiply(this.camWorldQuat);
     this.material.uniforms.uTime.value = elapsedSec;
 
-    // Analytic Earth-sphere eclipse occlusion from camera perspective
-    this.spriteMesh.getWorldPosition(this.sunWorldPos);
-    this.toSun.subVectors(this.sunWorldPos, camera.position);
-    const distToSun = this.toSun.length();
-    this.toSun.divideScalar(Math.max(distToSun, 0.001));
-
-    this.toEarth.set(0, 0, 0).sub(camera.position);
+    // Analytic parallel-ray Earth-sphere eclipse occlusion from camera perspective
+    this.toSunWorld.copy(sunDirectionEq).applyQuaternion(this.parentWorldQuat).normalize();
+    this.toEarth.set(0, 0, 0).sub(this.camWorldPos);
     const distToEarth = this.toEarth.length();
 
-    if (distToEarth < distToSun && distToEarth > 1.001) {
-      const proj = this.toEarth.dot(this.toSun);
+    if (distToEarth > 1.001) {
+      const proj = this.toEarth.dot(this.toSunWorld);
       if (proj > 0) {
         const perpSq = Math.max(0, distToEarth * distToEarth - proj * proj);
         const perpDist = Math.sqrt(perpSq);
-        // Smooth atmospheric sunrise transition across [0.985, 1.055] Earth radii
+        // Smooth atmospheric sunrise transition across [0.985, 1.06] Earth radii
         const visibility = THREE.MathUtils.smoothstep(perpDist, 0.985, 1.06);
         this.material.uniforms.uOcclusion.value = visibility;
         return;

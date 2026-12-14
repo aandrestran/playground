@@ -16,7 +16,19 @@ export function LoadingCurtain({ progress }: LoadingCurtainProps) {
           <span className="loading-title">TERRA</span>
           <span className="loading-pct mono">{progress.percent}%</span>
         </div>
-        <div className="loading-track" role="progressbar" aria-valuenow={progress.percent} aria-valuemin={0} aria-valuemax={100}>
+        <div
+          className="loading-track"
+          role="progressbar"
+          aria-label="Loading TERRA planetary assets"
+          aria-valuenow={progress.percent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuetext={
+            progress.ready
+              ? '100% — Orbital telemetry synchronized'
+              : `${progress.percent}% — Loading ${progress.currentAsset}`
+          }
+        >
           <div className="loading-fill" style={{ width: `${progress.percent}%` }} />
         </div>
         <div className="loading-asset mono">

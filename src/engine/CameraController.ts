@@ -13,6 +13,14 @@ interface FlyTransition {
 }
 
 const MIN_EARTH_CLEARANCE_RADIUS = 1.18;
+const HARD_EARTH_CLEARANCE_RADIUS = 1.12;
+const DEFAULT_MIN_DISTANCE = 1.16;
+const CHASE_MIN_DISTANCE = 0.14;
+const MAX_CHASE_ACQUISITION_SEC = 2.4;
+
+function isFiniteVec3(v: THREE.Vector3): boolean {
+  return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+}
 
 /**
  * Slerps unit vector `from` toward unit vector `to` by fraction `t` in [0, 1],
@@ -25,11 +33,19 @@ export function slerpUnitDirections(
   t: number,
   out = new THREE.Vector3(),
 ): THREE.Vector3 {
+  const clampedT = THREE.MathUtils.clamp(Number.isFinite(t) ? t : 0, 0, 1);
+  if (clampedT <= 0) {
+    return out.copy(from).normalize();
+  }
+  if (clampedT >= 1) {
+    return out.copy(to).normalize();
+  }
+
   const dot = THREE.MathUtils.clamp(from.dot(to), -1, 1);
   const omega = Math.acos(dot);
 
-  if (omega < 1e-5) {
-    return out.copy(to).normalize();
+  if (omega < 1e-4) {
+    return out.copy(from).lerp(to, clampedT).normalize();
   }
 
   // Orthonormal tangent inside the exact (from, to) plane; only pick an arbitrary
@@ -42,7 +58,7 @@ export function slerpUnitDirections(
     tangent.normalize();
   }
 
-  const angle = t * omega;
+  const angle = clampedT * omega;
   return out
     .copy(from)
     .multiplyScalar(Math.cos(angle))
@@ -52,14 +68,34 @@ export function slerpUnitDirections(
 
 /**
  * Computes the desired chase-camera world position behind and slightly above a spacecraft.
+ * When `tangentHint` is supplied, it is parallel-transported smoothly around the orbit to
+ * eliminate discontinuous polar flips.
  */
 export function computeChaseCameraPosition(
   followTargetWorldPos: THREE.Vector3,
   out = new THREE.Vector3(),
+  tangentHint?: THREE.Vector3 | null,
 ): THREE.Vector3 {
-  const radial = followTargetWorldPos.clone().normalize();
-  const refAxis = Math.abs(radial.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-  const tangent = new THREE.Vector3().crossVectors(refAxis, radial).normalize();
+  const radial =
+    followTargetWorldPos.lengthSq() > 1e-8
+      ? followTargetWorldPos.clone().normalize()
+      : new THREE.Vector3(1, 0, 0);
+  const tangent = new THREE.Vector3();
+
+  if (tangentHint && isFiniteVec3(tangentHint) && tangentHint.lengthSq() > 1e-8) {
+    tangent.copy(tangentHint).addScaledVector(radial, -tangentHint.dot(radial));
+  }
+
+  if (tangent.lengthSq() < 1e-6) {
+    const refAxis = Math.abs(radial.y) < 0.98 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    tangent.crossVectors(refAxis, radial);
+  }
+  tangent.normalize();
+
+  if (tangentHint) {
+    tangentHint.copy(tangent);
+  }
+
   return out
     .copy(followTargetWorldPos)
     .addScaledVector(radial, 0.30)
@@ -68,6 +104,8 @@ export function computeChaseCameraPosition(
 
 /**
  * Advances one frame of collision-safe spherical chase-camera acquisition around Earth.
+ * Supports co-moving orbital frame compensation when `prevFollowTargetPos` is provided so
+ * acquisition converges reliably even at 1000x-10000x simulation time scales.
  * Returns true once BOTH target and camera position have converged to chase range.
  */
 export function stepCollisionSafeChaseAcquisition(
@@ -75,9 +113,33 @@ export function stepCollisionSafeChaseAcquisition(
   controlsTarget: THREE.Vector3,
   followTargetWorldPos: THREE.Vector3,
   dtSec: number,
+  prevFollowTargetPos?: THREE.Vector3 | null,
+  tangentHint?: THREE.Vector3 | null,
 ): boolean {
-  const desiredCamPos = computeChaseCameraPosition(followTargetWorldPos);
-  const alpha = 1 - Math.exp(-Math.max(0, dtSec) * 4.5);
+  const safeDt = Number.isFinite(dtSec) ? Math.max(0, dtSec) : 0;
+
+  // Co-rotate camera and target with the spacecraft's frame-to-frame orbital arc so fast
+  // accelerated LEO motion never outruns exponential chase acquisition.
+  if (
+    prevFollowTargetPos &&
+    isFiniteVec3(prevFollowTargetPos) &&
+    prevFollowTargetPos.lengthSq() > 1e-8 &&
+    followTargetWorldPos.lengthSq() > 1e-8
+  ) {
+    const prevDir = prevFollowTargetPos.clone().normalize();
+    const curDir = followTargetWorldPos.clone().normalize();
+    if (prevDir.dot(curDir) < 1 - 1e-10) {
+      const orbitQuat = new THREE.Quaternion().setFromUnitVectors(prevDir, curDir);
+      cameraPos.applyQuaternion(orbitQuat);
+      controlsTarget.applyQuaternion(orbitQuat);
+      if (tangentHint && tangentHint.lengthSq() > 1e-8) {
+        tangentHint.applyQuaternion(orbitQuat).normalize();
+      }
+    }
+  }
+
+  const desiredCamPos = computeChaseCameraPosition(followTargetWorldPos, new THREE.Vector3(), tangentHint);
+  const alpha = 1 - Math.exp(-safeDt * 4.5);
 
   const curDir = cameraPos.lengthSq() > 1e-6 ? cameraPos.clone().normalize() : new THREE.Vector3(0, 0, 1);
   const curRadius = Math.max(cameraPos.length(), MIN_EARTH_CLEARANCE_RADIUS);
@@ -110,10 +172,17 @@ export class CameraController {
   private transition: FlyTransition | null = null;
   private isFollowing = false;
   private isAcquiringFollow = false;
+  private acquireElapsedSec = 0;
   private hasLastFollowTarget = false;
+  private hasLatestFollowTarget = false;
   private readonly lastFollowTarget = new THREE.Vector3();
+  private readonly latestFollowTarget = new THREE.Vector3();
+  private readonly chaseTangentHint = new THREE.Vector3();
 
   private readonly tmpVecA = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpVecC = new THREE.Vector3();
+  private readonly tmpQuat = new THREE.Quaternion();
 
   constructor(camera: THREE.PerspectiveCamera, domElement: HTMLElement) {
     this.camera = camera;
@@ -123,20 +192,39 @@ export class CameraController {
     this.controls.enablePan = false;
     this.controls.rotateSpeed = 0.55;
     this.controls.zoomSpeed = 0.85;
-    this.controls.minDistance = 1.16;
+    this.controls.minDistance = DEFAULT_MIN_DISTANCE;
     this.controls.maxDistance = 32.0;
 
-    // Cancel active fly-to when user grabs the globe manually
+    // Cancel active fly-to when user grabs the globe manually without stranding controls.target
     this.controls.addEventListener('start', () => {
-      this.transition = null;
+      if (this.transition) {
+        this.controls.target.copy(this.transition.endTarget);
+        this.transition = null;
+        this.enforceEarthClearance();
+      }
       if (this.isFollowing && this.isAcquiringFollow) {
-        if (this.camera.position.length() < MIN_EARTH_CLEARANCE_RADIUS) {
-          this.camera.position.setLength(MIN_EARTH_CLEARANCE_RADIUS);
+        if (this.hasLatestFollowTarget) {
+          this.controls.target.copy(this.latestFollowTarget);
+          this.lastFollowTarget.copy(this.latestFollowTarget);
+          this.hasLastFollowTarget = true;
         }
         this.isAcquiringFollow = false;
-        this.hasLastFollowTarget = false;
+        this.acquireElapsedSec = 0;
+        this.enforceEarthClearance(MIN_EARTH_CLEARANCE_RADIUS);
       }
     });
+  }
+
+  private enforceEarthClearance(minRadius = HARD_EARTH_CLEARANCE_RADIUS): void {
+    const lenSq = this.camera.position.lengthSq();
+    if (lenSq < minRadius * minRadius) {
+      if (lenSq < 1e-8) {
+        this.camera.position.set(0, 0, minRadius);
+      } else {
+        this.camera.position.setLength(minRadius);
+      }
+      this.camera.lookAt(this.controls.target);
+    }
   }
 
   public setFollowMode(active: boolean): void {
@@ -146,13 +234,22 @@ export class CameraController {
       this.transition = null;
       // Always acquire cleanly whenever entering follow mode or switching target spacecraft
       this.isAcquiringFollow = true;
+      this.acquireElapsedSec = 0;
       this.hasLastFollowTarget = false;
+      this.hasLatestFollowTarget = false;
+      this.chaseTangentHint.set(0, 0, 0);
     } else {
       this.isAcquiringFollow = false;
+      this.acquireElapsedSec = 0;
       this.hasLastFollowTarget = false;
+      this.hasLatestFollowTarget = false;
+      this.chaseTangentHint.set(0, 0, 0);
       if (wasFollowing) {
-        // Smoothly return orbit pivot to Earth center
-        const curDir = this.camera.position.clone().normalize();
+        // Smoothly return orbit pivot to Earth center without a Frame-1 minDistance jump
+        const curDir =
+          this.camera.position.lengthSq() > 1e-8
+            ? this.camera.position.clone().normalize()
+            : new THREE.Vector3(0, 0, 1);
         const curDist = Math.max(this.camera.position.length(), 1.5);
         this.flyToDirection(curDir, curDist, new THREE.Vector3(0, 0, 0), 0.9);
       }
@@ -165,19 +262,36 @@ export class CameraController {
     target = new THREE.Vector3(0, 0, 0),
     duration = 1.35,
   ): void {
+    if (
+      !isFiniteVec3(worldDirection) ||
+      worldDirection.lengthSq() < 1e-12 ||
+      !Number.isFinite(distance) ||
+      !isFiniteVec3(target) ||
+      !Number.isFinite(duration) ||
+      duration <= 0
+    ) {
+      return;
+    }
+
     this.isFollowing = false;
     this.isAcquiringFollow = false;
+    this.acquireElapsedSec = 0;
     this.hasLastFollowTarget = false;
+    this.hasLatestFollowTarget = false;
+    this.chaseTangentHint.set(0, 0, 0);
+
     const startOffset = this.camera.position.clone().sub(this.controls.target);
     const startDist = Math.max(startOffset.length(), 0.01);
-    const startDir = startOffset.normalize();
+    const startDir =
+      startOffset.lengthSq() > 1e-12 ? startOffset.normalize() : worldDirection.clone().normalize();
     const endDir = worldDirection.clone().normalize();
+    const settledMinDist = target.lengthSq() < 1e-6 ? DEFAULT_MIN_DISTANCE : CHASE_MIN_DISTANCE;
 
     this.transition = {
       startDir,
       endDir,
       startDist,
-      endDist: THREE.MathUtils.clamp(distance, this.controls.minDistance, this.controls.maxDistance),
+      endDist: THREE.MathUtils.clamp(distance, settledMinDist, this.controls.maxDistance),
       startTarget: this.controls.target.clone(),
       endTarget: target.clone(),
       elapsed: 0,
@@ -186,48 +300,74 @@ export class CameraController {
   }
 
   public update(dtSec: number, followTargetWorldPos?: THREE.Vector3 | null): void {
+    const safeDt = Number.isFinite(dtSec) ? Math.max(0, dtSec) : 0;
+
     // Altitude-adaptive rotation & zoom sensitivity so low Earth orbit feels buttery smooth
     const distFromOrigin = this.camera.position.length();
     const altFactor = THREE.MathUtils.clamp((distFromOrigin - 1.0) / 2.2, 0.14, 1.0);
     this.controls.rotateSpeed = 0.16 + altFactor * 0.46;
     this.controls.zoomSpeed = 0.45 + altFactor * 0.55;
 
-    if (this.isFollowing && followTargetWorldPos) {
+    if (this.isFollowing && followTargetWorldPos && isFiniteVec3(followTargetWorldPos)) {
+      this.latestFollowTarget.copy(followTargetWorldPos);
+      this.hasLatestFollowTarget = true;
+
       if (this.isAcquiringFollow) {
-        const acquired = stepCollisionSafeChaseAcquisition(
-          this.camera.position,
-          this.controls.target,
-          followTargetWorldPos,
-          dtSec,
-        );
+        this.acquireElapsedSec += safeDt;
+        const acquired =
+          stepCollisionSafeChaseAcquisition(
+            this.camera.position,
+            this.controls.target,
+            followTargetWorldPos,
+            safeDt,
+            this.hasLastFollowTarget ? this.lastFollowTarget : null,
+            this.chaseTangentHint,
+          ) || this.acquireElapsedSec >= MAX_CHASE_ACQUISITION_SEC;
+
         if (acquired) {
+          computeChaseCameraPosition(followTargetWorldPos, this.tmpVecA, this.chaseTangentHint);
+          this.controls.target.copy(followTargetWorldPos);
+          this.camera.position.copy(this.tmpVecA);
           this.isAcquiringFollow = false;
-          this.lastFollowTarget.copy(followTargetWorldPos);
-          this.hasLastFollowTarget = true;
+          this.acquireElapsedSec = 0;
         }
+        this.lastFollowTarget.copy(followTargetWorldPos);
+        this.hasLastFollowTarget = true;
       } else {
-        // Preserve user's relative orbit offset by applying ONLY spacecraft frame-to-frame displacement
-        if (this.hasLastFollowTarget) {
-          this.tmpVecA.subVectors(followTargetWorldPos, this.lastFollowTarget);
-          this.controls.target.add(this.tmpVecA);
-          this.camera.position.add(this.tmpVecA);
+        // Co-rotate the user's relative orbit offset with the spacecraft's local vertical frame so
+        // the camera never rotates into Earth after half an orbit.
+        if (
+          this.hasLastFollowTarget &&
+          this.lastFollowTarget.lengthSq() > 1e-8 &&
+          followTargetWorldPos.lengthSq() > 1e-8
+        ) {
+          this.tmpVecA.copy(this.lastFollowTarget).normalize();
+          this.tmpVecB.copy(followTargetWorldPos).normalize();
+          this.tmpVecC.subVectors(this.camera.position, this.controls.target);
+          if (this.tmpVecA.dot(this.tmpVecB) < 1 - 1e-10) {
+            this.tmpQuat.setFromUnitVectors(this.tmpVecA, this.tmpVecB);
+            this.tmpVecC.applyQuaternion(this.tmpQuat);
+          }
+          this.controls.target.copy(followTargetWorldPos);
+          this.camera.position.copy(followTargetWorldPos).add(this.tmpVecC);
+        } else {
+          this.controls.target.copy(followTargetWorldPos);
         }
         this.lastFollowTarget.copy(followTargetWorldPos);
         this.hasLastFollowTarget = true;
       }
-      this.controls.minDistance = 0.14;
+      this.controls.minDistance = CHASE_MIN_DISTANCE;
       this.controls.update();
       // Guarantee camera never clips inside Earth while orbiting a low-Earth spacecraft
-      if (this.camera.position.length() < 1.12) {
-        this.camera.position.setLength(1.12);
-      }
+      this.enforceEarthClearance(HARD_EARTH_CLEARANCE_RADIUS);
       return;
     }
 
-    this.controls.minDistance = 1.16;
+    // Keep minDistance flexible during pivot-return transitions so exiting chase never jumps on Frame 1
+    this.controls.minDistance = this.transition ? CHASE_MIN_DISTANCE : DEFAULT_MIN_DISTANCE;
 
     if (this.transition) {
-      this.transition.elapsed += dtSec;
+      this.transition.elapsed += safeDt;
       const rawT = Math.min(1, this.transition.elapsed / this.transition.duration);
       // Smooth quintic ease-in-out
       const t = rawT < 0.5 ? 16 * rawT * rawT * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 5) / 2;
@@ -244,11 +384,14 @@ export class CameraController {
       this.camera.position.copy(this.controls.target).addScaledVector(this.tmpVecA, dist);
 
       if (rawT >= 1) {
+        this.controls.target.copy(this.transition.endTarget);
         this.transition = null;
+        this.controls.minDistance = DEFAULT_MIN_DISTANCE;
       }
     }
 
     this.controls.update();
+    this.enforceEarthClearance(HARD_EARTH_CLEARANCE_RADIUS);
   }
 
   public dispose(): void {

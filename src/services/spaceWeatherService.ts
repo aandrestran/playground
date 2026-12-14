@@ -56,6 +56,31 @@ export function classifyGeomagneticStorm(kp: number): GeomagneticScaleInfo {
   return { code: 'Quiet', label: 'Quiet', severity: 0 };
 }
 
+function parseStrictKpValue(raw: unknown): number | null {
+  let num: number;
+  if (typeof raw === 'number') {
+    num = raw;
+  } else if (typeof raw === 'string' && raw.trim() !== '') {
+    num = Number(raw);
+  } else {
+    return null;
+  }
+  if (!Number.isFinite(num) || num < 0 || num > 9) return null;
+  return num;
+}
+
+function normalizeUtcIso(raw: unknown): string {
+  if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim().replace(' ', 'T');
+    const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed);
+    const parsed = Date.parse(hasZone ? trimmed : `${trimmed}Z`);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toISOString().replace(/\.000Z$/, 'Z');
+    }
+  }
+  return new Date().toISOString().replace(/\.000Z$/, 'Z');
+}
+
 /**
  * Parses NOAA SWPC Planetary Kp JSON (supports both modern object arrays and legacy header+row arrays).
  */
@@ -66,25 +91,20 @@ export function parseLatestKp(payload: unknown): LatestKpReading | null {
     const entry = payload[i];
     if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
       const rec = entry as Record<string, unknown>;
-      const rawKp = rec.Kp ?? rec.kp ?? rec.kp_index;
-      const kpNum = typeof rawKp === 'number' ? rawKp : Number(rawKp);
-      if (Number.isFinite(kpNum)) {
-        const rawTime = typeof rec.time_tag === 'string' ? rec.time_tag : new Date().toISOString();
-        const timeTagIso = rawTime.endsWith('Z') ? rawTime : `${rawTime.replace(' ', 'T')}Z`;
+      const kpNum = parseStrictKpValue(rec.Kp ?? rec.kp ?? rec.kp_index);
+      if (kpNum !== null) {
         return {
-          kpIndex: Math.max(0, Math.min(9, kpNum)),
-          timeTagIso,
+          kpIndex: kpNum,
+          timeTagIso: normalizeUtcIso(rec.time_tag),
           scale: classifyGeomagneticStorm(kpNum),
         };
       }
     } else if (Array.isArray(entry) && entry.length >= 2) {
-      const kpNum = Number(entry[1]);
-      if (Number.isFinite(kpNum)) {
-        const rawTime = typeof entry[0] === 'string' ? entry[0] : new Date().toISOString();
-        const timeTagIso = rawTime.endsWith('Z') ? rawTime : `${rawTime.replace(' ', 'T')}Z`;
+      const kpNum = parseStrictKpValue(entry[1]);
+      if (kpNum !== null) {
         return {
-          kpIndex: Math.max(0, Math.min(9, kpNum)),
-          timeTagIso,
+          kpIndex: kpNum,
+          timeTagIso: normalizeUtcIso(entry[0]),
           scale: classifyGeomagneticStorm(kpNum),
         };
       }
@@ -96,9 +116,9 @@ export function parseLatestKp(payload: unknown): LatestKpReading | null {
 
 /**
  * Maps NOAA OVATION [lon (0..359), lat (-90..90), prob (0..100)] entries onto a
- * 360x181 equirectangular RGBA grid matching Three.js SphereGeometry UV layout:
- * - x = (lon + 180) % 360  (x=0 is -180°, x=180 is 0° Prime Meridian)
- * - y = lat + 90           (y=0 is -90°S, y=180 is +90°N; flipY=false)
+ * 360x181 equirectangular RGBA grid (flipY=false):
+ * - x = (lon + 180) % 360  (texel center at lon = x - 180; shaders apply +0.5/360)
+ * - y = lat + 90           (texel center at lat = y - 90; shaders apply *(180/181) + 0.5/181)
  */
 export function parseOvationToGrid(payload: unknown): ParsedOvationGrid | null {
   if (!payload || typeof payload !== 'object') return null;
@@ -107,9 +127,6 @@ export function parseOvationToGrid(payload: unknown): ParsedOvationGrid | null {
   if (!Array.isArray(coords)) return null;
 
   const rawGrid = new Uint8Array(OVATION_WIDTH * OVATION_HEIGHT);
-  let maxProb = 0;
-  let northPeak: AuroraHotspot = { lat: 68, lon: 0, prob: 0 };
-  let southPeak: AuroraHotspot = { lat: -68, lon: 0, prob: 0 };
 
   for (let i = 0; i < coords.length; i++) {
     const pt = coords[i];
@@ -124,15 +141,26 @@ export function parseOvationToGrid(payload: unknown): ParsedOvationGrid | null {
     const prob = Math.max(0, Math.min(100, Math.round(probRaw)));
     const x = (((lonRaw % OVATION_WIDTH) + OVATION_WIDTH) + 180) % OVATION_WIDTH;
     const y = latRaw + 90;
-    const idx = y * OVATION_WIDTH + x;
-    rawGrid[idx] = prob;
+    rawGrid[y * OVATION_WIDTH + x] = prob;
+  }
 
-    if (prob > maxProb) maxProb = prob;
-    const signedLon = normalizeLongitude(lonRaw > 180 ? lonRaw - 360 : lonRaw);
-    if (latRaw >= 0 && prob > northPeak.prob) {
-      northPeak = { lat: latRaw, lon: signedLon, prob };
-    } else if (latRaw < 0 && prob > southPeak.prob) {
-      southPeak = { lat: latRaw, lon: signedLon, prob };
+  // Compute peaks from the finalized deduplicated rawGrid so duplicate coordinates stay consistent
+  let maxProb = 0;
+  let northPeak: AuroraHotspot = { lat: 68, lon: 0, prob: 0 };
+  let southPeak: AuroraHotspot = { lat: -68, lon: 0, prob: 0 };
+  for (let y = 0; y < OVATION_HEIGHT; y++) {
+    const lat = y - 90;
+    const row = y * OVATION_WIDTH;
+    for (let x = 0; x < OVATION_WIDTH; x++) {
+      const prob = rawGrid[row + x];
+      if (prob <= 0) continue;
+      if (prob > maxProb) maxProb = prob;
+      const signedLon = normalizeLongitude(x - 180);
+      if (lat >= 0 && prob > northPeak.prob) {
+        northPeak = { lat, lon: signedLon, prob };
+      } else if (lat < 0 && prob > southPeak.prob) {
+        southPeak = { lat, lon: signedLon, prob };
+      }
     }
   }
 
@@ -170,12 +198,9 @@ export function parseOvationToGrid(payload: unknown): ParsedOvationGrid | null {
     }
   }
 
-  const obsTime =
-    typeof data['Observation Time'] === 'string'
-      ? data['Observation Time']
-      : new Date().toISOString();
+  const obsTime = normalizeUtcIso(data['Observation Time']);
   const fcstTime =
-    typeof data['Forecast Time'] === 'string' ? data['Forecast Time'] : obsTime;
+    typeof data['Forecast Time'] === 'string' ? normalizeUtcIso(data['Forecast Time']) : obsTime;
 
   return {
     rgba,
@@ -189,37 +214,63 @@ export function parseOvationToGrid(payload: unknown): ParsedOvationGrid | null {
 }
 
 /**
- * Finds the highest-probability northern auroral oval point on Earth's current night hemisphere.
+ * Finds the highest-probability northern auroral oval point under dark/twilight skies,
+ * accounting for solar declination so northern summer midnight-sun zones are avoided.
  */
 export function findNightsideNorthAuroraTarget(
   grid: ParsedOvationGrid,
   subsolarLonDeg: number,
+  subsolarLatDeg = 0,
 ): { lat: number; lon: number; prob: number } {
-  const midnightLon = normalizeLongitude(subsolarLonDeg + 180);
-  let bestScore = -1;
-  let best = { lat: 66, lon: midnightLon, prob: 0 };
+  const safeSubLon = Number.isFinite(subsolarLonDeg) ? subsolarLonDeg : 0;
+  const safeDecDeg = Number.isFinite(subsolarLatDeg) ? subsolarLatDeg : 0;
+  const midnightLon = normalizeLongitude(safeSubLon + 180);
+  const decRad = THREE.MathUtils.degToRad(safeDecDeg);
+  const sinDec = Math.sin(decRad);
+  const cosDec = Math.cos(decRad);
+
+  let bestDarkScore = -1;
+  let bestDark: { lat: number; lon: number; prob: number } | null = null;
+  let fallbackScore = -Infinity;
+  let fallbackBest: { lat: number; lon: number; prob: number } | null = null;
 
   // Search northern auroral zone (45°N to 84°N)
   for (let lat = 45; lat <= 84; lat++) {
+    const latRad = THREE.MathUtils.degToRad(lat);
+    const sinLat = Math.sin(latRad);
+    const cosLat = Math.cos(latRad);
     const y = lat + 90;
     const row = y * OVATION_WIDTH;
+
     for (let x = 0; x < OVATION_WIDTH; x++) {
       const prob = grid.rawGrid[row + x];
       if (prob <= 0) continue;
       const lon = x - 180;
-      // Angular distance from local midnight meridian (0° = exact midnight, 180° = noon)
-      const deltaLon = Math.abs(normalizeLongitude(lon - midnightLon));
-      if (deltaLon > 105) continue; // Keep camera focused on nightside/twilight aurora
-      const nightBias = 1.0 - (deltaLon / 120) * 0.35;
-      const score = prob * nightBias;
-      if (score > bestScore) {
-        bestScore = score;
-        best = { lat, lon, prob };
+      const hourAngleRad = THREE.MathUtils.degToRad(normalizeLongitude(lon - safeSubLon));
+      const sinAlt = sinLat * sinDec + cosLat * cosDec * Math.cos(hourAngleRad);
+
+      if (sinAlt <= 0.05) {
+        // Prefer genuinely dark skies (sinAlt < -0.10) over shallow twilight near horizon
+        const darknessWeight = THREE.MathUtils.clamp((0.05 - sinAlt) / 0.35, 0.25, 1.0);
+        const deltaLon = Math.abs(normalizeLongitude(lon - midnightLon));
+        const midnightBias = 1.0 - (deltaLon / 180) * 0.15;
+        const score = prob * darknessWeight * midnightBias;
+        if (score > bestDarkScore) {
+          bestDarkScore = score;
+          bestDark = { lat, lon, prob };
+        }
+      } else {
+        // Fallback only if every active cell is sunlit (e.g. summer polar daylight)
+        const sunPenaltyScore = prob * Math.max(0.05, 1.0 - sinAlt * 1.5);
+        if (sunPenaltyScore > fallbackScore) {
+          fallbackScore = sunPenaltyScore;
+          fallbackBest = { lat, lon, prob };
+        }
       }
     }
   }
 
-  return best;
+  return bestDark ?? fallbackBest ?? { lat: 66, lon: midnightLon, prob: 0 };
 }
 
 /**
@@ -230,7 +281,7 @@ export function sampleOvationProbability(
   latDeg: number,
   lonDeg: number,
 ): number | null {
-  if (!grid) return null;
+  if (!grid || !Number.isFinite(latDeg) || !Number.isFinite(lonDeg)) return null;
   const normLon = normalizeLongitude(lonDeg);
   const x = Math.min(OVATION_WIDTH - 1, Math.max(0, Math.round(normLon + 180) % OVATION_WIDTH));
   const y = Math.min(OVATION_HEIGHT - 1, Math.max(0, Math.round(latDeg + 90)));
@@ -263,19 +314,22 @@ async function fetchJsonWithTimeout(
   url: string,
 ): Promise<{ data: unknown | null; error?: string }> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
       mode: 'cors',
     });
-    if (!res.ok) return { data: null, error: `HTTP ${res.status}` };
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return { data: null, error: `HTTP ${res.status}` };
+    }
     return { data: await res.json() };
   } catch (err) {
     const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     return { data: null, error: msg };
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 
@@ -284,40 +338,51 @@ const SAME_ORIGIN_API_URL = '/api/space-weather';
 /**
  * Fetches live NOAA SWPC OVATION aurora probability grid and Planetary Kp index.
  * Prefers the compact same-origin /api/space-weather endpoint (Vercel Function / Vite middleware)
- * for fast cached delivery, falling back automatically to direct NOAA SWPC CORS endpoints.
+ * and selectively recovers any missing feed from direct NOAA SWPC CORS endpoints.
  */
 export async function fetchLiveSpaceWeather(): Promise<LiveSpaceWeatherData | null> {
+  let ovation: ParsedOvationGrid | null = null;
+  let kp: LatestKpReading | null = null;
+  let proxyFetchedAtIso: string | undefined;
+
   const proxyRes = await fetchJsonWithTimeout(SAME_ORIGIN_API_URL);
   if (proxyRes.data && typeof proxyRes.data === 'object') {
     const bundle = proxyRes.data as Record<string, unknown>;
-    const ovation = bundle.ovation ? parseOvationToGrid(bundle.ovation) : null;
-    const kp = bundle.kp ? parseLatestKp(bundle.kp) : null;
-    if (ovation || kp) {
+    ovation = bundle.ovation ? parseOvationToGrid(bundle.ovation) : null;
+    kp = bundle.kp ? parseLatestKp(bundle.kp) : null;
+    if (typeof bundle.fetchedAtIso === 'string') {
+      proxyFetchedAtIso = bundle.fetchedAtIso;
+    }
+    if (ovation && kp) {
       return {
         ovation,
         kp,
-        fetchedAtIso:
-          typeof bundle.fetchedAtIso === 'string'
-            ? bundle.fetchedAtIso
-            : new Date().toISOString(),
+        fetchedAtIso: proxyFetchedAtIso ?? new Date().toISOString(),
       };
     }
   }
 
-  // Fallback to direct NOAA SWPC endpoints (pure static hosting without /api)
+  // Selectively retry only missing feeds directly from NOAA SWPC without dropping proxy successes
   const [ovationRes, kpRes] = await Promise.all([
-    fetchJsonWithTimeout(NOAA_OVATION_URL),
-    fetchJsonWithTimeout(NOAA_KP_URL),
+    ovation === null ? fetchJsonWithTimeout(NOAA_OVATION_URL) : Promise.resolve({ data: null }),
+    kp === null ? fetchJsonWithTimeout(NOAA_KP_URL) : Promise.resolve({ data: null }),
   ]);
 
-  const ovation = ovationRes.data ? parseOvationToGrid(ovationRes.data) : null;
-  const kp = kpRes.data ? parseLatestKp(kpRes.data) : null;
+  let directRecovered = false;
+  if (ovation === null && ovationRes.data) {
+    ovation = parseOvationToGrid(ovationRes.data);
+    if (ovation) directRecovered = true;
+  }
+  if (kp === null && kpRes.data) {
+    kp = parseLatestKp(kpRes.data);
+    if (kp) directRecovered = true;
+  }
 
   if (!ovation && !kp) return null;
 
   return {
     ovation,
     kp,
-    fetchedAtIso: new Date().toISOString(),
+    fetchedAtIso: directRecovered ? new Date().toISOString() : (proxyFetchedAtIso ?? new Date().toISOString()),
   };
 }

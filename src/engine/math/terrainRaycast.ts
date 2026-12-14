@@ -80,13 +80,40 @@ export function intersectDisplacedEarth(
     return r - surfR;
   };
 
-  if (signedAltitude(tStart) <= 0) {
+  const startAlt = signedAltitude(tStart);
+  if (Math.abs(startAlt) <= 1e-6) {
     const pointLocal = rayOriginLocal.clone().addScaledVector(dir, tStart);
     const { lat, lon } = vector3ToLatLon(pointLocal);
     return { pointLocal, distance: tStart, lat, lon };
   }
 
-  const steps = 160;
+  // If origin lies strictly beneath displaced terrain, search outward to outerRange[1] for surface exit
+  if (startAlt < -1e-6) {
+    const exitEnd = outerRange[1];
+    const exitSteps = 160;
+    const exitDt = (exitEnd - tStart) / exitSteps;
+    let tPrev = tStart;
+    for (let i = 1; i <= exitSteps; i++) {
+      const tCurr = i === exitSteps ? exitEnd : tStart + exitDt * i;
+      if (signedAltitude(tCurr) >= 0) {
+        let lo = tPrev;
+        let hi = tCurr;
+        for (let iter = 0; iter < 14; iter++) {
+          const mid = (lo + hi) * 0.5;
+          if (signedAltitude(mid) >= 0) hi = mid;
+          else lo = mid;
+        }
+        const tHit = (lo + hi) * 0.5;
+        const pointLocal = rayOriginLocal.clone().addScaledVector(dir, tHit);
+        const { lat, lon } = vector3ToLatLon(pointLocal);
+        return { pointLocal, distance: tHit, lat, lon };
+      }
+      tPrev = tCurr;
+    }
+    return null;
+  }
+
+  const steps = 192;
   const dt = (tEnd - tStart) / steps;
   let tPrev = tStart;
 

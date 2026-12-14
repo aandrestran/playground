@@ -36,10 +36,10 @@ const NATURAL_CATEGORY_LABEL: Record<NaturalEventCategory, string> = {
   seaLakeIce: 'Sea & Lake Ice',
 };
 
-function isSafeHttpUrl(raw: string): boolean {
+function isSafeHttpsUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    return parsed.protocol === 'https:';
   } catch {
     return false;
   }
@@ -61,11 +61,19 @@ function formatRelativeAge(timeMs: number): string {
 }
 
 function formatFlightDuration(hours: number): string {
-  const totalMin = Math.max(1, Math.round(hours * 60));
+  const minsFloat = hours * 60;
+  if (minsFloat < 0.5) return '<1m';
+  const totalMin = Math.round(minsFloat);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
   if (h === 0) return `${m}m`;
   return `${h}h ${m.toString().padStart(2, '0')}m`;
+}
+
+function formatIsoToUtcShort(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return 'Active';
+  return new Date(ms).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 }
 
 export function InspectorCard({
@@ -155,7 +163,7 @@ export function InspectorCard({
               <div className="metric-cell">
                 <span className="metric-label">Initial Bearing</span>
                 <span className="metric-value mono">
-                  {Math.round(measurement.initialBearingDeg)}° {measurement.bearingCompass}
+                  {Math.round(measurement.initialBearingDeg) % 360}° {measurement.bearingCompass}
                 </span>
               </div>
               <div className="metric-cell">
@@ -165,11 +173,13 @@ export function InspectorCard({
                 </span>
               </div>
               <div className="metric-cell">
-                <span className="metric-label">ISS Transit (7.66 km/s)</span>
+                <span className="metric-label">ISS Ground Track (7.19 km/s)</span>
                 <span className="metric-value mono">
-                  {measurement.issTransitMin < 1
-                    ? `${Math.max(1, Math.round(measurement.issTransitMin * 60))} sec`
-                    : `${measurement.issTransitMin.toFixed(1)} min`}
+                  {measurement.issTransitMin * 60 < 0.5
+                    ? '<1 sec'
+                    : measurement.issTransitMin < 1
+                      ? `${Math.round(measurement.issTransitMin * 60)} sec`
+                      : `${measurement.issTransitMin.toFixed(1)} min`}
                 </span>
               </div>
             </div>
@@ -206,7 +216,7 @@ export function InspectorCard({
       const tier = classifyMagnitudeTier(eq.mag);
       const tierLabel = tier === 'strong' ? 'Strong' : tier === 'moderate' ? 'Moderate' : 'Minor';
       const utcTime = new Date(eq.timeMs).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-      const safeUrl = isSafeHttpUrl(eq.url) ? eq.url : null;
+      const safeUrl = isSafeHttpsUrl(eq.url) ? eq.url : null;
 
       return (
         <section
@@ -218,7 +228,7 @@ export function InspectorCard({
             <div>
               <div className={`inspector-kicker mono is-quake-${tier}`}>
                 USGS EARTHQUAKE · M{eq.mag.toFixed(1)} · {tierLabel}
-                {eq.tsunami ? ' · TSUNAMI ALERT' : ''}
+                {eq.tsunami ? ' · TSUNAMI INFO' : ''}
               </div>
               <h2 className="inspector-title">{eq.place}</h2>
             </div>
@@ -295,8 +305,8 @@ export function InspectorCard({
 
     const ev = selectedEvent.event;
     const catLabel = NATURAL_CATEGORY_LABEL[ev.category];
-    const safeUrl = isSafeHttpUrl(ev.sourceUrl) ? ev.sourceUrl : null;
-    const dateShort = ev.dateIso ? ev.dateIso.replace('T', ' ').slice(0, 16) + ' UTC' : 'Active';
+    const safeUrl = isSafeHttpsUrl(ev.sourceUrl) ? ev.sourceUrl : null;
+    const dateShort = ev.dateIso ? formatIsoToUtcShort(ev.dateIso) : 'Active';
 
     return (
       <section
@@ -522,11 +532,13 @@ export function InspectorCard({
             type="button"
             className="unit-toggle mono"
             onClick={onToggleWeatherUnit}
+            aria-label={`Switch temperature and wind units to ${weatherUnit === 'C' ? 'Fahrenheit and mph' : 'Celsius and km/h'}`}
+            aria-pressed={weatherUnit === 'F'}
             title="Switch between Celsius/km·h and Fahrenheit/mph"
           >
-            <span className={weatherUnit === 'C' ? 'is-active' : ''}>°C</span>
-            <span>|</span>
-            <span className={weatherUnit === 'F' ? 'is-active' : ''}>°F</span>
+            <span className={weatherUnit === 'C' ? 'is-active' : ''} aria-hidden="true">°C</span>
+            <span aria-hidden="true">|</span>
+            <span className={weatherUnit === 'F' ? 'is-active' : ''} aria-hidden="true">°F</span>
           </button>
         </div>
 

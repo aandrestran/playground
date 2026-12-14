@@ -201,8 +201,12 @@ export function slerpGreatCirclePoints(
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const dir = new THREE.Vector3();
-    if (omega < 1e-5) {
+    if (i === 0) {
       dir.copy(v1);
+    } else if (i === segments) {
+      dir.copy(v2);
+    } else if (omega < 1e-4) {
+      dir.copy(v1).lerp(v2, t).normalize();
     } else {
       const angle = t * omega;
       dir

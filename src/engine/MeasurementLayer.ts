@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  EARTH_RADIUS_KM,
   degreesToCompass,
   haversineDistanceKm,
   initialBearingDeg,
@@ -11,7 +12,8 @@ import type { MeasurementEndpoint, MeasurementTelemetry } from '@/types/terra';
 const LOCAL_Z = new THREE.Vector3(0, 0, 1);
 const PIN_CLEARANCE = 0.0038;
 const COMMERCIAL_JET_KMH = 880;
-const ISS_ORBITAL_KMS = 7.66;
+// Project ISS ~7.66 km/s orbital speed at ~420 km altitude down to Earth's surface ground track (~7.19 km/s)
+const ISS_GROUND_TRACK_KMS = (7.66 * EARTH_RADIUS_KM) / (EARTH_RADIUS_KM + 420);
 
 type LandHeightSampler = (latDeg: number, lonDeg: number) => number;
 
@@ -162,7 +164,7 @@ export class MeasurementLayer {
       initialBearingDeg: bearing,
       bearingCompass: degreesToCompass(bearing),
       jetFlightHours: distKm / COMMERCIAL_JET_KMH,
-      issTransitMin: distKm / ISS_ORBITAL_KMS / 60,
+      issTransitMin: distKm / ISS_GROUND_TRACK_KMS / 60,
     };
   }
 
@@ -188,7 +190,12 @@ export class MeasurementLayer {
   }
 
   public getTelemetry(): MeasurementTelemetry | null {
-    return this.telemetry ? { ...this.telemetry } : null;
+    if (!this.telemetry) return null;
+    return {
+      ...this.telemetry,
+      start: { ...this.telemetry.start },
+      end: this.telemetry.end ? { ...this.telemetry.end } : null,
+    };
   }
 
   public syncTerrainRelief(

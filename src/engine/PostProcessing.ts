@@ -7,7 +7,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 export class PostProcessingPipeline {
   public readonly composer: EffectComposer;
   private readonly bloomPass: UnrealBloomPass | null;
-  private readonly renderTarget: THREE.WebGLRenderTarget;
+  private readonly isSoftware: boolean;
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -17,25 +17,32 @@ export class PostProcessingPipeline {
     height: number,
     enableBloom = true,
   ) {
-    // Hardware HiDPI displays stay sharp without MSAA; 1x hardware gets 2x MSAA; software gets 0x
+    this.isSoftware = !enableBloom;
+    const gl = renderer.getContext();
+    const supportsHalfFloatRT = Boolean(
+      gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'),
+    );
+    const rtType = supportsHalfFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType;
     const samples = enableBloom && renderer.getPixelRatio() <= 1.25 ? 2 : 0;
-    this.renderTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
+    const renderTarget = new THREE.WebGLRenderTarget(width, height, {
+      type: rtType,
       samples,
     });
 
-    this.composer = new EffectComposer(renderer, this.renderTarget);
+    this.composer = new EffectComposer(renderer, renderTarget);
     this.composer.setPixelRatio(renderer.getPixelRatio());
     this.composer.setSize(width, height);
 
     const renderPass = new RenderPass(scene, camera);
     this.composer.addPass(renderPass);
 
-    if (enableBloom) {
-      // Half-resolution selective HDR bloom cuts GPU fill-rate by 75% with identical smooth halos
-      const halfW = Math.max(1, Math.floor(width * 0.5));
-      const halfH = Math.max(1, Math.floor(height * 0.5));
-      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(halfW, halfH), 0.34, 0.52, 0.92);
+    if (enableBloom && supportsHalfFloatRT) {
+      // Half-resolution selective HDR bloom cuts GPU fill-rate by 75% consistently on both init and resize
+      const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.34, 0.52, 0.92);
+      const baseSetSize = bloom.setSize.bind(bloom);
+      bloom.setSize = (w: number, h: number) =>
+        baseSetSize(Math.max(1, Math.floor(w * 0.5)), Math.max(1, Math.floor(h * 0.5)));
+      this.bloomPass = bloom;
       this.composer.addPass(this.bloomPass);
     } else {
       this.bloomPass = null;
@@ -47,11 +54,15 @@ export class PostProcessingPipeline {
   }
 
   public resize(width: number, height: number, pixelRatio: number): void {
+    const wantSamples = !this.isSoftware && pixelRatio <= 1.25 ? 2 : 0;
+    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (rt && rt.samples !== wantSamples) {
+        rt.samples = wantSamples;
+        rt.dispose();
+      }
+    }
     this.composer.setPixelRatio(pixelRatio);
     this.composer.setSize(width, height);
-    if (this.bloomPass) {
-      this.bloomPass.setSize(Math.max(1, Math.floor(width * 0.5)), Math.max(1, Math.floor(height * 0.5)));
-    }
   }
 
   public render(): void {
@@ -59,8 +70,9 @@ export class PostProcessingPipeline {
   }
 
   public dispose(): void {
-    this.bloomPass?.dispose();
-    this.renderTarget.dispose();
+    for (const pass of this.composer.passes) {
+      pass.dispose();
+    }
     this.composer.dispose();
   }
 }

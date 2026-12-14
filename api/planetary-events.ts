@@ -2,7 +2,10 @@ import { metric } from '@vercel/functions';
 
 const USGS_QUAKES_URL =
   'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson';
-const NASA_EONET_URL = 'https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=60';
+const NASA_EONET_PRIMARY_URL =
+  'https://eonet.gsfc.nasa.gov/api/v3/events?status=open&category=volcanoes,severeStorms,seaLakeIce&limit=60';
+const NASA_EONET_WILDFIRES_URL =
+  'https://eonet.gsfc.nasa.gov/api/v3/events?status=open&category=wildfires&limit=60';
 const UPSTREAM_TIMEOUT_MS = 10000;
 
 interface CompactEarthquake {
@@ -35,12 +38,37 @@ function normalizeLon(lon: number): number {
   return out;
 }
 
+function sanitizeHttpsUrl(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function normalizeIsoTimestamp(raw: unknown): string {
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = Date.parse(raw);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  return new Date().toISOString();
+}
+
 async function fetchUpstreamJson(url: string): Promise<unknown | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
   try {
     const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
     return await res.json();
   } catch {
     return null;
@@ -98,7 +126,7 @@ function compactUsgsQuakes(raw: unknown): CompactEarthquake[] | null {
       place: typeof props.place === 'string' && props.place.trim() ? props.place.trim() : 'Earthquake',
       timeMs,
       tsunami: Number(props.tsunami) === 1,
-      url: typeof props.url === 'string' ? props.url : 'https://earthquake.usgs.gov/',
+      url: sanitizeHttpsUrl(props.url, 'https://earthquake.usgs.gov/'),
     });
   }
 
@@ -126,27 +154,37 @@ function extractEonetCoords(geom: Record<string, unknown>): [number, number] | n
     }
   }
   if (type === 'Polygon' && Array.isArray(coords) && Array.isArray(coords[0])) {
-    const ring = coords[0] as unknown[];
-    let sumSinLon = 0;
-    let sumCosLon = 0;
-    let sumLat = 0;
-    let count = 0;
-    for (const pt of ring) {
+    const rawRing = coords[0] as unknown[];
+    const validPts: [number, number][] = [];
+    for (const pt of rawRing) {
       if (Array.isArray(pt) && pt.length >= 2 && typeof pt[0] === 'number' && typeof pt[1] === 'number') {
         const lon = pt[0];
         const lat = pt[1];
         if (Number.isFinite(lon) && Number.isFinite(lat) && lat >= -90 && lat <= 90) {
-          const rad = (lon * Math.PI) / 180;
-          sumSinLon += Math.sin(rad);
-          sumCosLon += Math.cos(rad);
-          sumLat += lat;
-          count++;
+          validPts.push([lon, lat]);
         }
       }
     }
-    if (count > 0) {
+    // RFC 7946 linear rings repeat vertex 0 at the end; strip closing duplicate so centroid is unbiased
+    if (validPts.length >= 2) {
+      const first = validPts[0];
+      const last = validPts[validPts.length - 1];
+      if (Math.abs(first[0] - last[0]) < 1e-9 && Math.abs(first[1] - last[1]) < 1e-9) {
+        validPts.pop();
+      }
+    }
+    if (validPts.length > 0) {
+      let sumSinLon = 0;
+      let sumCosLon = 0;
+      let sumLat = 0;
+      for (const [lon, lat] of validPts) {
+        const rad = (lon * Math.PI) / 180;
+        sumSinLon += Math.sin(rad);
+        sumCosLon += Math.cos(rad);
+        sumLat += lat;
+      }
       const meanLon = (Math.atan2(sumSinLon, sumCosLon) * 180) / Math.PI;
-      return [normalizeLon(meanLon), sumLat / count];
+      return [normalizeLon(meanLon), sumLat / validPts.length];
     }
   }
   return null;
@@ -168,37 +206,56 @@ function compactEonetEvents(raw: unknown): CompactNaturalEvent[] | null {
       continue;
     }
 
-    const rawCatId =
-      cats[0] && typeof cats[0] === 'object' ? String((cats[0] as Record<string, unknown>).id ?? '') : '';
-    const category = mapEonetCategory(rawCatId);
-    if (!category) continue;
-
-    const latestGeom = geoms[geoms.length - 1];
-    if (!latestGeom || typeof latestGeom !== 'object') continue;
-    const pair = extractEonetCoords(latestGeom as Record<string, unknown>);
-    if (!pair) continue;
-
-    const sources = ev.sources;
-    let sourceUrl = typeof ev.link === 'string' ? ev.link : 'https://eonet.gsfc.nasa.gov/';
-    if (Array.isArray(sources) && sources.length > 0 && sources[0] && typeof sources[0] === 'object') {
-      const url = (sources[0] as Record<string, unknown>).url;
-      if (typeof url === 'string' && url.startsWith('https://')) {
-        sourceUrl = url;
+    let category: NaturalEventCategory | null = null;
+    for (const c of cats) {
+      if (c && typeof c === 'object') {
+        category = mapEonetCategory(String((c as Record<string, unknown>).id ?? ''));
+        if (category) break;
       }
     }
+    if (!category) continue;
 
-    const dateIso =
-      typeof (latestGeom as Record<string, unknown>).date === 'string'
-        ? String((latestGeom as Record<string, unknown>).date)
-        : new Date().toISOString();
+    // Pick the newest valid geometry entry (preferring latest valid timestamp, falling back to last valid)
+    let bestGeom: Record<string, unknown> | null = null;
+    let bestPair: [number, number] | null = null;
+    let bestTimeMs = -Infinity;
+    for (let gIdx = 0; gIdx < geoms.length; gIdx++) {
+      const g = geoms[gIdx];
+      if (!g || typeof g !== 'object') continue;
+      const rec = g as Record<string, unknown>;
+      const pair = extractEonetCoords(rec);
+      if (!pair) continue;
+      const parsedMs = typeof rec.date === 'string' ? Date.parse(rec.date) : NaN;
+      const scoreMs = Number.isFinite(parsedMs) ? parsedMs : gIdx;
+      if (bestGeom === null || scoreMs >= bestTimeMs) {
+        bestGeom = rec;
+        bestPair = pair;
+        bestTimeMs = scoreMs;
+      }
+    }
+    if (!bestGeom || !bestPair) continue;
+
+    let sourceUrl = sanitizeHttpsUrl(ev.link, 'https://eonet.gsfc.nasa.gov/');
+    const sources = ev.sources;
+    if (Array.isArray(sources)) {
+      for (const s of sources) {
+        if (s && typeof s === 'object') {
+          const candidate = sanitizeHttpsUrl((s as Record<string, unknown>).url, '');
+          if (candidate) {
+            sourceUrl = candidate;
+            break;
+          }
+        }
+      }
+    }
 
     list.push({
       id: typeof ev.id === 'string' ? ev.id : `eonet-${i}`,
       category,
       title: typeof ev.title === 'string' && ev.title.trim() ? ev.title.trim() : 'Active Natural Event',
-      lon: Math.round(pair[0] * 1000) / 1000,
-      lat: Math.round(pair[1] * 1000) / 1000,
-      dateIso,
+      lon: Math.round(bestPair[0] * 1000) / 1000,
+      lat: Math.round(bestPair[1] * 1000) / 1000,
+      dateIso: normalizeIsoTimestamp(bestGeom.date),
       sourceUrl,
     });
   }
@@ -206,16 +263,70 @@ function compactEonetEvents(raw: unknown): CompactNaturalEvent[] | null {
   return list;
 }
 
-export async function GET(): Promise<Response> {
+function mergeNaturalEventLists(
+  primary: CompactNaturalEvent[] | null,
+  wildfires: CompactNaturalEvent[] | null,
+): CompactNaturalEvent[] | null {
+  if (primary === null && wildfires === null) return null;
+  const merged: CompactNaturalEvent[] = [];
+  const seen = new Set<string>();
+  for (const list of [primary, wildfires]) {
+    if (!list) continue;
+    for (const ev of list) {
+      if (seen.has(ev.id)) continue;
+      seen.add(ev.id);
+      merged.push(ev);
+    }
+  }
+  return merged;
+}
+
+interface PlanetaryEventsFetchResult {
+  earthquakes: CompactEarthquake[] | null;
+  naturalEvents: CompactNaturalEvent[] | null;
+  fetchedAtIso: string;
+}
+
+let inFlightEvents: Promise<PlanetaryEventsFetchResult> | null = null;
+
+function fetchEventsBundle(): Promise<PlanetaryEventsFetchResult> {
+  if (!inFlightEvents) {
+    inFlightEvents = Promise.all([
+      fetchUpstreamJson(USGS_QUAKES_URL),
+      fetchUpstreamJson(NASA_EONET_PRIMARY_URL),
+      fetchUpstreamJson(NASA_EONET_WILDFIRES_URL),
+    ])
+      .then(([usgsRaw, eonetPrimaryRaw, eonetWildfiresRaw]) => ({
+        earthquakes: compactUsgsQuakes(usgsRaw),
+        naturalEvents: mergeNaturalEventLists(
+          compactEonetEvents(eonetPrimaryRaw),
+          compactEonetEvents(eonetWildfiresRaw),
+        ),
+        fetchedAtIso: new Date().toISOString(),
+      }))
+      .finally(() => {
+        inFlightEvents = null;
+      });
+  }
+  return inFlightEvents;
+}
+
+export async function GET(request?: Request): Promise<Response> {
+  if (request) {
+    const url = new URL(request.url);
+    if (url.search !== '') {
+      return new Response(null, {
+        status: 308,
+        headers: {
+          Location: '/api/planetary-events',
+          'Cache-Control': 'public, s-maxage=86400',
+        },
+      });
+    }
+  }
+
   const startedAt = performance.now();
-
-  const [usgsRaw, eonetRaw] = await Promise.all([
-    fetchUpstreamJson(USGS_QUAKES_URL),
-    fetchUpstreamJson(NASA_EONET_URL),
-  ]);
-
-  const earthquakes = compactUsgsQuakes(usgsRaw);
-  const naturalEvents = compactEonetEvents(eonetRaw);
+  const { earthquakes, naturalEvents, fetchedAtIso } = await fetchEventsBundle();
 
   const outcome =
     earthquakes && naturalEvents
@@ -238,7 +349,7 @@ export async function GET(): Promise<Response> {
     {
       earthquakes,
       naturalEvents,
-      fetchedAtIso: new Date().toISOString(),
+      fetchedAtIso,
     },
     {
       headers: {

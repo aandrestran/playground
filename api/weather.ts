@@ -1,7 +1,7 @@
 import { metric } from '@vercel/functions';
 
 const OPEN_METEO_BASE = 'https://api.open-meteo.com/v1/forecast';
-const UPSTREAM_TIMEOUT_MS = 8500;
+const UPSTREAM_TIMEOUT_MS = 5000;
 
 function toFiniteNumber(val: unknown): number | null {
   if (typeof val === 'number') return Number.isFinite(val) ? val : null;
@@ -10,6 +10,18 @@ function toFiniteNumber(val: unknown): number | null {
     return Number.isFinite(parsed) ? parsed : null;
   }
   return null;
+}
+
+function normalizeUtcIso(raw: unknown): string {
+  if (typeof raw === 'string' && raw.trim()) {
+    const trimmed = raw.trim().replace(' ', 'T');
+    const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed);
+    const parsed = Date.parse(hasZone ? trimmed : `${trimmed}Z`);
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed).toISOString();
+    }
+  }
+  return new Date().toISOString();
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -35,9 +47,19 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
-  // Round to 0.1° (~11 km) grid cells for high shared Edge CDN hit rates
+  // Round to 0.1° (~11 km) grid cells and canonicalize query string for high Edge CDN hit rates
   const lat = Math.round(latNum * 10) / 10 || 0;
   const lon = Math.round(lonNum * 10) / 10 || 0;
+  const canonicalSearch = `?lat=${lat}&lon=${lon}`;
+  if (url.search !== canonicalSearch) {
+    return new Response(null, {
+      status: 308,
+      headers: {
+        Location: `/api/weather${canonicalSearch}`,
+        'Cache-Control': 'public, s-maxage=86400',
+      },
+    });
+  }
 
   const upstream =
     `${OPEN_METEO_BASE}?latitude=${lat}&longitude=${lon}` +
@@ -50,6 +72,7 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const res = await fetch(upstream, { signal: controller.signal });
     if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
       metric('weather.fetch', 1, { outcome: 'error' });
       metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'error' });
       return Response.json(
@@ -86,8 +109,7 @@ export async function GET(request: Request): Promise<Response> {
         pressureHpa: toFiniteNumber(current.surface_pressure) ?? 1013,
         windSpeedKmh,
         windDirectionDeg: toFiniteNumber(current.wind_direction_10m) ?? 0,
-        observedTimeUtc:
-          typeof current.time === 'string' ? `${current.time}Z` : new Date().toISOString(),
+        observedTimeUtc: normalizeUtcIso(current.time),
       },
       {
         headers: {

@@ -79,14 +79,19 @@ const SEA_LEVEL_NORM = 143 / 255;
 const SPACE_WEATHER_REFRESH_MS = 15 * 60 * 1000;
 const LIVE_CLOUDS_REFRESH_MS = 60 * 60 * 1000;
 const PLANETARY_EVENTS_REFRESH_MS = 10 * 60 * 1000;
+const TLE_REFRESH_MS = 6 * 60 * 60 * 1000;
+const TLE_RETRY_MS = 10 * 60 * 1000;
+const SHADER_TIME_PERIOD_SEC = 3600;
+const MIN_SIM_DATE_MS = Date.UTC(1, 0, 1);
+const MAX_SIM_DATE_MS = Date.UTC(4000, 11, 31);
 
 export class EarthEngine {
   private readonly container: HTMLElement;
-  private readonly renderer: THREE.WebGLRenderer;
+  private renderer: THREE.WebGLRenderer | null = null;
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
-  private readonly cameraController: CameraController;
-  private readonly postProcessing: PostProcessingPipeline;
+  private cameraController: CameraController | null = null;
+  private postProcessing: PostProcessingPipeline | null = null;
 
   private readonly eclipticTiltGroup = new THREE.Group();
   private readonly earthSpinGroup = new THREE.Group();
@@ -138,11 +143,19 @@ export class EarthEngine {
   private auroraMaxProb: number | null = null;
   private auroraObservationIso: string | null = null;
 
-  private readonly isSoftwareRenderer: boolean;
+  private readonly isSoftwareRenderer: boolean = false;
+  private contextLost = false;
+  private consecutiveTickErrors = 0;
+
+  private tleSyncGen = 0;
+  private cloudSyncGen = 0;
+  private spaceWeatherSyncGen = 0;
+  private eventsSyncGen = 0;
 
   private rafId: number | null = null;
   private frameTimerId: number | null = null;
   private bootSyncTimerId: number | null = null;
+  private tleTimerId: number | null = null;
   private spaceWeatherTimerId: number | null = null;
   private liveCloudTimerId: number | null = null;
   private planetaryEventsTimerId: number | null = null;
@@ -156,7 +169,10 @@ export class EarthEngine {
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
+  private readonly activePointers = new Set<number>();
+  private clickPointerId: number | null = null;
   private pointerDownPos: { x: number; y: number } | null = null;
+  private pointerExceededDrag = false;
 
   private readonly tmpSunWorld = new THREE.Vector3();
   private readonly tmpSunLocal = new THREE.Vector3();
@@ -170,7 +186,7 @@ export class EarthEngine {
   private readonly invEarthWorldMatrix = new THREE.Matrix4();
   private readonly invSpinQuat = new THREE.Quaternion();
 
-  private readonly resizeObserver: ResizeObserver;
+  private resizeObserver: ResizeObserver | null = null;
   private readonly onTelemetry: (snapshot: TelemetrySnapshot) => void;
   private readonly onProgress: (progress: LoadProgress) => void;
 
@@ -203,34 +219,9 @@ export class EarthEngine {
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-      alpha: false,
-    });
-    this.isSoftwareRenderer = EarthEngine.detectSoftwareRenderer(this.renderer);
-    const pr = this.isSoftwareRenderer ? 0.75 : Math.min(window.devicePixelRatio || 1, 2);
-    this.renderer.setPixelRatio(pr);
-    this.renderer.setSize(width, height);
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
-    container.appendChild(this.renderer.domElement);
-
     this.scene.background = new THREE.Color('#020408');
-
     this.camera = new THREE.PerspectiveCamera(40, width / height, 0.015, 420);
     this.camera.position.set(0, 0.65, 3.15);
-
-    this.cameraController = new CameraController(this.camera, this.renderer.domElement);
-    this.postProcessing = new PostProcessingPipeline(
-      this.renderer,
-      this.scene,
-      this.camera,
-      width,
-      height,
-      !this.isSoftwareRenderer,
-    );
 
     // Unified celestial hierarchy: Ecliptic root -> 23.44° tilted EQJ inertial -> Earth sidereal spin
     this.eclipticTiltGroup.rotation.x = -EARTH_OBLIQUITY_RAD;
@@ -242,17 +233,86 @@ export class EarthEngine {
     this.eclipticTiltGroup.add(this.sunLight);
     this.scene.add(new THREE.AmbientLight('#38527a', 0.35));
 
-    this.resizeObserver = new ResizeObserver(() => this.handleResize());
-    this.resizeObserver.observe(container);
+    try {
+      // Rendering targets EffectComposer's multisampled HDR render target, so default-framebuffer
+      // antialias is disabled to save VRAM and software rasterizer bandwidth.
+      const renderer = new THREE.WebGLRenderer({
+        antialias: false,
+        powerPreference: 'high-performance',
+        alpha: false,
+      });
+      this.renderer = renderer;
+      this.isSoftwareRenderer = EarthEngine.detectSoftwareRenderer(renderer);
+      const pr = this.isSoftwareRenderer ? 0.75 : Math.min(window.devicePixelRatio || 1, 2);
+      renderer.setPixelRatio(pr);
+      renderer.setSize(width, height);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.06;
+      container.appendChild(renderer.domElement);
 
-    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
-    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
-    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+      this.cameraController = new CameraController(this.camera, renderer.domElement);
+      this.postProcessing = new PostProcessingPipeline(
+        renderer,
+        this.scene,
+        this.camera,
+        width,
+        height,
+        !this.isSoftwareRenderer,
+      );
 
-    void this.init();
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(container);
+
+      const canvas = renderer.domElement;
+      canvas.addEventListener('pointerdown', this.handlePointerDown);
+      canvas.addEventListener('pointermove', this.handlePointerMove);
+      canvas.addEventListener('pointerup', this.handlePointerUp);
+      canvas.addEventListener('pointercancel', this.handlePointerCancel);
+      canvas.addEventListener('webglcontextlost', this.handleContextLost);
+      canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+
+      void this.init();
+    } catch (err) {
+      this.cleanupPartialInit();
+      this.onProgress({
+        loaded: 0,
+        total: 9,
+        percent: 0,
+        currentAsset: 'WebGL2 initialization failed',
+        ready: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to initialize WebGL2 Earth engine on this device.',
+      });
+    }
+  }
+
+  private cleanupPartialInit(): void {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.cameraController?.dispose();
+    this.cameraController = null;
+    this.postProcessing?.dispose();
+    this.postProcessing = null;
+    if (this.renderer) {
+      try {
+        this.renderer.forceContextLoss();
+      } catch {
+        // Ignore context loss errors during partial cleanup
+      }
+      this.renderer.dispose();
+      if (this.renderer.domElement.parentNode === this.container) {
+        this.container.removeChild(this.renderer.domElement);
+      }
+      this.renderer = null;
+    }
   }
 
   private async init(): Promise<void> {
+    if (!this.renderer) return;
     try {
       const textures = await loadPlanetaryTextures(
         this.renderer,
@@ -270,7 +330,9 @@ export class EarthEngine {
       this.textures = textures;
       this.buildSceneObjects(textures);
       this.frameInitialOrbitalView();
-      this.startLoop();
+      if (!this.contextLost) {
+        this.startLoop();
+      }
 
       // Launch background live feeds right after Frame 1 WebGL shader compilation completes
       // so initial GPU compilation never eats into network timeout budgets.
@@ -458,7 +520,7 @@ export class EarthEngine {
       );
       this.camera.position.copy(worldDir).multiplyScalar(Math.min(dist + 0.65, 24.0));
       this.camera.lookAt(0, 0, 0);
-      this.cameraController.flyToDirection(worldDir, dist, new THREE.Vector3(0, 0, 0), 1.3);
+      this.cameraController?.flyToDirection(worldDir, dist, new THREE.Vector3(0, 0, 0), 1.3);
       return;
     }
 
@@ -472,43 +534,97 @@ export class EarthEngine {
     // Start slightly wider and glide smoothly in for a refined entrance
     this.camera.position.copy(worldDir).multiplyScalar(4.05);
     this.camera.lookAt(0, 0, 0);
-    this.cameraController.flyToDirection(worldDir, 3.35, new THREE.Vector3(0, 0, 0), 1.5);
+    this.cameraController?.flyToDirection(worldDir, 3.35, new THREE.Vector3(0, 0, 0), 1.5);
+  }
+
+  private reconcileSelectedEvent(): void {
+    if (!this.selectedEvent) return;
+    if (this.selectedEvent.kind === 'earthquake') {
+      const fresh = this.earthquakes.find((q) => q.id === this.selectedEvent!.event.id);
+      if (fresh) {
+        this.selectedEvent = { kind: 'earthquake', event: fresh };
+        this.landmarkLayer?.setPin(fresh.lat, fresh.lon);
+      } else {
+        this.selectedEvent = null;
+        this.landmarkLayer?.clearPin();
+      }
+    } else {
+      const fresh = this.naturalEvents.find((ev) => ev.id === this.selectedEvent!.event.id);
+      if (fresh) {
+        this.selectedEvent = { kind: 'natural', event: fresh };
+        this.landmarkLayer?.setPin(fresh.lat, fresh.lon);
+      } else {
+        this.selectedEvent = null;
+        this.landmarkLayer?.clearPin();
+      }
+    }
   }
 
   private async syncLivePlanetaryEvents(): Promise<void> {
+    const gen = ++this.eventsSyncGen;
     if (this.earthquakes.length === 0 && this.naturalEvents.length === 0) {
       this.eventsSyncStatus = 'syncing';
     }
-    const bundle = await fetchLivePlanetaryEvents();
-    if (this.disposed || !this.planetaryEventsLayer) return;
+    try {
+      const bundle = await fetchLivePlanetaryEvents();
+      if (this.disposed || !this.planetaryEventsLayer || gen !== this.eventsSyncGen) return;
 
-    if (bundle) {
-      let updated = false;
-      if (bundle.earthquakes !== null) {
-        this.earthquakes = bundle.earthquakes;
-        updated = true;
+      if (bundle) {
+        let updated = false;
+        if (bundle.earthquakes !== null) {
+          this.earthquakes = bundle.earthquakes;
+          updated = true;
+        }
+        if (bundle.naturalEvents !== null) {
+          this.naturalEvents = bundle.naturalEvents;
+          updated = true;
+        }
+        if (updated) {
+          this.planetaryEventsLayer.setData(this.earthquakes, this.naturalEvents);
+          this.reconcileSelectedEvent();
+          this.eventsSyncStatus = 'live';
+        } else {
+          this.eventsSyncStatus = 'cached';
+        }
+      } else {
+        this.eventsSyncStatus = 'cached';
       }
-      if (bundle.naturalEvents !== null) {
-        this.naturalEvents = bundle.naturalEvents;
-        updated = true;
-      }
-      if (updated) {
-        this.planetaryEventsLayer.setData(this.earthquakes, this.naturalEvents);
-        this.eventsSyncStatus = 'live';
-      }
-    } else if (this.earthquakes.length === 0 && this.naturalEvents.length === 0) {
+    } catch {
+      if (this.disposed || gen !== this.eventsSyncGen) return;
       this.eventsSyncStatus = 'cached';
     }
     this.emitTelemetryNow();
   }
 
+  private scheduleNextTleSync(delayMs: number): void {
+    if (this.tleTimerId !== null) {
+      window.clearTimeout(this.tleTimerId);
+      this.tleTimerId = null;
+    }
+    if (this.disposed) return;
+    this.tleTimerId = window.setTimeout(() => {
+      this.tleTimerId = null;
+      if (!this.disposed) void this.syncLiveTles();
+    }, delayMs);
+  }
+
   private async syncLiveTles(): Promise<void> {
-    this.tleSyncStatus = 'syncing';
-    const ids = TRACKED_SATELLITES.map((s) => s.noradId);
-    const liveRecords = await fetchLiveTles(ids);
-    if (this.disposed || !this.satelliteSystem) return;
-    const applied = this.satelliteSystem.applyLiveTles(liveRecords);
-    this.tleSyncStatus = applied > 0 ? 'live' : 'cached';
+    const gen = ++this.tleSyncGen;
+    if (this.tleSyncStatus !== 'live') {
+      this.tleSyncStatus = 'syncing';
+    }
+    let applied = 0;
+    try {
+      const ids = TRACKED_SATELLITES.map((s) => s.noradId);
+      const liveRecords = await fetchLiveTles(ids);
+      if (this.disposed || !this.satelliteSystem || gen !== this.tleSyncGen) return;
+      applied = this.satelliteSystem.applyLiveTles(liveRecords);
+      this.tleSyncStatus = applied > 0 ? 'live' : 'cached';
+    } catch {
+      if (this.disposed || gen !== this.tleSyncGen) return;
+      this.tleSyncStatus = 'cached';
+    }
+    this.scheduleNextTleSync(applied > 0 ? TLE_REFRESH_MS : TLE_RETRY_MS);
     this.emitTelemetryNow();
   }
 
@@ -525,28 +641,36 @@ export class EarthEngine {
   }
 
   private async syncLiveClouds(): Promise<void> {
+    if (!this.renderer || this.contextLost) return;
+    const gen = ++this.cloudSyncGen;
     if (!this.liveCloudTexture) {
       this.cloudSyncStatus = 'syncing';
     }
-    const asset = await fetchLiveSatelliteClouds(
-      this.renderer,
-      this.isSoftwareRenderer
-        ? { maxUploadSize: 2048, anisotropyCap: 1 }
-        : { anisotropyCap: 8 },
-    );
-    if (this.disposed) {
-      asset?.texture.dispose();
-      return;
-    }
-    if (asset) {
-      if (this.liveCloudTexture && this.liveCloudTexture !== asset.texture) {
-        this.liveCloudTexture.dispose();
+    try {
+      const asset = await fetchLiveSatelliteClouds(
+        this.renderer,
+        this.isSoftwareRenderer
+          ? { maxUploadSize: 2048, anisotropyCap: 1 }
+          : { anisotropyCap: 8 },
+      );
+      if (this.disposed || gen !== this.cloudSyncGen) {
+        asset?.texture.dispose();
+        return;
       }
-      this.liveCloudTexture = asset.texture;
-      this.liveCloudSourceLabel = asset.sourceLabel;
-      this.cloudSyncStatus = 'live';
-      this.applyActiveCloudTexture();
-    } else if (!this.liveCloudTexture) {
+      if (asset) {
+        if (this.liveCloudTexture && this.liveCloudTexture !== asset.texture) {
+          this.liveCloudTexture.dispose();
+        }
+        this.liveCloudTexture = asset.texture;
+        this.liveCloudSourceLabel = asset.sourceLabel;
+        this.cloudSyncStatus = 'live';
+        this.applyActiveCloudTexture();
+      } else {
+        this.cloudSyncStatus = 'cached';
+        this.applyActiveCloudTexture();
+      }
+    } catch {
+      if (this.disposed || gen !== this.cloudSyncGen) return;
       this.cloudSyncStatus = 'cached';
       this.applyActiveCloudTexture();
     }
@@ -554,30 +678,39 @@ export class EarthEngine {
   }
 
   private async syncLiveSpaceWeather(): Promise<void> {
+    const gen = ++this.spaceWeatherSyncGen;
     if (!this.ovationGrid) {
       this.auroraSyncStatus = 'syncing';
     }
-    const data = await fetchLiveSpaceWeather();
-    if (this.disposed || !this.auroraLayer) return;
+    try {
+      const data = await fetchLiveSpaceWeather();
+      if (this.disposed || !this.auroraLayer || gen !== this.spaceWeatherSyncGen) return;
 
-    if (data?.kp) {
-      this.kpIndex = data.kp.kpIndex;
-      this.geomagneticScale = data.kp.scale.label;
-    }
-
-    if (data?.ovation) {
-      this.ovationGrid = data.ovation;
-      this.auroraMaxProb = data.ovation.maxProb;
-      this.auroraObservationIso = data.ovation.observationTimeIso;
-      const ovationTex = createOvationDataTexture(data.ovation.rgba);
-      this.auroraLayer.setLiveOvationTexture(ovationTex);
-      this.auroraSyncStatus = 'live';
-      if (!data.kp && this.kpIndex === null) {
-        this.geomagneticScale = 'OVATION Live';
+      if (data?.kp) {
+        this.kpIndex = data.kp.kpIndex;
+        this.geomagneticScale = data.kp.scale.label;
       }
-    } else if (!this.ovationGrid) {
+
+      if (data?.ovation) {
+        this.ovationGrid = data.ovation;
+        this.auroraMaxProb = data.ovation.maxProb;
+        this.auroraObservationIso = data.ovation.observationTimeIso;
+        const ovationTex = createOvationDataTexture(data.ovation.rgba);
+        this.auroraLayer.setLiveOvationTexture(ovationTex);
+        this.auroraSyncStatus = 'live';
+        if (!data.kp && this.kpIndex === null) {
+          this.geomagneticScale = 'OVATION Live';
+        }
+      } else {
+        this.auroraSyncStatus = 'cached';
+        if (!this.ovationGrid && this.kpIndex === null) {
+          this.geomagneticScale = 'Procedural';
+        }
+      }
+    } catch {
+      if (this.disposed || gen !== this.spaceWeatherSyncGen) return;
       this.auroraSyncStatus = 'cached';
-      if (this.kpIndex === null) {
+      if (!this.ovationGrid && this.kpIndex === null) {
         this.geomagneticScale = 'Procedural';
       }
     }
@@ -608,16 +741,116 @@ export class EarthEngine {
     this.sunLight.position.copy(astro.sunDirectionEq).multiplyScalar(15);
   }
 
+  private settleSimulationClock(): void {
+    const nowMs = performance.now();
+    const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
+    this.lastFrameMs = nowMs;
+    if (this.isLiveUtc) {
+      this.simulationDateMs = Date.now();
+    } else if (this.isPlaying) {
+      this.simulationDateMs = THREE.MathUtils.clamp(
+        this.simulationDateMs + rawDtMs * this.timeScale,
+        MIN_SIM_DATE_MS,
+        MAX_SIM_DATE_MS,
+      );
+    }
+  }
+
+  private syncSceneUniforms(simDate: Date, astro: AstronomyState, shaderTime: number): void {
+    const usingLiveClouds = this.layers.liveClouds && this.liveCloudTexture !== null;
+    const effectiveDisp = this.layers.terrainRelief ? this.layers.displacementScale : 0;
+    const dynamicCloudRadius = Math.max(CLOUD_RADIUS, 1.0055 + effectiveDisp);
+
+    if (this.earthMaterial) {
+      const u = this.earthMaterial.uniforms;
+      u.uSunDirWorld.value.copy(this.tmpSunWorld);
+      u.uSunDirLocal.value.copy(this.tmpSunLocal);
+      u.uTime.value = shaderTime;
+      u.uCloudOffset.value = this.cloudOffset;
+      u.uCloudRadius.value = dynamicCloudRadius;
+      u.uCloudsEnabled.value = this.layers.clouds ? 1 : 0;
+      u.uCloudShadowsEnabled.value = this.layers.clouds && this.layers.cloudShadows ? 1 : 0;
+      u.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
+      u.uCityLightsEnabled.value = this.layers.cityLights ? 1 : 0;
+      u.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
+      u.uTerrainRelief.value = this.layers.terrainRelief ? 1 : 0;
+      u.uDisplacementScale.value = this.layers.displacementScale;
+    }
+
+    if (this.cloudMesh && this.cloudMaterial) {
+      this.cloudMesh.visible = this.layers.clouds;
+      if (this.layers.clouds) {
+        this.cloudMesh.scale.setScalar(dynamicCloudRadius / CLOUD_RADIUS);
+        this.cloudMaterial.uniforms.uSunDirWorld.value.copy(this.tmpSunWorld);
+        this.cloudMaterial.uniforms.uSunDirLocal.value.copy(this.tmpSunLocal);
+        this.cloudMaterial.uniforms.uCloudOffset.value = this.cloudOffset;
+        this.cloudMaterial.uniforms.uTime.value = shaderTime;
+        this.cloudMaterial.uniforms.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
+        this.cloudMaterial.uniforms.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
+      }
+    }
+
+    if (this.atmosphereMesh && this.atmosphereMaterial) {
+      this.atmosphereMesh.visible = this.layers.atmosphere;
+      if (this.layers.atmosphere) {
+        this.atmosphereMaterial.uniforms.uSunDirWorld.value.copy(this.tmpSunWorld);
+      }
+    }
+
+    this.auroraLayer?.update(
+      shaderTime,
+      this.tmpSunWorld,
+      this.layers.auroras,
+      this.layers.liveAurora,
+      this.kpIndex,
+    );
+
+    this.moonSystem?.update(
+      astro.moonDirectionEq,
+      astro.moonDistanceKm,
+      this.tmpSunWorld,
+      this.layers.trueMoonScale,
+      this.layers.moon,
+    );
+
+    const camDist = this.camera.position.length();
+    this.satelliteSystem?.update(
+      simDate,
+      astro.sunDirectionEq,
+      camDist,
+      this.layers.satellites,
+      1.006 + effectiveDisp,
+    );
+  }
+
+  private stopLoop(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.frameTimerId !== null) {
+      window.clearTimeout(this.frameTimerId);
+      this.frameTimerId = null;
+    }
+  }
+
   private startLoop(): void {
+    this.stopLoop();
+    // Rebaseline timing after asset load so Frame 1 never accumulates load-duration dt or 0 FPS
+    const startNow = performance.now();
+    this.lastFrameMs = startNow;
+    this.fpsWindowStart = startNow;
+    this.fpsSamples = 0;
+
     const scheduleNext = (frameWorkMs: number) => {
-      if (this.disposed) return;
+      if (this.disposed || this.contextLost) return;
       if (this.isSoftwareRenderer || frameWorkMs > 55) {
         const delay = this.isSoftwareRenderer
           ? Math.min(140, Math.max(48, Math.round(frameWorkMs * 0.85)))
           : Math.min(90, Math.max(28, Math.round(frameWorkMs * 0.6)));
         this.frameTimerId = window.setTimeout(() => {
           this.frameTimerId = null;
-          if (!this.disposed) {
+          if (!this.disposed && !this.contextLost) {
             this.rafId = requestAnimationFrame(tick);
           }
         }, delay);
@@ -627,139 +860,96 @@ export class EarthEngine {
     };
 
     const tick = (nowMs: number) => {
-      if (this.disposed) return;
+      this.rafId = null;
+      if (this.disposed || this.contextLost || !this.postProcessing || !this.cameraController) return;
       const workStart = performance.now();
 
-      const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
-      const dtSec = Math.min(rawDtMs / 1000, 0.12);
-      this.lastFrameMs = nowMs;
-      this.elapsedSec += dtSec;
+      try {
+        const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
+        const dtSec = Math.min(rawDtMs / 1000, 0.12);
+        this.lastFrameMs = nowMs;
+        this.elapsedSec += dtSec;
+        const shaderTime = this.elapsedSec % SHADER_TIME_PERIOD_SEC;
 
-      // Advance simulation clock using the actual unclamped frame duration so slow GPUs stay accurate
-      if (this.isLiveUtc) {
-        this.simulationDateMs = Date.now();
-      } else if (this.isPlaying) {
-        this.simulationDateMs += rawDtMs * this.timeScale;
-      }
-
-      const simDate = new Date(this.simulationDateMs);
-      const astro = computeAstronomyState(simDate);
-      this.applyAstronomyFrame(astro);
-
-      // Lock live satellite storms to exact real-world geography in live UTC mode;
-      // gently animate drift when viewing static 8K NASA clouds or scrubbing/time-warping.
-      const usingLiveClouds = this.layers.liveClouds && this.liveCloudTexture !== null;
-      const lockLiveCloudGeo = usingLiveClouds && this.isLiveUtc && this.timeScale === 1;
-      if (lockLiveCloudGeo) {
-        this.cloudOffset = 0;
-      } else {
-        const cloudSpeed =
-          0.00055 * (this.isPlaying ? Math.min(Math.pow(Math.abs(this.timeScale), 0.35), 14) : 0);
-        this.cloudOffset = (this.cloudOffset + (rawDtMs / 1000) * cloudSpeed) % 1.0;
-      }
-
-      const effectiveDisp = this.layers.terrainRelief ? this.layers.displacementScale : 0;
-      const dynamicCloudRadius = Math.max(CLOUD_RADIUS, 1.0055 + effectiveDisp);
-
-      // Update Earth surface uniforms
-      if (this.earthMaterial) {
-        const u = this.earthMaterial.uniforms;
-        u.uSunDirWorld.value.copy(this.tmpSunWorld);
-        u.uSunDirLocal.value.copy(this.tmpSunLocal);
-        u.uTime.value = this.elapsedSec;
-        u.uCloudOffset.value = this.cloudOffset;
-        u.uCloudRadius.value = dynamicCloudRadius;
-        u.uCloudsEnabled.value = this.layers.clouds ? 1 : 0;
-        u.uCloudShadowsEnabled.value = this.layers.clouds && this.layers.cloudShadows ? 1 : 0;
-        u.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
-        u.uCityLightsEnabled.value = this.layers.cityLights ? 1 : 0;
-        u.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
-        u.uTerrainRelief.value = this.layers.terrainRelief ? 1 : 0;
-        u.uDisplacementScale.value = this.layers.displacementScale;
-      }
-
-      // Update Cloud layer
-      if (this.cloudMesh && this.cloudMaterial) {
-        this.cloudMesh.visible = this.layers.clouds;
-        if (this.layers.clouds) {
-          this.cloudMesh.scale.setScalar(dynamicCloudRadius / CLOUD_RADIUS);
-          this.cloudMaterial.uniforms.uSunDirWorld.value.copy(this.tmpSunWorld);
-          this.cloudMaterial.uniforms.uSunDirLocal.value.copy(this.tmpSunLocal);
-          this.cloudMaterial.uniforms.uCloudOffset.value = this.cloudOffset;
-          this.cloudMaterial.uniforms.uTime.value = this.elapsedSec;
-          this.cloudMaterial.uniforms.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
-          this.cloudMaterial.uniforms.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
+        // Advance simulation clock using the actual unclamped frame duration so slow GPUs stay accurate
+        if (this.isLiveUtc) {
+          this.simulationDateMs = Date.now();
+        } else if (this.isPlaying) {
+          this.simulationDateMs = THREE.MathUtils.clamp(
+            this.simulationDateMs + rawDtMs * this.timeScale,
+            MIN_SIM_DATE_MS,
+            MAX_SIM_DATE_MS,
+          );
         }
-      }
 
-      // Update Atmosphere shell
-      if (this.atmosphereMesh && this.atmosphereMaterial) {
-        this.atmosphereMesh.visible = this.layers.atmosphere;
-        if (this.layers.atmosphere) {
-          this.atmosphereMaterial.uniforms.uSunDirWorld.value.copy(this.tmpSunWorld);
+        const simDate = new Date(this.simulationDateMs);
+        const astro = computeAstronomyState(simDate);
+        this.applyAstronomyFrame(astro);
+
+        // Lock live satellite storms to exact real-world geography in live UTC mode;
+        // gently animate drift when viewing static 8K NASA clouds or scrubbing/time-warping.
+        const usingLiveClouds = this.layers.liveClouds && this.liveCloudTexture !== null;
+        const lockLiveCloudGeo = usingLiveClouds && this.isLiveUtc && this.timeScale === 1;
+        if (lockLiveCloudGeo) {
+          this.cloudOffset = 0;
+        } else {
+          const cloudSpeed =
+            0.00055 * (this.isPlaying ? Math.min(Math.pow(Math.abs(this.timeScale), 0.35), 14) : 0);
+          this.cloudOffset = (this.cloudOffset + (rawDtMs / 1000) * cloudSpeed) % 1.0;
         }
-      }
 
-      // Update Polar Auroras (live NOAA SWPC OVATION or procedural dipole fallback)
-      this.auroraLayer?.update(
-        this.elapsedSec,
-        this.tmpSunWorld,
-        this.layers.auroras,
-        this.layers.liveAurora,
-        this.kpIndex,
-      );
+        this.syncSceneUniforms(simDate, astro, shaderTime);
 
-      // Update Moon
-      this.moonSystem?.update(
-        astro.moonDirectionEq,
-        astro.moonDistanceKm,
-        this.tmpSunWorld,
-        this.layers.trueMoonScale,
-        this.layers.moon,
-      );
+        let followPos: THREE.Vector3 | null = null;
+        if (this.followingSatelliteId !== null && this.satelliteSystem && this.layers.satellites) {
+          followPos = this.satelliteSystem.getWorldPosition(this.followingSatelliteId, this.tmpSatWorld);
+        }
 
-      // Update Satellites & Camera Follow
-      const camDist = this.camera.position.length();
-      this.satelliteSystem?.update(
-        simDate,
-        astro.sunDirectionEq,
-        camDist,
-        this.layers.satellites,
-        1.006 + effectiveDisp,
-      );
+        this.cameraController.update(dtSec, followPos);
 
-      let followPos: THREE.Vector3 | null = null;
-      if (this.followingSatelliteId !== null && this.satelliteSystem && this.layers.satellites) {
-        followPos = this.satelliteSystem.getWorldPosition(this.followingSatelliteId, this.tmpSatWorld);
-      }
+        // Update Sun billboard + Earth occlusion after camera updates
+        this.sunSystem?.update(astro.sunDirectionEq, this.camera, shaderTime);
 
-      this.cameraController.update(dtSec, followPos);
+        // Update Landmark markers, live planetary events, and measurement arc
+        const postCamDist = this.camera.position.length();
+        this.landmarkLayer?.setLandmarksVisible(this.layers.landmarks);
+        this.landmarkLayer?.update(shaderTime, postCamDist);
+        this.planetaryEventsLayer?.update(shaderTime, postCamDist);
+        this.measurementLayer?.update(shaderTime, postCamDist);
 
-      // Update Sun billboard + Earth occlusion after camera updates
-      this.sunSystem?.update(astro.sunDirectionEq, this.camera, this.elapsedSec);
+        // Render HDR + Selective Bloom + ACES OutputPass
+        this.postProcessing.render();
 
-      // Update Landmark markers, live planetary events, and measurement arc
-      const postCamDist = this.camera.position.length();
-      this.landmarkLayer?.setLandmarksVisible(this.layers.landmarks);
-      this.landmarkLayer?.update(this.elapsedSec, postCamDist);
-      this.planetaryEventsLayer?.update(this.elapsedSec, postCamDist);
-      this.measurementLayer?.update(this.elapsedSec, postCamDist);
+        // Track FPS
+        this.fpsSamples++;
+        if (nowMs - this.fpsWindowStart >= 500) {
+          this.currentFps = Math.round((this.fpsSamples * 1000) / (nowMs - this.fpsWindowStart));
+          this.fpsSamples = 0;
+          this.fpsWindowStart = nowMs;
+        }
 
-      // Render HDR + Selective Bloom + ACES OutputPass
-      this.postProcessing.render();
+        // Emit throttled UI snapshot (~10 Hz)
+        if (nowMs - this.lastTelemetryEmitMs >= 100) {
+          this.lastTelemetryEmitMs = nowMs;
+          this.emitTelemetry(astro);
+        }
 
-      // Track FPS
-      this.fpsSamples++;
-      if (nowMs - this.fpsWindowStart >= 500) {
-        this.currentFps = Math.round((this.fpsSamples * 1000) / (nowMs - this.fpsWindowStart));
-        this.fpsSamples = 0;
-        this.fpsWindowStart = nowMs;
-      }
-
-      // Emit throttled UI snapshot (~10 Hz)
-      if (nowMs - this.lastTelemetryEmitMs >= 100) {
-        this.lastTelemetryEmitMs = nowMs;
-        this.emitTelemetry(astro);
+        this.consecutiveTickErrors = 0;
+      } catch (err) {
+        this.consecutiveTickErrors++;
+        console.error('[TERRA] Render frame error:', err);
+        if (this.consecutiveTickErrors >= 5) {
+          this.stopLoop();
+          this.onProgress({
+            loaded: 9,
+            total: 9,
+            percent: 100,
+            currentAsset: 'WebGL render loop halted',
+            ready: false,
+            error: err instanceof Error ? err.message : 'Unexpected WebGL rendering failure.',
+          });
+          return;
+        }
       }
 
       scheduleNext(performance.now() - workStart);
@@ -781,7 +971,8 @@ export class EarthEngine {
       latDMS: formatCoordDMS(lat, 'N', 'S'),
       lonDMS: formatCoordDMS(lon, 'E', 'W'),
       elevationM: matchedLocation ? matchedLocation.elevationM : sampled.elevationM,
-      isOcean: matchedLocation ? matchedLocation.elevationM < 0 : sampled.isOcean,
+      // Always trust the specular water mask so below-sea-level land basins (e.g. Dead Sea) stay Land
+      isOcean: sampled.isOcean,
       solarAltitudeDeg: solar.altitudeDeg,
       solarAzimuthDeg: solar.azimuthDeg,
       localSolarTime: solar.localSolarTime,
@@ -812,7 +1003,7 @@ export class EarthEngine {
       moonDistanceKm: astro.moonDistanceKm,
       cameraAltitudeKm: Math.round(camAltitudeKm),
       fps: this.currentFps,
-      maxTextureSize: this.renderer.capabilities.maxTextureSize || 4096,
+      maxTextureSize: this.renderer?.capabilities.maxTextureSize || 4096,
       satellites: this.satelliteSystem?.getTelemetryList() ?? [],
       selectedSatelliteId: this.selectedSatelliteId,
       followingSatelliteId: this.followingSatelliteId,
@@ -840,6 +1031,7 @@ export class EarthEngine {
   }
 
   private handleResize(): void {
+    if (!this.renderer || !this.postProcessing || this.contextLost) return;
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
     const pr = this.isSoftwareRenderer ? 0.75 : Math.min(window.devicePixelRatio || 1, 2);
@@ -851,6 +1043,22 @@ export class EarthEngine {
     this.postProcessing.resize(width, height, pr);
   }
 
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.stopLoop();
+  };
+
+  private handleContextRestored = (): void => {
+    if (this.disposed) return;
+    this.contextLost = false;
+    this.consecutiveTickErrors = 0;
+    this.handleResize();
+    if (this.textures) {
+      this.startLoop();
+    }
+  };
+
   private handleVisibilityChange = (): void => {
     if (!document.hidden) {
       // Prevent multi-minute simulation clock jumps when returning to a backgrounded tab
@@ -859,8 +1067,35 @@ export class EarthEngine {
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0) return;
+    this.activePointers.add(e.pointerId);
+    if (this.activePointers.size > 1 || e.button !== 0) {
+      // Any multi-touch gesture (e.g. pinch-zoom) invalidates click picking
+      this.clickPointerId = null;
+      this.pointerDownPos = null;
+      this.pointerExceededDrag = true;
+      return;
+    }
+    this.clickPointerId = e.pointerId;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    this.pointerExceededDrag = false;
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    if (e.pointerId !== this.clickPointerId || !this.pointerDownPos || this.pointerExceededDrag) {
+      return;
+    }
+    if (Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y) > 5) {
+      this.pointerExceededDrag = true;
+    }
+  };
+
+  private handlePointerCancel = (e: PointerEvent): void => {
+    this.activePointers.delete(e.pointerId);
+    if (e.pointerId === this.clickPointerId) {
+      this.clickPointerId = null;
+      this.pointerDownPos = null;
+      this.pointerExceededDrag = false;
+    }
   };
 
   private pickVisiblePlanetaryEvent(earthHitDist: number): PlanetaryEventSelection | null {
@@ -883,8 +1118,10 @@ export class EarthEngine {
 
   private pickVisibleLandmark(earthHitDist: number): GeoLocation | null {
     if (!this.layers.landmarks || !this.landmarkLayer) return null;
+    const visibleMarkers = this.landmarkLayer.getVisibleMarkerMeshes();
+    if (visibleMarkers.length === 0) return null;
     this.tmpCamLocal.copy(this.camera.position).applyMatrix4(this.invEarthWorldMatrix);
-    const lmHits = this.raycaster.intersectObjects(this.landmarkLayer.markerMeshes, false);
+    const lmHits = this.raycaster.intersectObjects(visibleMarkers, false);
     const visibleLmHit = lmHits.find((h) => {
       if (h.distance > earthHitDist + 0.015) return false;
       this.tmpMarkerNormal.copy(h.object.position).normalize();
@@ -896,15 +1133,29 @@ export class EarthEngine {
   }
 
   private handlePointerUp = (e: PointerEvent): void => {
-    if (e.button !== 0 || !this.pointerDownPos) return;
-    const dx = e.clientX - this.pointerDownPos.x;
-    const dy = e.clientY - this.pointerDownPos.y;
-    this.pointerDownPos = null;
+    this.activePointers.delete(e.pointerId);
+    const isPrimaryClick =
+      e.button === 0 &&
+      e.pointerId === this.clickPointerId &&
+      this.pointerDownPos !== null &&
+      !this.pointerExceededDrag;
+
+    const downPos = this.pointerDownPos;
+    if (e.pointerId === this.clickPointerId || this.activePointers.size === 0) {
+      this.clickPointerId = null;
+      this.pointerDownPos = null;
+      this.pointerExceededDrag = false;
+    }
+
+    if (!isPrimaryClick || !downPos || !this.renderer) return;
+    const dx = e.clientX - downPos.x;
+    const dy = e.clientY - downPos.y;
 
     // Ignore orbit drags
     if (Math.hypot(dx, dy) > 5) return;
 
     const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     this.pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
@@ -958,7 +1209,8 @@ export class EarthEngine {
 
     // 1. Check Satellite hits strictly in front of Earth
     if (this.layers.satellites && this.satelliteSystem) {
-      const satHits = this.raycaster.intersectObjects(this.satelliteSystem.hitMeshes, false);
+      const satMeshes = this.satelliteSystem.getVisibleHitMeshes();
+      const satHits = satMeshes.length > 0 ? this.raycaster.intersectObjects(satMeshes, false) : [];
       const visibleSatHit = satHits.find((h) => h.distance < earthHitDist);
       if (visibleSatHit) {
         const noradId = this.satelliteSystem.getNoradFromObject(visibleSatHit.object);
@@ -992,19 +1244,36 @@ export class EarthEngine {
   // --- Public Imperative Controls called by React HUD ---
 
   public updateLayers(patch: Partial<LayerSettings>): void {
+    const cleanPatch: Partial<LayerSettings> = {};
+    for (const [key, value] of Object.entries(patch) as [
+      keyof LayerSettings,
+      LayerSettings[keyof LayerSettings] | undefined,
+    ][]) {
+      if (value === undefined) continue;
+      if (key === 'displacementScale') {
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          cleanPatch.displacementScale = THREE.MathUtils.clamp(value, 0, 0.06);
+        }
+      } else {
+        (cleanPatch as Record<string, unknown>)[key] = value;
+      }
+    }
+
     const cloudModeChanged =
-      patch.liveClouds !== undefined && patch.liveClouds !== this.layers.liveClouds;
+      cleanPatch.liveClouds !== undefined && cleanPatch.liveClouds !== this.layers.liveClouds;
     const auroraModeChanged =
-      patch.liveAurora !== undefined && patch.liveAurora !== this.layers.liveAurora;
+      cleanPatch.liveAurora !== undefined && cleanPatch.liveAurora !== this.layers.liveAurora;
     const eventsVisChanged =
-      (patch.earthquakes !== undefined && patch.earthquakes !== this.layers.earthquakes) ||
-      (patch.naturalEvents !== undefined && patch.naturalEvents !== this.layers.naturalEvents) ||
-      (patch.wildfires !== undefined && patch.wildfires !== this.layers.wildfires);
+      (cleanPatch.earthquakes !== undefined && cleanPatch.earthquakes !== this.layers.earthquakes) ||
+      (cleanPatch.naturalEvents !== undefined &&
+        cleanPatch.naturalEvents !== this.layers.naturalEvents) ||
+      (cleanPatch.wildfires !== undefined && cleanPatch.wildfires !== this.layers.wildfires);
     const reliefChanged =
-      (patch.terrainRelief !== undefined && patch.terrainRelief !== this.layers.terrainRelief) ||
-      (patch.displacementScale !== undefined &&
-        patch.displacementScale !== this.layers.displacementScale);
-    this.layers = { ...this.layers, ...patch };
+      (cleanPatch.terrainRelief !== undefined &&
+        cleanPatch.terrainRelief !== this.layers.terrainRelief) ||
+      (cleanPatch.displacementScale !== undefined &&
+        cleanPatch.displacementScale !== this.layers.displacementScale);
+    this.layers = { ...this.layers, ...cleanPatch };
     if (cloudModeChanged) {
       this.applyActiveCloudTexture();
       if (this.layers.liveClouds && !this.liveCloudTexture && this.cloudSyncStatus !== 'syncing') {
@@ -1014,10 +1283,13 @@ export class EarthEngine {
     if (auroraModeChanged && this.layers.liveAurora && !this.ovationGrid && this.auroraSyncStatus !== 'syncing') {
       void this.syncLiveSpaceWeather();
     }
-    if (patch.satellites === false && (this.followingSatelliteId !== null || this.selectedSatelliteId !== null)) {
+    if (
+      cleanPatch.satellites === false &&
+      (this.followingSatelliteId !== null || this.selectedSatelliteId !== null)
+    ) {
       this.followingSatelliteId = null;
       this.selectedSatelliteId = null;
-      this.cameraController.setFollowMode(false);
+      this.cameraController?.setFollowMode(false);
       this.satelliteSystem?.setSelected(null);
     }
     if (eventsVisChanged) {
@@ -1060,14 +1332,17 @@ export class EarthEngine {
   }
 
   public setLiveUtc(): void {
+    this.settleSimulationClock();
     this.isLiveUtc = true;
     this.isPlaying = true;
     this.timeScale = 1;
     this.simulationDateMs = Date.now();
+    this.applyAstronomyFrame(computeAstronomyState(new Date(this.simulationDateMs)));
     this.emitTelemetryNow();
   }
 
   public setPlaying(playing: boolean): void {
+    this.settleSimulationClock();
     if (!playing) {
       this.isLiveUtc = false;
     }
@@ -1076,35 +1351,45 @@ export class EarthEngine {
   }
 
   public setTimeScale(scale: number): void {
-    this.timeScale = scale;
-    this.isLiveUtc = scale === 1 && Math.abs(this.simulationDateMs - Date.now()) < 2000;
+    if (!Number.isFinite(scale)) return;
+    this.settleSimulationClock();
+    const safeScale = THREE.MathUtils.clamp(scale, -100_000, 100_000);
+    this.timeScale = safeScale;
+    this.isLiveUtc = safeScale === 1 && Math.abs(this.simulationDateMs - Date.now()) < 2000;
     this.isPlaying = true;
     this.emitTelemetryNow();
   }
 
   public setSimulationDate(dateMs: number): void {
+    if (!Number.isFinite(dateMs)) return;
+    this.settleSimulationClock();
     this.isLiveUtc = false;
-    this.simulationDateMs = dateMs;
+    this.simulationDateMs = THREE.MathUtils.clamp(dateMs, MIN_SIM_DATE_MS, MAX_SIM_DATE_MS);
+    this.applyAstronomyFrame(computeAstronomyState(new Date(this.simulationDateMs)));
     this.emitTelemetryNow();
   }
 
   public inspectSurfacePoint(lat: number, lon: number, matchedLocation?: GeoLocation): void {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    const safeLat = THREE.MathUtils.clamp(lat, -90, 90);
+    const safeLon = ((((lon + 180) % 360) + 360) % 360) - 180;
+
     this.followingSatelliteId = null;
-    this.cameraController.setFollowMode(false);
+    this.cameraController?.setFollowMode(false);
     this.selectedSatelliteId = null;
     this.selectedEvent = null;
     this.isMeasuring = false;
     this.measurementLayer?.clear();
     this.satelliteSystem?.setSelected(null);
 
-    this.inspectedCoords = { lat, lon, matchedLocation };
-    this.landmarkLayer?.setPin(lat, lon);
+    this.inspectedCoords = { lat: safeLat, lon: safeLon, matchedLocation };
+    this.landmarkLayer?.setPin(safeLat, safeLon);
     this.emitTelemetryNow();
   }
 
   public selectPlanetaryEvent(selection: PlanetaryEventSelection, flyTo = true): void {
     this.followingSatelliteId = null;
-    this.cameraController.setFollowMode(false);
+    this.cameraController?.setFollowMode(false);
     this.selectedSatelliteId = null;
     this.inspectedCoords = null;
     this.currentInspection = null;
@@ -1133,14 +1418,14 @@ export class EarthEngine {
     this.landmarkLayer?.setPin(lat, lon);
     if (flyTo) {
       const dir = this.latLonToWorldDirection(lat, lon);
-      this.cameraController.flyToDirection(dir, 1.78);
+      this.cameraController?.flyToDirection(dir, 1.78);
     }
     this.emitTelemetryNow();
   }
 
   public startMeasurement(startEndpoint?: MeasurementEndpoint): void {
     this.followingSatelliteId = null;
-    this.cameraController.setFollowMode(false);
+    this.cameraController?.setFollowMode(false);
     this.selectedSatelliteId = null;
     this.selectedEvent = null;
     this.inspectedCoords = null;
@@ -1160,7 +1445,7 @@ export class EarthEngine {
   public dropMeasurementPoint(endpoint: MeasurementEndpoint): void {
     const current = this.measurementLayer?.getTelemetry();
     this.followingSatelliteId = null;
-    this.cameraController.setFollowMode(false);
+    this.cameraController?.setFollowMode(false);
     this.selectedSatelliteId = null;
     this.selectedEvent = null;
     this.inspectedCoords = null;
@@ -1191,7 +1476,7 @@ export class EarthEngine {
     this.selectedSatelliteId = null;
     this.followingSatelliteId = null;
     this.isMeasuring = false;
-    this.cameraController.setFollowMode(false);
+    this.cameraController?.setFollowMode(false);
     this.satelliteSystem?.setSelected(null);
     this.landmarkLayer?.clearPin();
     this.measurementLayer?.clear();
@@ -1201,14 +1486,14 @@ export class EarthEngine {
   public focusLocation(loc: GeoLocation): void {
     this.inspectSurfacePoint(loc.lat, loc.lon, loc);
     const dir = this.latLonToWorldDirection(loc.lat, loc.lon);
-    this.cameraController.flyToDirection(dir, loc.cameraDistance ?? 1.72);
+    this.cameraController?.flyToDirection(dir, loc.cameraDistance ?? 1.72);
   }
 
   public zoomCloserToInspection(): void {
     const coords = this.inspectedCoords ?? (this.selectedEvent ? this.selectedEvent.event : null);
     if (!coords) return;
     const dir = this.latLonToWorldDirection(coords.lat, coords.lon);
-    this.cameraController.flyToDirection(dir, 1.32, new THREE.Vector3(0, 0, 0), 1.0);
+    this.cameraController?.flyToDirection(dir, 1.32, new THREE.Vector3(0, 0, 0), 1.0);
   }
 
   public selectSatellite(noradId: number, follow = false): void {
@@ -1228,15 +1513,15 @@ export class EarthEngine {
 
     if (follow) {
       this.followingSatelliteId = noradId;
-      this.cameraController.setFollowMode(true);
+      this.cameraController?.setFollowMode(true);
     } else {
       this.followingSatelliteId = null;
-      this.cameraController.setFollowMode(false);
+      this.cameraController?.setFollowMode(false);
       const pos = this.satelliteSystem?.getWorldPosition(noradId, this.tmpSatWorld);
       if (pos) {
         const dir = pos.clone().normalize();
         const dist = Math.max(pos.length() + 0.85, 2.05);
-        this.cameraController.flyToDirection(dir, dist, new THREE.Vector3(0, 0, 0), 1.25);
+        this.cameraController?.flyToDirection(dir, dist, new THREE.Vector3(0, 0, 0), 1.25);
       }
     }
 
@@ -1246,7 +1531,7 @@ export class EarthEngine {
   public toggleFollowSatellite(noradId: number): void {
     if (this.followingSatelliteId === noradId) {
       this.followingSatelliteId = null;
-      this.cameraController.setFollowMode(false);
+      this.cameraController?.setFollowMode(false);
     } else {
       this.selectSatellite(noradId, true);
       return;
@@ -1261,18 +1546,20 @@ export class EarthEngine {
     const { lat, lon } = vector3ToLatLon(this.tmpCamLocal);
     const altKm = Math.max(0, Math.round((this.camera.position.length() - 1.0) * EARTH_RADIUS_KM));
     return {
-      lat: Math.round(lat * 100) / 100,
-      lon: Math.round(lon * 100) / 100,
+      lat: Math.round(lat * 10000) / 10000,
+      lon: Math.round(lon * 10000) / 10000,
       altKm,
     };
   }
 
   public restoreViewState(lat: number, lon: number, altKm?: number): void {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
     const safeLat = THREE.MathUtils.clamp(lat, -89.5, 89.5);
     const safeLon = ((((lon + 180) % 360) + 360) % 360) - 180;
-    const safeAlt = altKm !== undefined && Number.isFinite(altKm)
-      ? THREE.MathUtils.clamp(altKm, 1400, 150000)
-      : undefined;
+    const safeAlt =
+      altKm !== undefined && Number.isFinite(altKm)
+        ? THREE.MathUtils.clamp(altKm, 1400, 150000)
+        : undefined;
 
     if (!this.textures) {
       this.pendingInitialView = { lat: safeLat, lon: safeLon, altKm: safeAlt };
@@ -1280,19 +1567,28 @@ export class EarthEngine {
     }
 
     this.followingSatelliteId = null;
-    this.cameraController.setFollowMode(false);
+    this.cameraController?.setFollowMode(false);
     const worldDir = this.latLonToWorldDirection(safeLat, safeLon);
     const dist = THREE.MathUtils.clamp(
       1.0 + (safeAlt ?? 14900) / EARTH_RADIUS_KM,
       1.22,
       24.0,
     );
-    this.cameraController.flyToDirection(worldDir, dist, new THREE.Vector3(0, 0, 0), 1.2);
+    this.cameraController?.flyToDirection(worldDir, dist, new THREE.Vector3(0, 0, 0), 1.2);
   }
 
   public captureCleanSnapshotDataUrl(): string {
-    // Render one fresh frame synchronously on the current JS turn before reading the WebGL drawing buffer
-    // so we get a crisp HUD-free PNG without paying the continuous preserveDrawingBuffer GPU penalty.
+    if (this.contextLost || !this.renderer || !this.postProcessing) {
+      throw new Error('WebGL rendering context is unavailable for snapshot capture.');
+    }
+    // Synchronize astronomy & uniforms before rendering synchronously on the current JS turn
+    // so programmatic date/layer changes appear immediately in the HUD-free PNG.
+    const simDate = new Date(this.simulationDateMs);
+    const astro = computeAstronomyState(simDate);
+    const shaderTime = this.elapsedSec % SHADER_TIME_PERIOD_SEC;
+    this.applyAstronomyFrame(astro);
+    this.syncSceneUniforms(simDate, astro, shaderTime);
+    this.sunSystem?.update(astro.sunDirectionEq, this.camera, shaderTime);
     this.postProcessing.render();
     return this.renderer.domElement.toDataURL('image/png');
   }
@@ -1304,20 +1600,28 @@ export class EarthEngine {
     switch (preset) {
       case 'orbital': {
         this.followingSatelliteId = null;
-        this.cameraController.setFollowMode(false);
+        this.cameraController?.setFollowMode(false);
         const dir = this.latLonToWorldDirection(
           THREE.MathUtils.clamp(astro.subsolarLat * 0.55 + 16, -32, 36),
           astro.subsolarLon + 42,
         );
-        this.cameraController.flyToDirection(dir, 3.35);
+        this.cameraController?.flyToDirection(dir, 3.35);
         break;
       }
       case 'terminator': {
         this.followingSatelliteId = null;
-        this.cameraController.setFollowMode(false);
-        // Frame directly over the dusk sunset terminator (~88° east of subsolar meridian)
-        const dir = this.latLonToWorldDirection(22, astro.subsolarLon + 86);
-        this.cameraController.flyToDirection(dir, 2.45);
+        this.cameraController?.setFollowMode(false);
+        // Compute exact declination-aware dusk sunset hour angle: cos(H) = -tan(lat)*tan(dec)
+        const targetLat = 22;
+        const cosH = THREE.MathUtils.clamp(
+          -Math.tan(THREE.MathUtils.degToRad(targetLat)) *
+            Math.tan(THREE.MathUtils.degToRad(astro.sunDeclinationDeg)),
+          -0.98,
+          0.98,
+        );
+        const sunsetHourAngleDeg = THREE.MathUtils.radToDeg(Math.acos(cosH));
+        const dir = this.latLonToWorldDirection(targetLat, astro.subsolarLon + sunsetHourAngleDeg);
+        this.cameraController?.flyToDirection(dir, 2.45);
         break;
       }
       case 'iss': {
@@ -1326,25 +1630,29 @@ export class EarthEngine {
       }
       case 'aurora': {
         this.followingSatelliteId = null;
-        this.cameraController.setFollowMode(false);
+        this.cameraController?.setFollowMode(false);
         this.layers.auroras = true;
         // Frame the active night-side northern NOAA OVATION hotspot when live data is ready
         let targetLat = 66;
         let targetLon = astro.subsolarLon + 165;
         if (this.layers.liveAurora && this.ovationGrid && this.ovationGrid.maxProb >= 3) {
-          const hot = findNightsideNorthAuroraTarget(this.ovationGrid, astro.subsolarLon);
+          const hot = findNightsideNorthAuroraTarget(
+            this.ovationGrid,
+            astro.subsolarLon,
+            astro.subsolarLat,
+          );
           if (hot.prob > 0) {
             targetLat = THREE.MathUtils.clamp(hot.lat, 58, 72);
             targetLon = hot.lon;
           }
         }
         const dir = this.latLonToWorldDirection(targetLat, targetLon);
-        this.cameraController.flyToDirection(dir, 2.08);
+        this.cameraController?.flyToDirection(dir, 2.08);
         break;
       }
       case 'himalayas': {
         this.followingSatelliteId = null;
-        this.cameraController.setFollowMode(false);
+        this.cameraController?.setFollowMode(false);
         // Dramatic low-angle oblique view over Mount Everest & Tibetan Plateau
         if (!this.layers.terrainRelief) this.layers.terrainRelief = true;
         this.layers.displacementScale = Math.max(this.layers.displacementScale, 0.028);
@@ -1361,12 +1669,12 @@ export class EarthEngine {
           this.layers.displacementScale,
         );
         const dir = this.latLonToWorldDirection(17.5, 84.5);
-        this.cameraController.flyToDirection(dir, 1.56);
+        this.cameraController?.flyToDirection(dir, 1.56);
         break;
       }
       case 'earth-moon': {
         this.followingSatelliteId = null;
-        this.cameraController.setFollowMode(false);
+        this.cameraController?.setFollowMode(false);
         this.layers.moon = true;
         this.layers.trueMoonScale = false;
         // Position camera behind Earth looking past its limb toward the Moon so both sit clearly in frame
@@ -1386,7 +1694,12 @@ export class EarthEngine {
           .addScaledVector(up, 0.14)
           .addScaledVector(moonWorld, -0.22)
           .normalize();
-        this.cameraController.flyToDirection(this.tmpWorldDir, 12.8, moonWorld.clone().multiplyScalar(4.4), 1.5);
+        this.cameraController?.flyToDirection(
+          this.tmpWorldDir,
+          12.8,
+          moonWorld.clone().multiplyScalar(4.4),
+          1.5,
+        );
         break;
       }
     }
@@ -1412,15 +1725,24 @@ export class EarthEngine {
 
   public dispose(): void {
     this.disposed = true;
-    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
-    if (this.frameTimerId !== null) window.clearTimeout(this.frameTimerId);
+    this.stopLoop();
     if (this.bootSyncTimerId !== null) window.clearTimeout(this.bootSyncTimerId);
+    if (this.tleTimerId !== null) window.clearTimeout(this.tleTimerId);
     if (this.spaceWeatherTimerId !== null) window.clearInterval(this.spaceWeatherTimerId);
     if (this.liveCloudTimerId !== null) window.clearInterval(this.liveCloudTimerId);
     if (this.planetaryEventsTimerId !== null) window.clearInterval(this.planetaryEventsTimerId);
-    this.resizeObserver.disconnect();
-    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
-    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+
+    if (this.renderer) {
+      const canvas = this.renderer.domElement;
+      canvas.removeEventListener('pointerdown', this.handlePointerDown);
+      canvas.removeEventListener('pointermove', this.handlePointerMove);
+      canvas.removeEventListener('pointerup', this.handlePointerUp);
+      canvas.removeEventListener('pointercancel', this.handlePointerCancel);
+      canvas.removeEventListener('webglcontextlost', this.handleContextLost);
+      canvas.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    }
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
 
     this.earthMesh?.geometry.dispose();
@@ -1443,11 +1765,19 @@ export class EarthEngine {
     }
     if (this.textures) this.disposeTextures(this.textures);
 
-    this.cameraController.dispose();
-    this.postProcessing.dispose();
-    this.renderer.dispose();
-    if (this.renderer.domElement.parentNode === this.container) {
-      this.container.removeChild(this.renderer.domElement);
+    this.cameraController?.dispose();
+    this.postProcessing?.dispose();
+    if (this.renderer) {
+      try {
+        this.renderer.forceContextLoss();
+      } catch {
+        // Ignore if context is already lost
+      }
+      this.renderer.dispose();
+      if (this.renderer.domElement.parentNode === this.container) {
+        this.container.removeChild(this.renderer.domElement);
+      }
+      this.renderer = null;
     }
   }
 }

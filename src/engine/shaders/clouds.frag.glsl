@@ -36,29 +36,27 @@ void main() {
 
   // Keep live satellite storms locked to exact real-world geography; gently animate static 8K NASA clouds
   float shear = (1.0 - uIsLiveClouds) * sin(vUv.y * 12.566 + uTime * 0.03) * 0.0007;
-  vec2 driftedUv = vec2(fract(vUv.x + uCloudOffset + shear), vUv.y);
+  vec2 driftedUv = vec2(vUv.x + uCloudOffset + shear, vUv.y);
 
+  // Compute both cloud taps in uniform control flow before discard (avoids helper-lane derivative corruption)
   float rawDensity = texture2D(uCloudsMap, driftedUv).r;
   float density = calibrateCloudDensity(rawDensity, abs(P.y), uIsLiveClouds);
-  if (density < 0.01) discard;
 
-  // Volumetric-feeling directional cloud self-shadowing along tangent projection of sun vector
-  vec3 Tlocal = vec3(P.z, 0.0, -P.x);
-  float tLen = length(Tlocal);
-  Tlocal = tLen > 0.0005 ? Tlocal / tLen : vec3(1.0, 0.0, 0.0);
+  // Pole-safe tangent basis for directional cloud self-shadowing along tangent projection of sun vector
+  float phi = vUv.x * 6.28318530718;
+  vec3 Tlocal = vec3(sin(phi), 0.0, cos(phi));
   vec3 Blocal = normalize(cross(P, Tlocal));
 
   vec3 sunLocal = normalize(uSunDirLocal);
   vec2 sunUvStep = vec2(dot(sunLocal, Tlocal), dot(sunLocal, Blocal)) * 0.0014;
-  float densityTowardSun = calibrateCloudDensity(
-    texture2D(
-      uCloudsMap,
-      vec2(fract(driftedUv.x + sunUvStep.x), clamp(driftedUv.y + sunUvStep.y, 0.001, 0.999))
-    ).r,
-    abs(P.y),
-    uIsLiveClouds
-  );
+  float rawDensityTowardSun = texture2D(
+    uCloudsMap,
+    vec2(driftedUv.x + sunUvStep.x, clamp(driftedUv.y + sunUvStep.y, 0.001, 0.999))
+  ).r;
 
+  if (density < 0.01) discard;
+
+  float densityTowardSun = calibrateCloudDensity(rawDensityTowardSun, abs(P.y), uIsLiveClouds);
   float reliefShade = clamp(1.0 - (densityTowardSun - density) * 1.5, 0.62, 1.18);
 
   float NdotL = dot(N, L);
@@ -68,7 +66,7 @@ void main() {
   float NdotV = max(dot(N, V), 0.0);
 
   // Day cloud tops are crisp bright white; terminator clouds catch fiery amber-rose sunlight; night clouds stay obsidian-subtle
-  vec3 dayColor = vec3(0.98, 0.99, 1.02) * (0.08 + 1.05 * max(NdotL, 0.0)) * reliefShade;
+  vec3 dayColor = vec3(0.98, 0.99, 1.02) * (0.08 * dayLit + 1.05 * max(NdotL, 0.0)) * reliefShade;
   vec3 sunsetTint = vec3(1.22, 0.42, 0.16) * twilight * (0.52 + 0.48 * density);
   vec3 nightCloud = vec3(0.0022, 0.0038, 0.0085) * (1.0 - dayLit);
 

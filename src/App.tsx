@@ -81,6 +81,36 @@ function parseViewHash(hash: string): { lat: number; lon: number; altKm?: number
   return { lat, lon, altKm };
 }
 
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target.tagName === 'TEXTAREA') return true;
+  if (target.tagName === 'INPUT') {
+    const type = (target as HTMLInputElement).type.toLowerCase();
+    return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset'].includes(type);
+  }
+  return false;
+}
+
+function ownsSpaceKey(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.tagName === 'INPUT') {
+    const type = (target as HTMLInputElement).type.toLowerCase();
+    return ['checkbox', 'radio', 'button', 'submit', 'reset'].includes(type);
+  }
+  return Boolean(
+    target.closest(
+      'button, a[href], select, summary, [role="switch"], [role="tab"], [role="option"], [role="button"], [role="checkbox"], [role="radio"]',
+    ),
+  );
+}
+
+interface KeyedWeatherState {
+  key: string | null;
+  data: SurfaceWeather | null;
+  loading: boolean;
+}
+
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<EarthEngine | null>(null);
@@ -92,8 +122,11 @@ export function App() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
   const [activePreset, setActivePreset] = useState<CameraPresetId | null>('orbital');
-  const [weather, setWeather] = useState<SurfaceWeather | null>(null);
-  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [weatherState, setWeatherState] = useState<KeyedWeatherState>({
+    key: null,
+    data: null,
+    loading: false,
+  });
   const [weatherUnit, setWeatherUnit] = useState<'C' | 'F'>('C');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -125,6 +158,11 @@ export function App() {
     }
 
     const onHashChange = () => {
+      if (!window.location.hash) {
+        setActivePreset('orbital');
+        engine.applyCameraPreset('orbital');
+        return;
+      }
       const parsed = parseViewHash(window.location.hash);
       if (parsed) {
         setActivePreset(null);
@@ -145,56 +183,66 @@ export function App() {
 
   // Hydrate live Open-Meteo surface weather whenever an inspected coordinate changes (0.1° quantized)
   const weatherLat = telemetry.inspection
-    ? Math.round(telemetry.inspection.lat * 10) / 10
+    ? Math.round(telemetry.inspection.lat * 10) / 10 || 0
     : null;
   const weatherLon = telemetry.inspection
-    ? Math.round(telemetry.inspection.lon * 10) / 10
+    ? Math.round(telemetry.inspection.lon * 10) / 10 || 0
     : null;
+  const weatherKey = weatherLat !== null && weatherLon !== null ? `${weatherLat},${weatherLon}` : null;
 
   useEffect(() => {
-    if (weatherLat === null || weatherLon === null) {
-      setWeather(null);
-      setWeatherLoading(false);
+    if (weatherLat === null || weatherLon === null || weatherKey === null) {
+      setWeatherState({ key: null, data: null, loading: false });
       return;
     }
 
     const controller = new AbortController();
-    setWeather(null);
-    setWeatherLoading(true);
+    setWeatherState({ key: weatherKey, data: null, loading: true });
 
-    void fetchSurfaceWeather(weatherLat, weatherLon, controller.signal).then((result) => {
-      if (controller.signal.aborted) return;
-      setWeather(result);
-      setWeatherLoading(false);
-    });
+    void fetchSurfaceWeather(weatherLat, weatherLon, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setWeatherState({ key: weatherKey, data: result, loading: false });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setWeatherState({ key: weatherKey, data: null, loading: false });
+      });
 
     return () => {
       controller.abort();
     };
-  }, [weatherLat, weatherLon]);
+  }, [weatherLat, weatherLon, weatherKey]);
+
+  const activeWeather = weatherKey !== null && weatherState.key === weatherKey ? weatherState.data : null;
+  const activeWeatherLoading =
+    weatherKey !== null && (weatherState.key !== weatherKey || weatherState.loading);
+  const hasMeasurement = telemetry.isMeasuring || telemetry.measurement !== null;
+  const hudLoading = !progress.ready && !progress.error;
+  const hudDisabled = zenMode || hudLoading;
 
   // Global keyboard shortcuts (H = Zen Mode, Space = Play/Pause, Escape = Close panels/cancel measure)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
-      if (inInput) return;
+      if (hudLoading) return;
+      if (isTextEntryTarget(e.target)) return;
 
-      if (e.key.toLowerCase() === 'h') {
+      const hasModifier = e.ctrlKey || e.metaKey || e.altKey;
+
+      if (e.key.toLowerCase() === 'h' && !hasModifier && !e.repeat) {
         e.preventDefault();
-        setZenMode((z) => {
-          if (!z && document.activeElement instanceof HTMLElement) {
-            document.activeElement.blur();
-          }
-          return !z;
-        });
-      } else if (e.code === 'Space') {
+        if (!zenMode && document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        setZenMode((z) => !z);
+      } else if (e.code === 'Space' && !hasModifier && !e.repeat) {
+        if (ownsSpaceKey(e.target)) return;
         e.preventDefault();
         engineRef.current?.setPlaying(!telemetry.isPlaying);
       } else if (e.key === 'Escape') {
         if (zenMode) {
           setZenMode(false);
-        } else if (telemetry.isMeasuring) {
+        } else if (hasMeasurement) {
           engineRef.current?.clearMeasurement();
         } else if (drawerOpen) {
           setDrawerOpen(false);
@@ -205,14 +253,11 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawerOpen, telemetry.isMeasuring, telemetry.isPlaying, zenMode]);
+  }, [drawerOpen, hasMeasurement, hudLoading, telemetry.isPlaying, zenMode]);
 
   const handleUpdateLayers = useCallback((patch: Partial<LayerSettings>) => {
-    setLayers((prev) => {
-      const next = { ...prev, ...patch };
-      engineRef.current?.updateLayers(patch);
-      return next;
-    });
+    setLayers((prev) => ({ ...prev, ...patch }));
+    engineRef.current?.updateLayers(patch);
   }, []);
 
   const handleSelectPreset = useCallback((preset: CameraPresetId) => {
@@ -235,12 +280,14 @@ export function App() {
 
   const handleSelectLocation = useCallback((loc: GeoLocation) => {
     setActivePreset(null);
+    if (window.innerWidth <= 640) setDrawerOpen(false);
     engineRef.current?.focusLocation(loc);
   }, []);
 
   const handleSelectSatellite = useCallback((noradId: number, follow = false) => {
     setActivePreset(null);
     setLayers((prev) => (prev.satellites ? prev : { ...prev, satellites: true }));
+    if (window.innerWidth <= 640) setDrawerOpen(false);
     engineRef.current?.selectSatellite(noradId, follow);
   }, []);
 
@@ -260,16 +307,17 @@ export function App() {
       }
       return prev;
     });
+    if (window.innerWidth <= 640) setDrawerOpen(false);
     engineRef.current?.selectPlanetaryEvent(selection, true);
   }, []);
 
   const handleToggleMeasure = useCallback(() => {
-    if (telemetry.isMeasuring || telemetry.measurement !== null) {
+    if (hasMeasurement) {
       engineRef.current?.clearMeasurement();
     } else {
       engineRef.current?.startMeasurement();
     }
-  }, [telemetry.isMeasuring, telemetry.measurement]);
+  }, [hasMeasurement]);
 
   const handleStartMeasureFrom = useCallback((endpoint: MeasurementEndpoint) => {
     engineRef.current?.startMeasurement(endpoint);
@@ -278,7 +326,7 @@ export function App() {
   const handleShareView = useCallback(() => {
     const view = engineRef.current?.getCameraViewState();
     if (!view) return;
-    const hash = `#lat=${view.lat.toFixed(2)}&lon=${view.lon.toFixed(2)}&alt=${view.altKm}`;
+    const hash = `#lat=${view.lat.toFixed(4)}&lon=${view.lon.toFixed(4)}&alt=${view.altKm}`;
     window.history.replaceState(null, '', hash);
     const fullUrl = window.location.href;
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
@@ -292,16 +340,20 @@ export function App() {
   }, [showToast]);
 
   const handleCaptureSnapshot = useCallback(() => {
-    const dataUrl = engineRef.current?.captureCleanSnapshotDataUrl();
-    if (!dataUrl) return;
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const link = document.createElement('a');
-    link.href = dataUrl;
-    link.download = `terra-${stamp}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast('Clean PNG snapshot saved');
+    try {
+      const dataUrl = engineRef.current?.captureCleanSnapshotDataUrl();
+      if (!dataUrl) return;
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = `terra-${stamp}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast('Clean PNG snapshot saved');
+    } catch {
+      showToast('Snapshot unavailable right now');
+    }
   }, [showToast]);
 
   const selectedSatellite = useMemo(() => {
@@ -337,20 +389,27 @@ export function App() {
         </button>
       )}
 
-      {toastMessage && (
-        <div id="hud-toast" className="hud-toast glass-panel mono" role="status" aria-live="polite">
-          {toastMessage}
-        </div>
-      )}
+      <div id="hud-toast-region" role="status" aria-live="polite" aria-atomic="true">
+        {toastMessage && (
+          <div id="hud-toast" className="hud-toast glass-panel mono">
+            {toastMessage}
+          </div>
+        )}
+      </div>
 
-      <div className={`hud-layer${zenMode ? ' is-zen' : ''}`} aria-hidden={zenMode} inert={zenMode}>
+      <div
+        className={`hud-layer${zenMode ? ' is-zen' : ''}`}
+        aria-hidden={hudDisabled}
+        inert={hudDisabled}
+      >
         <TopBar
           simulationDateMs={telemetry.simulationDateMs}
           subsolarLat={telemetry.subsolarLat}
           subsolarLon={telemetry.subsolarLon}
           activePreset={activePreset}
           drawerOpen={drawerOpen}
-          isMeasuring={telemetry.isMeasuring}
+          hasMeasurement={hasMeasurement}
+          disabled={hudDisabled}
           onSelectPreset={handleSelectPreset}
           onSelectLocation={handleSelectLocation}
           onSelectSatellite={(id) => handleSelectSatellite(id, false)}
@@ -380,8 +439,8 @@ export function App() {
           isFollowingSatellite={
             selectedSatellite !== null && telemetry.followingSatelliteId === selectedSatellite.noradId
           }
-          weather={weather}
-          weatherLoading={weatherLoading}
+          weather={activeWeather}
+          weatherLoading={activeWeatherLoading}
           weatherUnit={weatherUnit}
           onToggleWeatherUnit={() => setWeatherUnit((u) => (u === 'C' ? 'F' : 'C'))}
           onStartMeasureFrom={handleStartMeasureFrom}

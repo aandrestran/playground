@@ -132,9 +132,9 @@
 /* Top Bar */
 .top-bar {
   position: absolute;
-  top: var(--hud-inset);
-  left: var(--hud-inset);
-  right: var(--hud-inset);
+  top: calc(var(--hud-inset) + env(safe-area-inset-top, 0px));
+  left: calc(var(--hud-inset) + env(safe-area-inset-left, 0px));
+  right: calc(var(--hud-inset) + env(safe-area-inset-right, 0px));
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -377,9 +377,9 @@
 .time-deck {
   position: absolute;
   left: 50%;
-  bottom: var(--hud-inset);
+  bottom: calc(var(--hud-inset) + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  width: min(560px, calc(100vw - 36px));
+  width: min(560px, calc(100vw - 36px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
   padding: 10px 14px;
   border-radius: var(--radius-lg);
   display: flex;
@@ -499,10 +499,10 @@
 /* Collapsible Right Control Drawer */
 .control-drawer {
   position: absolute;
-  top: 66px;
-  right: var(--hud-inset);
-  width: min(344px, calc(100vw - 36px));
-  max-height: calc(100vh - 180px);
+  top: calc(66px + env(safe-area-inset-top, 0px));
+  right: calc(var(--hud-inset) + env(safe-area-inset-right, 0px));
+  width: min(344px, calc(100vw - 36px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: calc(100dvh - 180px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
@@ -875,15 +875,32 @@
 /* Bottom-Left Floating Inspector Card */
 .inspector-card {
   position: absolute;
-  left: var(--hud-inset);
-  bottom: var(--hud-inset);
-  width: min(326px, calc(100vw - 36px));
+  left: calc(var(--hud-inset) + env(safe-area-inset-left, 0px));
+  bottom: calc(var(--hud-inset) + env(safe-area-inset-bottom, 0px));
+  width: min(326px, calc(100vw - 36px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: calc(100dvh - 110px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
   padding: 13px 15px;
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
   gap: 10px;
   animation: drawerEnter 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.inspector-card::-webkit-scrollbar {
+  width: 5px;
+}
+
+.inspector-card::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.inspector-card::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
 }
 
 .inspector-head {
@@ -903,6 +920,34 @@
 
 .inspector-kicker.is-sat {
   color: var(--accent-orbital);
+}
+
+.inspector-kicker.is-quake-minor {
+  color: #fbbf24;
+}
+
+.inspector-kicker.is-quake-moderate {
+  color: #fb923c;
+}
+
+.inspector-kicker.is-quake-strong {
+  color: #f87171;
+}
+
+.inspector-kicker.is-event-volcanoes {
+  color: #fb7185;
+}
+
+.inspector-kicker.is-event-severeStorms {
+  color: #38bdf8;
+}
+
+.inspector-kicker.is-event-wildfires {
+  color: #fb923c;
+}
+
+.inspector-kicker.is-event-seaLakeIce {
+  color: #7dd3fc;
 }
 
 .inspector-title {
@@ -1053,8 +1098,8 @@
 /* Subtle Bottom-Right Orbital Hint & Altitude */
 .altitude-chip {
   position: absolute;
-  right: var(--hud-inset);
-  bottom: var(--hud-inset);
+  right: calc(var(--hud-inset) + env(safe-area-inset-right, 0px));
+  bottom: calc(var(--hud-inset) + env(safe-area-inset-bottom, 0px));
   padding: 7px 11px;
   border-radius: var(--radius-md);
   font-size: 0.7rem;
@@ -1070,9 +1115,20 @@
 }
 
 /* Transient Toast Feedback Pill */
+@keyframes toastEnter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
 .hud-toast {
   position: absolute;
-  top: 72px;
+  top: calc(72px + env(safe-area-inset-top, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 45;
@@ -1082,14 +1138,18 @@
   color: #e0f2fe;
   border-color: rgba(56, 189, 248, 0.38);
   pointer-events: none;
-  animation: drawerEnter 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  max-width: calc(100vw - 32px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: toastEnter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Zen Mode Floating Exit Pill */
 .zen-exit-btn {
   position: absolute;
-  top: var(--hud-inset);
-  right: var(--hud-inset);
+  top: calc(var(--hud-inset) + env(safe-area-inset-top, 0px));
+  right: calc(var(--hud-inset) + env(safe-area-inset-right, 0px));
   z-index: 30;
   padding: 7px 12px;
   border-radius: var(--radius-pill);
@@ -1105,7 +1165,14 @@
 }
 
 /* Responsive Adaptations */
-@media (max-width: 1120px) {
+@media (max-width: 1280px) {
+  .inspector-card {
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 208px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 1200px) {
   .altitude-chip {
     display: none;
   }
@@ -1135,15 +1202,21 @@
   .preset-strip {
     overflow-x: auto;
     max-width: calc(100vw - 250px);
+    scrollbar-width: none;
+  }
+
+  .preset-strip::-webkit-scrollbar {
+    display: none;
   }
 
   .inspector-card {
-    bottom: 112px;
+    bottom: calc(114px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 240px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 
   .control-drawer {
-    top: 116px;
-    max-height: calc(100vh - 236px);
+    top: calc(116px + env(safe-area-inset-top, 0px));
+    max-height: calc(100dvh - 236px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -1172,6 +1245,7 @@
   }
 
   .inspector-card {
-    bottom: 146px;
+    bottom: calc(176px + env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 344px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 }

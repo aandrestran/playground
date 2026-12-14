@@ -165,6 +165,11 @@ export class LandmarkLayer {
     this.pinCoords = null;
   }
 
+  public getVisibleMarkerMeshes(): THREE.Mesh[] {
+    if (!this.group.visible) return [];
+    return this.markerMeshes.filter((m) => m.visible);
+  }
+
   public getLocationFromObject(obj: THREE.Object3D): GeoLocation | undefined {
     return this.markerByMesh.get(obj);
   }

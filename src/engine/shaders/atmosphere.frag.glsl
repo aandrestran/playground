@@ -14,8 +14,8 @@ varying vec3 vWorldPos;
 
 vec2 raySphereIntersect(vec3 ro, vec3 rd, float r) {
   float b = dot(ro, rd);
-  float c = dot(ro, ro) - r * r;
-  float d = b * b - c;
+  vec3 closest = ro - rd * b;
+  float d = r * r - dot(closest, closest);
   if (d < 0.0) return vec2(1e5, -1e5);
   float s = sqrt(d);
   return vec2(-b - s, -b + s);
@@ -34,7 +34,7 @@ void main() {
 
   // Clip ray against planet surface so atmosphere wraps cleanly around limb and in front of planet
   vec2 planetHit = raySphereIntersect(ro, rd, uPlanetRadius);
-  bool hitsPlanet = planetHit.x > 0.0 && planetHit.x < tEnd;
+  bool hitsPlanet = planetHit.x <= planetHit.y && planetHit.x > 0.0 && planetHit.x < tEnd;
   if (hitsPlanet) {
     tEnd = planetHit.x;
   }
@@ -65,10 +65,11 @@ void main() {
 
     // Secondary light ray toward the Sun
     vec2 lightAtmo = raySphereIntersect(p, sunDir, uAtmoRadius);
-    vec2 lightPlanet = raySphereIntersect(p, sunDir, uPlanetRadius * 0.996);
-
-    // Soft penumbra check when shadow ray grazes planet core
-    if (lightPlanet.x > 0.0 && lightPlanet.x < lightAtmo.y) {
+    if (lightAtmo.x > lightAtmo.y || lightAtmo.y <= 0.0) {
+      continue;
+    }
+    vec2 lightPlanet = raySphereIntersect(p, sunDir, uPlanetRadius * 0.999);
+    if (lightPlanet.x <= lightPlanet.y && lightPlanet.x > 0.0 && lightPlanet.x < lightAtmo.y) {
       continue;
     }
 
@@ -100,10 +101,11 @@ void main() {
 
   // Keep disk interior subtle so crisp 8K continents stay vibrant while the horizon limb glows cinematically
   if (hitsPlanet) {
-    scatter *= 0.44;
+    scatter *= 0.16;
   } else {
-    scatter *= 1.18;
+    scatter *= 1.05;
   }
 
-  gl_FragColor = vec4(scatter, clamp(max(scatter.r, max(scatter.g, scatter.b)), 0.0, 1.0));
+  // Output alpha = 1.0 under AdditiveBlending (SRC_ALPHA, ONE) so dim scattering is added linearly without alpha^2 attenuation
+  gl_FragColor = vec4(scatter, 1.0);
 }

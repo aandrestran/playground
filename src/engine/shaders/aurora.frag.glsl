@@ -45,7 +45,7 @@ float fbm(vec2 p) {
 }
 
 vec2 dirToOvationUv(vec3 d) {
-  float lon = atan(-d.z, d.x);
+  float lon = dot(d.xz, d.xz) > 1e-12 ? atan(-d.z, d.x) : 0.0;
   float lat = asin(clamp(d.y, -1.0, 1.0));
   float u = fract(lon / TWO_PI + 0.5 + 0.5 / 360.0);
   float v = (lat / PI + 0.5) * (180.0 / 181.0) + 0.5 / 181.0;
@@ -99,16 +99,16 @@ void main() {
   vec3 N = normalize(vWorldNormal);
   vec3 L = normalize(uSunDirWorld);
   float NdotL = dot(N, L);
-  float nightVisibility = smoothstep(0.10, -0.16, NdotL);
+  float nightVisibility = 1.0 - smoothstep(-0.16, 0.10, NdotL);
 
   // Vertical curtains soar vividly at oblique/limb angles and gently soften when viewed edge-on from straight above
   vec3 V = normalize(cameraPosition - vWorldPos);
-  float viewFade = mix(0.24, 1.0, smoothstep(0.95, 0.42, abs(dot(N, V))));
+  float viewFade = mix(1.0, 0.24, smoothstep(0.42, 0.95, abs(dot(N, V))));
 
   float alpha = clamp(rayPattern * verticalEnvelope * nightVisibility * viewFade * uIntensity * liveGain, 0.0, 1.0);
   if (alpha < 0.005) discard;
 
-  // Push brightest curtain cores into HDR for subtle bloom
-  vec3 color = spectral * alpha * 3.1;
+  // AdditiveBlending (SRC_ALPHA, ONE) multiplies rgb by alpha once; output un-premultiplied HDR spectral intensity
+  vec3 color = spectral * 1.55;
   gl_FragColor = vec4(color, alpha);
 }

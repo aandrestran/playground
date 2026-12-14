@@ -9,7 +9,8 @@ const STAR_VERT = /* glsl */ `
   void main() {
     vColor = aColor;
     vBrightness = clamp(aSize / 2.6, 0.25, 1.0);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    // Strip camera translation so stars reside at optical infinity with zero parallax against Milky Way
+    vec4 mvPos = vec4(mat3(modelViewMatrix) * position, 1.0);
     gl_Position = projectionMatrix * mvPos;
     gl_PointSize = clamp(aSize * (160.0 / max(-mvPos.z, 1.0)), 1.0, 4.2);
   }
@@ -70,7 +71,8 @@ export class Starfield {
         varying vec2 vUv;
         void main() {
           vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 mvPos = vec4(mat3(modelViewMatrix) * position, 1.0);
+          gl_Position = projectionMatrix * mvPos;
         }
       `,
       fragmentShader: /* glsl */ `
@@ -88,6 +90,7 @@ export class Starfield {
     });
     this.skyMesh = new THREE.Mesh(skyGeo, skyMat);
     this.skyMesh.renderOrder = -10;
+    this.skyMesh.frustumCulled = false;
     this.group.add(this.skyMesh);
 
     const starCount = 4500;
@@ -136,6 +139,7 @@ export class Starfield {
 
     this.starPoints = new THREE.Points(starGeo, starMat);
     this.starPoints.renderOrder = -9;
+    this.starPoints.frustumCulled = false;
     this.group.add(this.starPoints);
   }
 

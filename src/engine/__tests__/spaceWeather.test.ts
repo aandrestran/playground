@@ -73,7 +73,7 @@ describe('spaceWeatherService', () => {
     expect(sampleOvationProbability(grid, 0, 0)).toBe(0);
   });
 
-  it('targets the night-side northern aurora hotspot rather than a sunlit peak', () => {
+  it('targets the night-side northern aurora hotspot rather than a sunlit peak, including at June solstice', () => {
     // Sun over 160°W (-160°), so midnight meridian is around +20°E (Scandinavia)
     const mockPayload = {
       'Observation Time': '2026-12-13T22:22:00Z',
@@ -85,9 +85,51 @@ describe('spaceWeatherService', () => {
     };
 
     const grid = parseOvationToGrid(mockPayload)!;
-    const target = findNightsideNorthAuroraTarget(grid, -160);
+    const target = findNightsideNorthAuroraTarget(grid, -160, -23.2);
     expect(target.lat).toBe(69);
     expect(target.lon).toBe(18);
     expect(target.prob).toBe(30);
+
+    // At June solstice (subsolarLat = +23.44°), 72°N at local midnight is in midnight sun (sinSolar > 0),
+    // whereas 55°N at local midnight is genuinely dark (sinSolar < 0) and should be preferred.
+    const solsticeGrid = parseOvationToGrid({
+      'Observation Time': '2026-06-21T00:00:00Z',
+      'Forecast Time': '2026-06-21T01:00:00Z',
+      coordinates: [
+        [0, 74, 48], // Midnight meridian at 74°N -> sunlit during June solstice!
+        [0, 55, 36], // Midnight meridian at 55°N -> dark during June solstice!
+      ],
+    })!;
+    const solsticeTarget = findNightsideNorthAuroraTarget(solsticeGrid, 180, 23.44);
+    expect(solsticeTarget.lat).toBe(55);
+    expect(solsticeTarget.lon).toBe(0);
+    expect(solsticeTarget.prob).toBe(36);
+  });
+
+  it('rejects null/blank/out-of-range Kp entries and recomputes OVATION peaks from finalized rawGrid', () => {
+    const noisyKp = [
+      { time_tag: '2026-12-13T12:00:00Z', Kp: 2.67 },
+      { time_tag: '2026-12-13T15:00:00Z', Kp: null },
+      { time_tag: '2026-12-13T18:00:00Z', Kp: '' },
+      { time_tag: '2026-12-13T21:00:00Z', Kp: 99 },
+    ];
+    const parsed = parseLatestKp(noisyKp);
+    expect(parsed).not.toBeNull();
+    expect(parsed?.kpIndex).toBeCloseTo(2.67, 2);
+    expect(parsed?.timeTagIso).toBe('2026-12-13T12:00:00Z');
+
+    // Duplicate cell overwrite: later lower value overwrites earlier 95 -> peak must reflect finalized grid (20)
+    const dupGrid = parseOvationToGrid({
+      'Observation Time': '2026-12-13T22:22:00Z',
+      'Forecast Time': '2026-12-13T23:35:00Z',
+      coordinates: [
+        [10, 68, 95],
+        [10, 68, 20],
+        [25, 66, 40],
+      ],
+    })!;
+    expect(dupGrid.maxProb).toBe(40);
+    expect(dupGrid.northPeak).toEqual({ lat: 66, lon: 25, prob: 40 });
+    expect(sampleOvationProbability(dupGrid, Number.NaN, 10)).toBeNull();
   });
 });

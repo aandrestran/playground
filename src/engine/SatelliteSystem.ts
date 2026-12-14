@@ -9,17 +9,35 @@ import {
   type SatRec,
 } from 'satellite.js';
 import { TRACKED_SATELLITES } from '@/data/satellites';
-import { EARTH_RADIUS_KM, eqjToThree } from './math/geo';
+import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from './math/geo';
 import type { SatelliteDefinition, SatelliteTelemetry } from '@/types/terra';
 import type { TleRecord } from '@/services/tleService';
 
 const MIN_ORBIT_VISUAL_RADIUS = 1.066;
+const ORIGIN = new THREE.Vector3(0, 0, 0);
+const UP_Y = new THREE.Vector3(0, 1, 0);
+const LOCAL_Z = new THREE.Vector3(0, 0, 1);
+
+/**
+ * Tests whether a spacecraft at physical ECI/EQD position (in Earth radii, unclamped)
+ * is sunlit under a cylindrical Earth shadow model.
+ */
+export function isPointInEarthSunlight(
+  physicalPositionEq: THREE.Vector3,
+  sunDirectionEq: THREE.Vector3,
+): boolean {
+  const projOnSun = physicalPositionEq.dot(sunDirectionEq);
+  if (projOnSun >= 0) return true;
+  const perpSq = physicalPositionEq.lengthSq() - projOnSun * projOnSun;
+  return perpSq >= 1.0;
+}
 
 interface TrackedSatState {
   def: SatelliteDefinition;
   satrec: SatRec;
   tleSource: 'live' | 'cached';
   tleEpochIso: string;
+  isValid: boolean;
   markerGroup: THREE.Group;
   hitMesh: THREE.Mesh;
   orbitLine: THREE.Line;
@@ -94,6 +112,9 @@ export class SatelliteSystem {
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpFootPos = new THREE.Vector3();
+  private readonly tmpPhysicalEq = new THREE.Vector3();
+  private readonly tmpVelEq = new THREE.Vector3();
+  private readonly tmpLookMat = new THREE.Matrix4();
 
   constructor() {
     this.group.name = 'SatelliteSystem';
@@ -131,6 +152,7 @@ export class SatelliteSystem {
         satrec,
         tleSource: 'cached',
         tleEpochIso: def.fallbackTle.epochIso,
+        isValid: true,
         markerGroup,
         hitMesh,
         orbitLine,
@@ -193,14 +215,37 @@ export class SatelliteSystem {
       if (!state) continue;
       try {
         const satrec = twoline2satrec(rec.line1, rec.line2);
+        if (satrec.error !== 0) continue;
+        const parsedSatNum = Number.parseInt(String(satrec.satnum).trim(), 10);
+        if (parsedSatNum !== noradId) continue;
+        if (!Number.isFinite(satrec.no) || satrec.no <= 0 || !Number.isFinite(satrec.inclo)) {
+          continue;
+        }
         const test = propagate(satrec, new Date());
-        if (!test || !test.position) continue;
+        if (!test || !test.position || !test.velocity) continue;
+        const { x, y, z } = test.position;
+        const { x: vx, y: vy, z: vz } = test.velocity;
+        if (
+          !Number.isFinite(x) ||
+          !Number.isFinite(y) ||
+          !Number.isFinite(z) ||
+          !Number.isFinite(vx) ||
+          !Number.isFinite(vy) ||
+          !Number.isFinite(vz)
+        ) {
+          continue;
+        }
+        const radiusKm = Math.hypot(x, y, z);
+        if (radiusKm < EARTH_RADIUS_KM * 0.9 || radiusKm > EARTH_RADIUS_KM * 100) {
+          continue;
+        }
+
         state.satrec = satrec;
         state.tleSource = 'live';
         state.tleEpochIso = rec.epochIso;
         state.telemetry.tleSource = 'live';
         state.telemetry.tleEpochIso = rec.epochIso;
-        state.telemetry.periodMin = satrec.no > 0 ? (2 * Math.PI) / satrec.no : state.telemetry.periodMin;
+        state.telemetry.periodMin = (2 * Math.PI) / satrec.no;
         state.telemetry.inclinationDeg = THREE.MathUtils.radToDeg(satrec.inclo);
         state.lastOrbitBuildMs = -Infinity;
         applied++;
@@ -216,7 +261,7 @@ export class SatelliteSystem {
     for (const [id, state] of this.sats.entries()) {
       const isSelected = id === noradId;
       const mat = state.orbitLine.material as THREE.LineBasicMaterial;
-      state.orbitLine.visible = isSelected || state.def.regime !== 'GEO';
+      state.orbitLine.visible = state.isValid && (isSelected || state.def.regime !== 'GEO');
       mat.opacity = isSelected ? 0.85 : state.def.regime === 'GEO' ? 0.0 : 0.065;
       if (isSelected) {
         (this.nadirLine.material as THREE.LineBasicMaterial).color.set(state.def.color);
@@ -225,13 +270,24 @@ export class SatelliteSystem {
     }
   }
 
+  public getVisibleHitMeshes(): THREE.Mesh[] {
+    if (!this.group.visible) return [];
+    const meshes: THREE.Mesh[] = [];
+    for (const state of this.sats.values()) {
+      if (state.isValid && state.markerGroup.visible) {
+        meshes.push(state.hitMesh);
+      }
+    }
+    return meshes;
+  }
+
   public getNoradFromObject(obj: THREE.Object3D): number | null {
     return this.hitToNorad.get(obj) ?? null;
   }
 
   public getWorldPosition(noradId: number, target = new THREE.Vector3()): THREE.Vector3 | null {
     const state = this.sats.get(noradId);
-    if (!state) return null;
+    if (!state || !state.isValid) return null;
     return state.markerGroup.getWorldPosition(target);
   }
 
@@ -250,7 +306,15 @@ export class SatelliteSystem {
       const frac = i / steps;
       const sampleDate = new Date(baseMs - halfSpanMs * 0.45 + frac * halfSpanMs * 2);
       const pv = propagate(state.satrec, sampleDate);
-      if (!pv || !pv.position) continue;
+      if (
+        !pv ||
+        !pv.position ||
+        !Number.isFinite(pv.position.x) ||
+        !Number.isFinite(pv.position.y) ||
+        !Number.isFinite(pv.position.z)
+      ) {
+        continue;
+      }
       const v = eqjToThree(
         pv.position.x / EARTH_RADIUS_KM,
         pv.position.y / EARTH_RADIUS_KM,
@@ -277,7 +341,6 @@ export class SatelliteSystem {
     footprintClearanceRadius = 1.006,
   ): void {
     this.group.visible = visible;
-    if (!visible) return;
 
     const gmst = gstime(date);
     const nowMs = date.getTime();
@@ -287,7 +350,22 @@ export class SatelliteSystem {
 
     for (const state of this.sats.values()) {
       const pv = propagate(state.satrec, date);
-      if (!pv || !pv.position || !pv.velocity) continue;
+      if (
+        !pv ||
+        !pv.position ||
+        !pv.velocity ||
+        !Number.isFinite(pv.position.x) ||
+        !Number.isFinite(pv.position.y) ||
+        !Number.isFinite(pv.position.z) ||
+        !Number.isFinite(pv.velocity.x) ||
+        !Number.isFinite(pv.velocity.y) ||
+        !Number.isFinite(pv.velocity.z)
+      ) {
+        state.isValid = false;
+        state.markerGroup.visible = false;
+        state.orbitLine.visible = false;
+        continue;
+      }
 
       const posEci = pv.position;
       const velEci = pv.velocity;
@@ -298,48 +376,81 @@ export class SatelliteSystem {
       const altitudeKm = gd.height;
       const velocityKms = Math.hypot(velEci.x, velEci.y, velEci.z);
 
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        !Number.isFinite(altitudeKm) ||
+        !Number.isFinite(velocityKms)
+      ) {
+        state.isValid = false;
+        state.markerGroup.visible = false;
+        state.orbitLine.visible = false;
+        continue;
+      }
+
+      // Compute physical unclamped EQD position first for accurate LEO Earth-shadow eclipse telemetry
       eqjToThree(
         posEci.x / EARTH_RADIUS_KM,
         posEci.y / EARTH_RADIUS_KM,
         posEci.z / EARTH_RADIUS_KM,
-        state.positionEq,
+        this.tmpPhysicalEq,
       );
+      const inSunlight = isPointInEarthSunlight(this.tmpPhysicalEq, sunDirectionEq);
+
+      state.positionEq.copy(this.tmpPhysicalEq);
       if (state.positionEq.length() < MIN_ORBIT_VISUAL_RADIUS) {
         state.positionEq.setLength(MIN_ORBIT_VISUAL_RADIUS);
       }
 
-      state.markerGroup.position.copy(state.positionEq);
-      state.markerGroup.lookAt(0, 0, 0);
-      const isSelected = state.def.noradId === this.selectedNoradId;
-      state.markerGroup.scale.setScalar(scaleFactor * (isSelected ? 1.38 : 1.0));
-
-      // Cylindrical Earth-shadow eclipse test
-      const projOnSun = state.positionEq.dot(sunDirectionEq);
-      let inSunlight = true;
-      if (projOnSun < 0) {
-        const perpSq = state.positionEq.lengthSq() - projOnSun * projOnSun;
-        if (perpSq < 1.0) inSunlight = false;
-      }
-
+      state.isValid = true;
       state.telemetry.lat = lat;
       state.telemetry.lon = lon;
       state.telemetry.altitudeKm = altitudeKm;
       state.telemetry.velocityKms = velocityKms;
       state.telemetry.inSunlight = inSunlight;
 
-      // Refresh orbit curve whenever simulation time jumps > 5 minutes
-      if (Math.abs(nowMs - state.lastOrbitBuildMs) > 300_000) {
-        this.rebuildOrbitCurve(state, date);
-      }
+      const isSelected = state.def.noradId === this.selectedNoradId;
+      state.markerGroup.position.copy(state.positionEq);
 
-      if (isSelected) selectedState = state;
+      if (visible) {
+        state.markerGroup.visible = true;
+        state.orbitLine.visible = isSelected || state.def.regime !== 'GEO';
+
+        // Orient spacecraft in local EQD space (nadir toward origin, up along orbital velocity)
+        // to avoid world-+Y flips under axial tilt and over polar SSO passes.
+        eqjToThree(velEci.x, velEci.y, velEci.z, this.tmpVelEq);
+        if (this.tmpVelEq.lengthSq() > 1e-8) {
+          this.tmpVelEq.normalize();
+        } else {
+          this.tmpVelEq.copy(UP_Y);
+        }
+        this.tmpLookMat.lookAt(ORIGIN, state.positionEq, this.tmpVelEq);
+        state.markerGroup.quaternion.setFromRotationMatrix(this.tmpLookMat);
+        state.markerGroup.scale.setScalar(scaleFactor * (isSelected ? 1.38 : 1.0));
+
+        // Refresh orbit curve whenever simulation time jumps > 5 minutes
+        if (Math.abs(nowMs - state.lastOrbitBuildMs) > 300_000) {
+          this.rebuildOrbitCurve(state, date);
+        }
+
+        if (isSelected) selectedState = state;
+      }
     }
 
-    if (selectedState) {
+    if (visible && selectedState) {
       this.nadirLine.visible = true;
       this.footprintRing.visible = true;
 
-      this.tmpVec.copy(selectedState.positionEq).normalize();
+      // Project nadir ground footprint along true geodetic sub-satellite (lat, lon) rotated by GMST
+      // rather than geocentric normalize(positionEq) (~20 km mid-latitude accuracy improvement).
+      latLonToVector3(
+        selectedState.telemetry.lat,
+        selectedState.telemetry.lon,
+        1.0,
+        this.tmpVec,
+      )
+        .normalize()
+        .applyAxisAngle(UP_Y, gmst);
       this.tmpFootPos.copy(this.tmpVec).multiplyScalar(footprintClearanceRadius);
       const attr = this.nadirLine.geometry.getAttribute('position') as THREE.BufferAttribute;
       attr.setXYZ(0, selectedState.positionEq.x, selectedState.positionEq.y, selectedState.positionEq.z);
@@ -348,7 +459,7 @@ export class SatelliteSystem {
 
       this.footprintRing.position.copy(this.tmpFootPos);
       // Pure local-space orientation so ring stays tangent to Earth under the 23.44° axial tilt group
-      this.footprintRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.tmpVec);
+      this.footprintRing.quaternion.setFromUnitVectors(LOCAL_Z, this.tmpVec);
       const fpScale = THREE.MathUtils.clamp(selectedState.telemetry.altitudeKm / 420, 0.8, 3.2);
       this.footprintRing.scale.setScalar(fpScale);
     } else {

@@ -26,6 +26,7 @@ uniform float uSeaLevel;
 
 varying vec2 vUv;
 varying vec3 vLocalDir;
+varying vec3 vLocalPos;
 varying vec3 vWorldPos;
 varying vec3 vWorldNormal;
 varying vec3 vWorldTangent;
@@ -65,17 +66,18 @@ float noise3D(vec3 p) {
 }
 
 vec2 dirToEquirectUv(vec3 d) {
-  float lon = atan(-d.z, d.x);
+  float lon = dot(d.xz, d.xz) > 1e-12 ? atan(-d.z, d.x) : 0.0;
   float lat = asin(clamp(d.y, -1.0, 1.0));
   return vec2(lon / TWO_PI + 0.5, lat / PI + 0.5);
 }
 
 // GGX Microfacet distribution for realistic orbital ocean sun-glint
 float distributionGGX(float NdotH, float roughness) {
+  float nDotH = clamp(NdotH, 0.0, 1.0);
   float a = roughness * roughness;
   float a2 = a * a;
-  float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
-  return a2 / max(PI * denom * denom, 0.0001);
+  float denom = nDotH * nDotH * (a2 - 1.0) + 1.0;
+  return a2 / max(PI * denom * denom, 1e-7);
 }
 
 float schlickFresnel(float cosTheta, float F0) {
@@ -112,11 +114,11 @@ void main() {
   vec3 nightLinear = srgbToLinear(texture2D(uNightMap, vUv).rgb);
   float oceanMask = smoothstep(0.25, 0.78, texture2D(uSpecularMap, vUv).r);
 
-  // Tangent-space terrain normal map + GEBCO macro elevation gradient for dramatic mountain shadows
+  // Tangent-space terrain normal map + GEBCO macro elevation gradient (hardware RepeatWrapping avoids fract() mip seam)
   vec3 mapN = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
   vec2 texel = vec2(1.0 / 4096.0, 1.0 / 2048.0);
-  float hL = max(0.0, texture2D(uElevationMap, vec2(fract(vUv.x - texel.x), vUv.y)).r - uSeaLevel);
-  float hR = max(0.0, texture2D(uElevationMap, vec2(fract(vUv.x + texel.x), vUv.y)).r - uSeaLevel);
+  float hL = max(0.0, texture2D(uElevationMap, vec2(vUv.x - texel.x, vUv.y)).r - uSeaLevel);
+  float hR = max(0.0, texture2D(uElevationMap, vec2(vUv.x + texel.x, vUv.y)).r - uSeaLevel);
   float hD = max(0.0, texture2D(uElevationMap, vec2(vUv.x, clamp(vUv.y - texel.y, 0.001, 0.999))).r - uSeaLevel);
   float hU = max(0.0, texture2D(uElevationMap, vec2(vUv.x, clamp(vUv.y + texel.y, 0.001, 0.999))).r - uSeaLevel);
 
@@ -149,24 +151,34 @@ void main() {
   float cloudShadow = 1.0;
   float overheadCloud = 0.0;
   if (uCloudsEnabled > 0.5) {
-    vec2 cloudUv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
+    float overheadShear = (1.0 - uIsLiveClouds) * sin(vUv.y * 12.566 + uTime * 0.03) * 0.0007;
+    vec2 cloudUv = vec2(vUv.x + uCloudOffset + overheadShear, vUv.y);
     overheadCloud = calibrateCloudDensity(texture2D(uCloudsMap, cloudUv).r, abs(P.y), uIsLiveClouds);
 
     if (uCloudShadowsEnabled > 0.5 && NdotLgeom > -0.05) {
       vec3 sunLocal = normalize(uSunDirLocal);
-      float b = dot(P, sunLocal);
-      float c = 1.0 - uCloudRadius * uCloudRadius;
-      float disc = max(b * b - c, 0.0);
-      float tHit = -b + sqrt(disc);
-      vec3 cloudHitDir = normalize(P + sunLocal * tHit);
-      vec2 shadowUv = dirToEquirectUv(cloudHitDir);
-      shadowUv.x = fract(shadowUv.x + uCloudOffset);
+      float rSq = dot(vLocalPos, vLocalPos);
+      float cloudRSq = uCloudRadius * uCloudRadius;
+      float tHit = 0.0;
+      if (rSq < cloudRSq) {
+        float b = dot(vLocalPos, sunLocal);
+        float c = rSq - cloudRSq;
+        float disc = max(b * b - c, 0.0);
+        tHit = -b + sqrt(disc);
+      }
+      vec3 cloudHitDir = normalize(vLocalPos + sunLocal * tHit);
+      vec2 hitEquirect = dirToEquirectUv(cloudHitDir);
+      // Unwrap longitude delta relative to continuous vUv.x so hardware RepeatWrapping has zero seam mip spike
+      float deltaU = hitEquirect.x - fract(vUv.x);
+      deltaU -= floor(deltaU + 0.5);
+      float shadowShear = (1.0 - uIsLiveClouds) * sin(hitEquirect.y * 12.566 + uTime * 0.03) * 0.0007;
+      vec2 shadowUv = vec2(vUv.x + deltaU + uCloudOffset + shadowShear, hitEquirect.y);
 
       // Soft 3-tap cloud shadow blur calibrated to match both 8K NASA and live EUMETSAT IR clouds
       float hitAbsLat = abs(cloudHitDir.y);
       float s0 = calibrateCloudDensity(texture2D(uCloudsMap, shadowUv).r, hitAbsLat, uIsLiveClouds);
-      float s1 = calibrateCloudDensity(texture2D(uCloudsMap, vec2(fract(shadowUv.x + 0.0005), clamp(shadowUv.y + 0.0004, 0.001, 0.999))).r, hitAbsLat, uIsLiveClouds);
-      float s2 = calibrateCloudDensity(texture2D(uCloudsMap, vec2(fract(shadowUv.x - 0.0005), clamp(shadowUv.y - 0.0004, 0.001, 0.999))).r, hitAbsLat, uIsLiveClouds);
+      float s1 = calibrateCloudDensity(texture2D(uCloudsMap, vec2(shadowUv.x + 0.0005, clamp(shadowUv.y + 0.0004, 0.001, 0.999))).r, hitAbsLat, uIsLiveClouds);
+      float s2 = calibrateCloudDensity(texture2D(uCloudsMap, vec2(shadowUv.x - 0.0005, clamp(shadowUv.y - 0.0004, 0.001, 0.999))).r, hitAbsLat, uIsLiveClouds);
       float shadowDensity = (s0 * 0.5 + s1 * 0.25 + s2 * 0.25);
       float shadowFade = smoothstep(-0.02, 0.14, NdotLgeom);
       cloudShadow = 1.0 - shadowDensity * 0.48 * shadowFade;
@@ -175,7 +187,9 @@ void main() {
 
   // Physically-inspired Rayleigh atmospheric twilight extinction across the terminator
   float dayFactor = smoothstep(-0.14, 0.22, NdotLgeom);
-  float diffuseTerm = max(NdotL, 0.0);
+  // Gate direct solar diffuse by geometric horizon visibility so night-side terrain normals never leak sunlight
+  float horizonSunVis = smoothstep(-0.08, 0.06, NdotLgeom);
+  float diffuseTerm = max(NdotL, 0.0) * horizonSunVis;
   // Subtle wrap near terminator for atmospheric scattered sky light
   float scatteredWrap = clamp((NdotL + 0.12) / 1.12, 0.0, 1.0);
   float twDist = (NdotLgeom - 0.015) / 0.125;
@@ -200,19 +214,25 @@ void main() {
 
   // Ocean specular sun-glint (dual-lobe GGX: sharp sun glint + wider atmospheric sky sheen)
   vec3 specular = vec3(0.0);
-  if (oceanMask > 0.01 && NdotLgeom > -0.05) {
-    vec3 H = normalize(L + V);
-    float NdotH = max(dot(N, H), 0.0);
-    float VdotH = max(dot(V, H), 0.0);
-    float fresnel = schlickFresnel(VdotH, 0.025);
+  if (oceanMask > 0.01) {
+    if (NdotLgeom > -0.05) {
+      vec3 halfVec = L + V;
+      float halfLenSq = dot(halfVec, halfVec);
+      if (halfLenSq > 1e-8) {
+        vec3 H = halfVec * inversesqrt(halfLenSq);
+        float NdotH = max(dot(N, H), 0.0);
+        float VdotH = max(dot(V, H), 0.0);
+        float fresnel = schlickFresnel(VdotH, 0.025);
 
-    float Dsharp = distributionGGX(NdotH, 0.15);
-    float Dwide = distributionGGX(NdotH, 0.40);
-    float specEnergy = (Dsharp * 0.48 + Dwide * 0.12) * fresnel * max(NdotL, 0.0);
-    float sunVis = smoothstep(-0.04, 0.12, NdotLgeom);
-    specular = sunColor * specEnergy * oceanMask * cloudShadow * sunVis * 2.4;
+        float Dsharp = distributionGGX(NdotH, 0.15);
+        float Dwide = distributionGGX(NdotH, 0.40);
+        float specEnergy = (Dsharp * 0.045 + Dwide * 0.14) * fresnel * max(NdotL, 0.0);
+        float sunVis = smoothstep(-0.04, 0.12, NdotLgeom);
+        specular = min(sunColor * specEnergy * oceanMask * cloudShadow * sunVis * 2.4, vec3(8.0));
+      }
+    }
 
-    // Grazing sky reflection across ocean limbs
+    // Grazing sky reflection across ocean limbs (already smoothly faded by dayFactor across twilight)
     float limbFresnel = schlickFresnel(NdotV, 0.02);
     specular += vec3(0.14, 0.36, 0.72) * limbFresnel * oceanMask * dayFactor * uAtmosphereEnabled * 0.38;
   }
@@ -226,7 +246,7 @@ void main() {
   // NASA Black Marble 8K night city lights (linear-space floor removal preserving medium towns & bright cores)
   vec3 cityEmission = vec3(0.0);
   if (uCityLightsEnabled > 0.5) {
-    float nightMask = smoothstep(0.08, -0.14, NdotLgeom);
+    float nightMask = 1.0 - smoothstep(-0.14, 0.08, NdotLgeom);
     // In linear space, unlit SSS background is ~0.002 R, 0.003 G, 0.011 B; real cities have strong R+G radiance
     float warmR = max(nightLinear.r - 0.0035, 0.0);
     float warmG = max(nightLinear.g - 0.0045, 0.0);

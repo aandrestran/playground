@@ -11,9 +11,8 @@ const MOON_VERT = /* glsl */ `
   void main() {
     vUv = uv;
     vec3 unitDir = normalize(position);
-    vec3 tLocal = vec3(unitDir.z, 0.0, -unitDir.x);
-    float tLen = length(tLocal);
-    tLocal = tLen > 0.0005 ? tLocal / tLen : vec3(1.0, 0.0, 0.0);
+    float phi = uv.x * 6.28318530718;
+    vec3 tLocal = vec3(sin(phi), 0.0, cos(phi));
     vec3 bLocal = normalize(cross(unitDir, tLocal));
 
     vec4 worldPos = modelMatrix * vec4(position, 1.0);
@@ -46,7 +45,7 @@ const MOON_FRAG = /* glsl */ `
     vec3 B = normalize(vWorldBitangent);
 
     vec3 mapN = texture2D(uNormalMap, vUv).xyz * 2.0 - 1.0;
-    vec3 N = normalize(T * (mapN.x * 1.45) + B * (mapN.y * 1.45) + Ngeom);
+    vec3 N = normalize(T * (mapN.x * 1.45) + B * (mapN.y * 1.45) + Ngeom * max(mapN.z, 0.01));
 
     vec3 L = normalize(uSunDirWorld);
     vec3 V = normalize(cameraPosition - vWorldPos);
@@ -61,9 +60,10 @@ const MOON_FRAG = /* glsl */ `
     float terminatorMask = smoothstep(-0.04, 0.08, dot(Ngeom, L));
     float regolithShade = mix(NdotL, lommel * 1.65, 0.62) * terminatorMask;
 
-    // Subtle cool blue-silver Earthshine on the unlit lunar hemisphere facing Earth
+    // Physically phase-modulated cool blue-silver Earthshine on the unlit lunar near side only
     vec3 toEarth = normalize(-vWorldPos);
-    float earthshine = max(dot(Ngeom, toEarth), 0.0) * 0.068;
+    float earthLitFraction = clamp(0.5 * (1.0 - dot(toEarth, L)), 0.0, 1.0);
+    float earthshine = max(dot(Ngeom, toEarth), 0.0) * (1.0 - terminatorMask) * earthLitFraction * 0.085;
 
     vec3 color = albedo * (vec3(1.04, 1.01, 0.97) * regolithShade * 1.32 + vec3(0.42, 0.62, 0.94) * earthshine);
     gl_FragColor = vec4(color, 1.0);
@@ -73,10 +73,13 @@ const MOON_FRAG = /* glsl */ `
 // Real Moon radius / Earth radius = 1737.4 / 6371.0 = 0.2727
 const MOON_RADIUS_UNITS = 0.2727;
 const VISUAL_ORBIT_DISTANCE = 9.5;
+const ORIGIN = new THREE.Vector3(0, 0, 0);
+const LOCAL_UP = new THREE.Vector3(0, 1, 0);
 
 export class MoonSystem {
   public readonly mesh: THREE.Mesh;
   private material: THREE.ShaderMaterial;
+  private readonly tmpLookMat = new THREE.Matrix4();
 
   constructor(albedoMap: THREE.Texture, normalMap: THREE.Texture) {
     const geo = new THREE.SphereGeometry(MOON_RADIUS_UNITS, 64, 48);
@@ -107,8 +110,9 @@ export class MoonSystem {
     const dist = trueScale ? moonDistanceKm / EARTH_RADIUS_KM : VISUAL_ORBIT_DISTANCE;
     this.mesh.position.copy(moonDirectionEq).multiplyScalar(dist);
 
-    // Tidally lock near side toward Earth origin
-    this.mesh.lookAt(0, 0, 0);
+    // Tidally lock near side toward Earth origin in local equatorial coordinates (immune to axialTilt roll)
+    this.tmpLookMat.lookAt(ORIGIN, this.mesh.position, LOCAL_UP);
+    this.mesh.quaternion.setFromRotationMatrix(this.tmpLookMat);
     // Align 0° lunar longitude (prime meridian) with Earth-facing hemisphere
     this.mesh.rotateY(-Math.PI * 0.5);
 

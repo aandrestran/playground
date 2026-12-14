@@ -45,7 +45,64 @@ describe('camera chase acquisition, displaced terrain picking & landmark alignme
     expect(end.distanceTo(to)).toBeLessThan(1e-5);
   });
 
-  it('intersects raised terrain extending past the unit-sphere silhouette and oblique mountain slopes', () => {
+  it('converges chase acquisition under 3600x fast LEO motion and avoids polar tangent flips', () => {
+    const dt = 1 / 60;
+    // LEO angular rate ~0.00113 rad/s -> at 3600x, ~4.07 rad/s (~0.068 rad/frame)
+    const omegaRadPerSec = 4.07;
+    const orbitRadius = 1.08;
+    const cameraPos = new THREE.Vector3(-3.2, 0.5, 0.2);
+    const controlsTarget = new THREE.Vector3(0, 0, 0);
+    const tangentHint = new THREE.Vector3();
+
+    let prevPos: THREE.Vector3 | null = null;
+    let acquired = false;
+    let minRadiusSeen = Infinity;
+
+    for (let step = 0; step < 240; step++) {
+      const theta = step * dt * omegaRadPerSec;
+      const satPos = new THREE.Vector3(
+        Math.cos(theta) * orbitRadius,
+        Math.sin(theta) * orbitRadius,
+        0,
+      );
+      acquired = stepCollisionSafeChaseAcquisition(
+        cameraPos,
+        controlsTarget,
+        satPos,
+        dt,
+        prevPos,
+        tangentHint,
+      );
+      minRadiusSeen = Math.min(minRadiusSeen, cameraPos.length());
+      prevPos = satPos.clone();
+      if (acquired) break;
+    }
+
+    expect(acquired).toBe(true);
+    expect(minRadiusSeen).toBeGreaterThanOrEqual(1.18 - 1e-6);
+
+    // Crossing the North Pole (radial.y -> 1.0) with parallel-transported tangentHint must stay continuous
+    const polarTangent = new THREE.Vector3(0, 0, 1);
+    const beforePole = computeChaseCameraPosition(
+      new THREE.Vector3(0.05, 1.08, 0).normalize().multiplyScalar(1.08),
+      new THREE.Vector3(),
+      polarTangent,
+    );
+    const atPole = computeChaseCameraPosition(
+      new THREE.Vector3(0.0, 1.08, 0),
+      new THREE.Vector3(),
+      polarTangent,
+    );
+    const afterPole = computeChaseCameraPosition(
+      new THREE.Vector3(-0.05, 1.08, 0).normalize().multiplyScalar(1.08),
+      new THREE.Vector3(),
+      polarTangent,
+    );
+    expect(beforePole.distanceTo(atPole)).toBeLessThan(0.12);
+    expect(atPole.distanceTo(afterPole)).toBeLessThan(0.12);
+  });
+
+  it('intersects raised terrain extending past the unit-sphere silhouette, oblique slopes, and interior-origin rays', () => {
     // Synthetic peak centered at (0°N, 0°E) -> local (+1, 0, 0)
     const samplePeak = (latDeg: number, lonDeg: number) => {
       const distDeg = Math.hypot(latDeg, lonDeg);
@@ -81,6 +138,13 @@ describe('camera chase acquisition, displaced terrain picking & landmark alignme
     expect(displacedHit).not.toBeNull();
     expect(flatHit).not.toBeNull();
     expect(displacedHit!.distance).toBeLessThan(flatHit!.distance - 0.015);
+
+    // 3. Ray originating inside the outer bounding shell (1.0 < r < 1 + dispScale) aimed at the peak still hits cleanly
+    const insideShellOrigin = new THREE.Vector3(1.01, 0.05, 0.05);
+    const insideShellDir = new THREE.Vector3(-0.6, -0.55, -0.55).normalize();
+    const insideHit = intersectDisplacedEarth(insideShellOrigin, insideShellDir, samplePeak, true, dispScale);
+    expect(insideHit).not.toBeNull();
+    expect(insideHit!.distance).toBeGreaterThan(0);
   });
 
   it('anchors landmark beacons above displaced terrain and orients inspection pins in Earth-local space', () => {

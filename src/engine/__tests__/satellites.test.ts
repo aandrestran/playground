@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { degreesLat, degreesLong, eciToGeodetic, gstime, propagate, twoline2satrec } from 'satellite.js';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from '@/engine/math/geo';
+import { isPointInEarthSunlight } from '@/engine/SatelliteSystem';
+import { parseTleEpochIso, validateAndParseTle, verifyTleChecksum } from '@/services/tleService';
 
 describe('SGP4 satellite propagation and coordinate alignment', () => {
   const testDate = new Date('2026-12-13T21:30:00Z');
@@ -60,5 +62,39 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
     // Small <0.3° tolerance accounts for WGS84 ellipsoidal flattening vs unit sphere geocentric lat
     const angularDiffDeg = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(eciDir.dot(rotatedLocal), -1, 1)));
     expect(angularDiffDeg).toBeLessThan(0.35);
+  });
+
+  it('computes spacecraft eclipse geometry using physical ECI radius rather than clamped visual radius', () => {
+    const sunDir = new THREE.Vector3(1, 0, 0);
+    // Physical ISS at 420 km altitude (r = 1.066R) slightly behind terminator at x = -0.4, y = 0.988 (perp < 1.0 -> eclipsed)
+    const physicalEclipsed = new THREE.Vector3(-0.4, 0.988, 0);
+    expect(isPointInEarthSunlight(physicalEclipsed, sunDir)).toBe(false);
+
+    // Same direction scaled up to visual clearance 1.095R would falsely appear sunlit if clamped first
+    const visuallyClamped = physicalEclipsed.clone().normalize().multiplyScalar(1.095);
+    expect(isPointInEarthSunlight(visuallyClamped, sunDir)).toBe(true);
+
+    // Spacecraft on sunward side is always sunlit
+    expect(isPointInEarthSunlight(new THREE.Vector3(0.5, 0.95, 0), sunDir)).toBe(true);
+  });
+
+  it('validates TLE line length, checksums, NORAD ID match, and line-1 epoch parsing', () => {
+    const iss = TRACKED_SATELLITES.find((s) => s.noradId === 25544)!;
+    expect(verifyTleChecksum(iss.fallbackTle.line1)).toBe(true);
+    expect(verifyTleChecksum(iss.fallbackTle.line2)).toBe(true);
+
+    const valid = validateAndParseTle(25544, iss.fallbackTle.line1, iss.fallbackTle.line2);
+    expect(valid).not.toBeNull();
+    expect(valid?.noradId).toBe(25544);
+    expect(valid?.epochIso).toBe(parseTleEpochIso(iss.fallbackTle.line1));
+
+    // Wrong NORAD ID rejected
+    expect(validateAndParseTle(99999, iss.fallbackTle.line1, iss.fallbackTle.line2)).toBeNull();
+
+    // Corrupted checksum digit rejected
+    const badDigit = (Number(iss.fallbackTle.line1[68]) + 1) % 10;
+    const corruptedLine1 = `${iss.fallbackTle.line1.slice(0, 68)}${badDigit}`;
+    expect(verifyTleChecksum(corruptedLine1)).toBe(false);
+    expect(validateAndParseTle(25544, corruptedLine1, iss.fallbackTle.line2)).toBeNull();
   });
 });

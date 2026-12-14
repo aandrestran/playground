@@ -43,7 +43,7 @@ float fbm(vec2 p) {
 }
 
 vec2 dirToOvationUv(vec3 d) {
-  float lon = atan(-d.z, d.x);
+  float lon = dot(d.xz, d.xz) > 1e-12 ? atan(-d.z, d.x) : 0.0;
   float lat = asin(clamp(d.y, -1.0, 1.0));
   float u = fract(lon / TWO_PI + 0.5 + 0.5 / 360.0);
   float v = (lat / PI + 0.5) * (180.0 / 181.0) + 0.5 / 181.0;
@@ -89,7 +89,7 @@ void main() {
   // Auroras shine brightly across the polar night and vanish in direct sunlight
   vec3 N = normalize(vWorldNormal);
   vec3 L = normalize(uSunDirWorld);
-  float nightVisibility = smoothstep(0.10, -0.16, dot(N, L));
+  float nightVisibility = 1.0 - smoothstep(-0.16, 0.10, dot(N, L));
 
   // Slightly richer optical depth when looking obliquely through stacked shells
   vec3 V = normalize(cameraPosition - vWorldPos);
@@ -102,6 +102,7 @@ void main() {
   );
   if (alpha < 0.004) discard;
 
-  vec3 color = spectral * alpha * 2.75;
+  // AdditiveBlending (SRC_ALPHA, ONE) multiplies rgb by alpha once, preserving 2-shell vs 6-shell normalization
+  vec3 color = spectral * 1.15;
   gl_FragColor = vec4(color, alpha);
 }

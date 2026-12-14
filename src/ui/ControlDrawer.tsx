@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { formatCoordDD } from '@/engine/math/geo';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import type {
@@ -19,6 +19,13 @@ interface ControlDrawerProps {
 
 type DrawerTab = 'layers' | 'events' | 'satellites' | 'telemetry';
 type EventFilter = 'all' | 'quakes' | 'storms' | 'volcanoes' | 'wildfires';
+
+const DRAWER_TABS: { id: DrawerTab; label: string }[] = [
+  { id: 'layers', label: 'Layers' },
+  { id: 'events', label: 'Events' },
+  { id: 'satellites', label: 'Satellites' },
+  { id: 'telemetry', label: 'Telemetry' },
+];
 
 interface SwitchRowProps {
   id: string;
@@ -91,10 +98,13 @@ export function ControlDrawer({
 }: ControlDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>('layers');
   const [eventFilter, setEventFilter] = useState<EventFilter>('all');
+  const tabRefs = useRef<Partial<Record<DrawerTab, HTMLButtonElement | null>>>({});
 
   const toggle = (key: keyof LayerSettings) => {
     onUpdateLayers({ [key]: !layers[key] } as Partial<LayerSettings>);
   };
+
+  const hasCachedEvents = telemetry.earthquakes.length > 0 || telemetry.naturalEvents.length > 0;
 
   const cloudBadge = !layers.liveClouds
     ? { text: '8K NASA', isLive: false }
@@ -117,7 +127,9 @@ export function ControlDrawer({
       ? { text: 'LIVE', isLive: true }
       : telemetry.eventsSyncStatus === 'syncing'
         ? { text: 'SYNCING', isLive: false }
-        : { text: 'OFFLINE', isLive: false };
+        : hasCachedEvents
+          ? { text: 'CACHED', isLive: false }
+          : { text: 'OFFLINE', isLive: false };
 
   const liveAuroraSub =
     layers.liveAurora && telemetry.auroraSyncStatus === 'live'
@@ -129,10 +141,19 @@ export function ControlDrawer({
       ? `${telemetry.cloudSourceLabel} · real-time weather`
       : 'EUMETSAT 3h global feed vs 8K NASA mosaic';
 
-  const { nonFireNatural, wildfireEvents } = useMemo(() => {
+  const { nonFireNatural, wildfireEvents, stormAndIceEvents, volcanoEvents } = useMemo(() => {
     const nonFire = telemetry.naturalEvents.filter((e) => e.category !== 'wildfires');
     const fires = telemetry.naturalEvents.filter((e) => e.category === 'wildfires');
-    return { nonFireNatural: nonFire, wildfireEvents: fires };
+    const stormsIce = telemetry.naturalEvents.filter(
+      (e) => e.category === 'severeStorms' || e.category === 'seaLakeIce',
+    );
+    const volcanoes = telemetry.naturalEvents.filter((e) => e.category === 'volcanoes');
+    return {
+      nonFireNatural: nonFire,
+      wildfireEvents: fires,
+      stormAndIceEvents: stormsIce,
+      volcanoEvents: volcanoes,
+    };
   }, [telemetry.naturalEvents]);
 
   const filteredEvents = useMemo<PlanetaryEventSelection[]>(() => {
@@ -140,12 +161,14 @@ export function ControlDrawer({
       kind: 'earthquake',
       event,
     }));
-    const storms: PlanetaryEventSelection[] = telemetry.naturalEvents
-      .filter((e) => e.category === 'severeStorms' || e.category === 'seaLakeIce')
-      .map((event) => ({ kind: 'natural', event }));
-    const volcanoes: PlanetaryEventSelection[] = telemetry.naturalEvents
-      .filter((e) => e.category === 'volcanoes')
-      .map((event) => ({ kind: 'natural', event }));
+    const storms: PlanetaryEventSelection[] = stormAndIceEvents.map((event) => ({
+      kind: 'natural',
+      event,
+    }));
+    const volcanoes: PlanetaryEventSelection[] = volcanoEvents.map((event) => ({
+      kind: 'natural',
+      event,
+    }));
     const fires: PlanetaryEventSelection[] = wildfireEvents.map((event) => ({
       kind: 'natural',
       event,
@@ -161,58 +184,75 @@ export function ControlDrawer({
       case 'wildfires':
         return fires;
       case 'all':
-      default:
-        // Interleave top non-fire hazards first alongside top seismic events for balanced discovery
-        return [...storms, ...volcanoes, ...quakes, ...fires].slice(0, 80);
+      default: {
+        // Round-robin interleave across active hazard categories so high-volume feeds never starve others
+        const buckets = [storms, volcanoes, quakes, fires].filter((b) => b.length > 0);
+        const interleaved: PlanetaryEventSelection[] = [];
+        let cursor = 0;
+        while (interleaved.length < 80) {
+          let added = false;
+          for (const bucket of buckets) {
+            if (cursor < bucket.length && interleaved.length < 80) {
+              interleaved.push(bucket[cursor]);
+              added = true;
+            }
+          }
+          if (!added) break;
+          cursor++;
+        }
+        return interleaved;
+      }
     }
-  }, [eventFilter, telemetry.earthquakes, telemetry.naturalEvents, wildfireEvents]);
+  }, [eventFilter, stormAndIceEvents, telemetry.earthquakes, volcanoEvents, wildfireEvents]);
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % DRAWER_TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + DRAWER_TABS.length) % DRAWER_TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = DRAWER_TABS.length - 1;
+
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const nextTab = DRAWER_TABS[nextIdx].id;
+      setTab(nextTab);
+      tabRefs.current[nextTab]?.focus();
+    }
+  };
+
+  const elevationFactorLabel = `${(layers.displacementScale / 0.018).toFixed(1)}×`;
+  const eventAgeWord = telemetry.eventsSyncStatus === 'live' ? 'live' : 'cached';
 
   return (
     <aside id="control-drawer" className="control-drawer glass-panel hud-interactive" aria-label="Simulation controls">
-      <div className="drawer-tabs" role="tablist">
-        <button
-          id="tab-layers"
-          type="button"
-          role="tab"
-          aria-selected={tab === 'layers'}
-          className={`drawer-tab${tab === 'layers' ? ' is-active' : ''}`}
-          onClick={() => setTab('layers')}
-        >
-          Layers
-        </button>
-        <button
-          id="tab-events"
-          type="button"
-          role="tab"
-          aria-selected={tab === 'events'}
-          className={`drawer-tab${tab === 'events' ? ' is-active' : ''}`}
-          onClick={() => setTab('events')}
-        >
-          Events
-        </button>
-        <button
-          id="tab-satellites"
-          type="button"
-          role="tab"
-          aria-selected={tab === 'satellites'}
-          className={`drawer-tab${tab === 'satellites' ? ' is-active' : ''}`}
-          onClick={() => setTab('satellites')}
-        >
-          Satellites
-        </button>
-        <button
-          id="tab-telemetry"
-          type="button"
-          role="tab"
-          aria-selected={tab === 'telemetry'}
-          className={`drawer-tab${tab === 'telemetry' ? ' is-active' : ''}`}
-          onClick={() => setTab('telemetry')}
-        >
-          Telemetry
-        </button>
+      <div className="drawer-tabs" role="tablist" aria-label="Control panels">
+        {DRAWER_TABS.map((t, idx) => (
+          <button
+            key={t.id}
+            id={`tab-${t.id}`}
+            ref={(el) => {
+              tabRefs.current[t.id] = el;
+            }}
+            type="button"
+            role="tab"
+            tabIndex={tab === t.id ? 0 : -1}
+            aria-selected={tab === t.id}
+            aria-controls={`panel-${t.id}`}
+            className={`drawer-tab${tab === t.id ? ' is-active' : ''}`}
+            onClick={() => setTab(t.id)}
+            onKeyDown={(e) => handleTabKeyDown(e, idx)}
+          >
+            {t.label}
+          </button>
+        ))}
       </div>
 
-      <div className="drawer-body">
+      <div
+        id={`panel-${tab}`}
+        className="drawer-body"
+        role="tabpanel"
+        aria-labelledby={`tab-${tab}`}
+      >
         {tab === 'layers' && (
           <>
             <span className="section-label">Atmosphere &amp; Surface</span>
@@ -285,7 +325,7 @@ export function ControlDrawer({
               <label className="slider-group" style={{ paddingBottom: 4 }}>
                 <span className="slider-meta">
                   <span>Elevation Exaggeration</span>
-                  <span className="mono">{(layers.displacementScale / 0.018).toFixed(1)}×</span>
+                  <span className="mono">{elevationFactorLabel}</span>
                 </span>
                 <input
                   id="slider-displacement"
@@ -295,6 +335,7 @@ export function ControlDrawer({
                   max={0.048}
                   step={0.002}
                   value={layers.displacementScale}
+                  aria-valuetext={`${elevationFactorLabel} vertical exaggeration`}
                   onChange={(e) => onUpdateLayers({ displacementScale: Number(e.target.value) })}
                 />
               </label>
@@ -304,7 +345,13 @@ export function ControlDrawer({
             <SwitchRow
               id="toggle-earthquakes"
               label="Earthquakes (USGS 24h)"
-              sublabel={`${telemetry.earthquakes.length} live M2.5+ seismic pulse rings`}
+              sublabel={
+                telemetry.earthquakes.length > 0
+                  ? `${telemetry.earthquakes.length} ${eventAgeWord} M2.5+ seismic pulse rings`
+                  : telemetry.eventsSyncStatus === 'syncing'
+                    ? 'Syncing USGS seismic feed…'
+                    : 'Seismic feed currently unavailable'
+              }
               checked={layers.earthquakes}
               onToggle={() => toggle('earthquakes')}
               badge={eventsBadge}
@@ -370,13 +417,9 @@ export function ControlDrawer({
               <span>USGS Seismic + NASA EONET</span>
               <span
                 id="events-status-badge"
-                className={`status-badge mono${telemetry.eventsSyncStatus === 'live' ? ' is-live' : ''}`}
+                className={`status-badge mono${eventsBadge.isLive ? ' is-live' : ''}`}
               >
-                {telemetry.eventsSyncStatus === 'live'
-                  ? 'LIVE'
-                  : telemetry.eventsSyncStatus === 'syncing'
-                    ? 'SYNCING'
-                    : 'OFFLINE'}
+                {eventsBadge.text}
               </span>
             </div>
 
@@ -385,8 +428,8 @@ export function ControlDrawer({
                 [
                   { id: 'all', label: 'All' },
                   { id: 'quakes', label: `Quakes (${telemetry.earthquakes.length})` },
-                  { id: 'storms', label: 'Storms' },
-                  { id: 'volcanoes', label: 'Volcanoes' },
+                  { id: 'storms', label: `Storms & Ice (${stormAndIceEvents.length})` },
+                  { id: 'volcanoes', label: `Volcanoes (${volcanoEvents.length})` },
                   { id: 'wildfires', label: `Fires (${wildfireEvents.length})` },
                 ] as { id: EventFilter; label: string }[]
               ).map((f) => (
@@ -394,6 +437,7 @@ export function ControlDrawer({
                   key={f.id}
                   id={`event-filter-${f.id}`}
                   type="button"
+                  aria-pressed={eventFilter === f.id}
                   className={`event-filter-btn mono${eventFilter === f.id ? ' is-active' : ''}`}
                   onClick={() => setEventFilter(f.id)}
                 >
@@ -406,7 +450,9 @@ export function ControlDrawer({
               <div className="credits-block mono">
                 {telemetry.eventsSyncStatus === 'syncing'
                   ? 'Syncing live planetary hazards…'
-                  : 'No active events in this filter.'}
+                  : !hasCachedEvents
+                    ? 'Live USGS/EONET hazard feeds are currently unavailable.'
+                    : 'No active events in this filter.'}
               </div>
             ) : (
               <div className="sat-list">
@@ -425,10 +471,11 @@ export function ControlDrawer({
                         key={`eq-${eq.id}`}
                         id={idx === 0 ? 'first-event-item' : undefined}
                         type="button"
+                        aria-current={isSelected ? 'true' : undefined}
                         className={`sat-row${isSelected ? ' is-selected' : ''}`}
                         onClick={() => onSelectEvent(sel)}
                       >
-                        <div className="sat-row-head">
+                        <span className="sat-row-head">
                           <span className="sat-name-wrap">
                             <span className="sat-dot" style={{ background: dotColor }} />
                             <span className="event-title-ellipsis">{eq.place}</span>
@@ -436,14 +483,14 @@ export function ControlDrawer({
                           <span className={`event-mag-pill mono is-quake-${tier}`}>
                             M{eq.mag.toFixed(1)}
                           </span>
-                        </div>
-                        <div className="sat-row-metrics mono">
+                        </span>
+                        <span className="sat-row-metrics mono">
                           <span>Depth {eq.depthKm.toFixed(0)} km</span>
                           <span>{formatCompactAge(eq.timeMs)}</span>
                           <span>
                             {formatCoordDD(eq.lat, 'N', 'S', 1)}, {formatCoordDD(eq.lon, 'E', 'W', 1)}
                           </span>
-                        </div>
+                        </span>
                       </button>
                     );
                   }
@@ -454,10 +501,11 @@ export function ControlDrawer({
                       key={`ev-${ev.id}`}
                       id={idx === 0 ? 'first-event-item' : undefined}
                       type="button"
+                      aria-current={isSelected ? 'true' : undefined}
                       className={`sat-row${isSelected ? ' is-selected' : ''}`}
                       onClick={() => onSelectEvent(sel)}
                     >
-                      <div className="sat-row-head">
+                      <span className="sat-row-head">
                         <span className="sat-name-wrap">
                           <span
                             className="sat-dot"
@@ -466,13 +514,13 @@ export function ControlDrawer({
                           <span className="event-title-ellipsis">{ev.title}</span>
                         </span>
                         <span className="sat-regime mono">{NATURAL_SHORT_LABEL[ev.category]}</span>
-                      </div>
-                      <div className="sat-row-metrics mono">
+                      </span>
+                      <span className="sat-row-metrics mono">
                         <span>{ev.dateIso ? ev.dateIso.slice(0, 10) : 'Active'}</span>
                         <span>
                           {formatCoordDD(ev.lat, 'N', 'S', 1)}, {formatCoordDD(ev.lon, 'E', 'W', 1)}
                         </span>
-                      </div>
+                      </span>
                     </button>
                   );
                 })}
@@ -502,10 +550,11 @@ export function ControlDrawer({
                     key={sat.noradId}
                     id={`sat-item-${sat.noradId}`}
                     type="button"
+                    aria-current={isSelected ? 'true' : undefined}
                     className={`sat-row${isSelected ? ' is-selected' : ''}`}
                     onClick={() => onSelectSatellite(sat.noradId, false)}
                   >
-                    <div className="sat-row-head">
+                    <span className="sat-row-head">
                       <span className="sat-name-wrap">
                         <span className="sat-dot" style={{ background: sat.color }} />
                         <span>{sat.shortName}</span>
@@ -513,14 +562,14 @@ export function ControlDrawer({
                       <span className="sat-regime mono">
                         {sat.regime} · {sat.inSunlight ? 'SUNLIT' : 'ECLIPSE'}
                       </span>
-                    </div>
-                    <div className="sat-row-metrics mono">
+                    </span>
+                    <span className="sat-row-metrics mono">
                       <span>{Math.round(sat.altitudeKm).toLocaleString()} km</span>
                       <span>{sat.velocityKms.toFixed(2)} km/s</span>
                       <span>
                         {formatCoordDD(sat.lat, 'N', 'S', 0)}, {formatCoordDD(sat.lon, 'E', 'W', 0)}
                       </span>
-                    </div>
+                    </span>
                   </button>
                 );
               })}
@@ -543,11 +592,13 @@ export function ControlDrawer({
               <div className="metric-cell">
                 <span className="metric-label">Aurora Peak</span>
                 <span id="telemetry-aurora" className="metric-value mono">
-                  {telemetry.auroraMaxProb !== null
-                    ? `${telemetry.auroraMaxProb}% · OVATION`
-                    : telemetry.auroraSyncStatus === 'syncing'
-                      ? 'Syncing…'
-                      : 'Procedural'}
+                  {!layers.liveAurora
+                    ? 'Procedural (OVATION off)'
+                    : telemetry.auroraMaxProb !== null
+                      ? `${telemetry.auroraMaxProb}% · OVATION`
+                      : telemetry.auroraSyncStatus === 'syncing'
+                        ? 'Syncing…'
+                        : 'Procedural'}
                 </span>
               </div>
               <div className="metric-cell">
@@ -569,20 +620,20 @@ export function ControlDrawer({
               <div className="metric-cell">
                 <span className="metric-label">Quakes (24h)</span>
                 <span id="telemetry-quakes" className="metric-value mono">
-                  {telemetry.eventsSyncStatus === 'live'
-                    ? `${telemetry.earthquakes.length} M2.5+`
-                    : telemetry.eventsSyncStatus === 'syncing'
-                      ? 'Syncing…'
+                  {telemetry.eventsSyncStatus === 'syncing' && !hasCachedEvents
+                    ? 'Syncing…'
+                    : telemetry.earthquakes.length > 0 || telemetry.eventsSyncStatus === 'live'
+                      ? `${telemetry.earthquakes.length} M2.5+${telemetry.eventsSyncStatus === 'cached' ? ' (cached)' : ''}`
                       : 'Offline'}
                 </span>
               </div>
               <div className="metric-cell">
                 <span className="metric-label">Active Hazards</span>
                 <span id="telemetry-hazards" className="metric-value mono">
-                  {telemetry.eventsSyncStatus === 'live'
-                    ? `${telemetry.naturalEvents.length} EONET`
-                    : telemetry.eventsSyncStatus === 'syncing'
-                      ? 'Syncing…'
+                  {telemetry.eventsSyncStatus === 'syncing' && !hasCachedEvents
+                    ? 'Syncing…'
+                    : telemetry.naturalEvents.length > 0 || telemetry.eventsSyncStatus === 'live'
+                      ? `${telemetry.naturalEvents.length} EONET${telemetry.eventsSyncStatus === 'cached' ? ' (cached)' : ''}`
                       : 'Offline'}
                 </span>
               </div>

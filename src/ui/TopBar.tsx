@@ -10,7 +10,8 @@ interface TopBarProps {
   subsolarLon: number;
   activePreset: CameraPresetId | null;
   drawerOpen: boolean;
-  isMeasuring: boolean;
+  hasMeasurement: boolean;
+  disabled?: boolean;
   onSelectPreset: (preset: CameraPresetId) => void;
   onSelectLocation: (loc: GeoLocation) => void;
   onSelectSatellite: (noradId: number) => void;
@@ -40,7 +41,8 @@ export function TopBar({
   subsolarLon,
   activePreset,
   drawerOpen,
-  isMeasuring,
+  hasMeasurement,
+  disabled = false,
   onSelectPreset,
   onSelectLocation,
   onSelectSatellite,
@@ -86,10 +88,24 @@ export function TopBar({
   }, [query]);
 
   useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
+  useEffect(() => {
+    if (disabled) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
-      if ((e.key === '/' && !inInput) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k')) {
+      const inTextInput =
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.tagName === 'TEXTAREA' ||
+          (target.tagName === 'INPUT' &&
+            !['range', 'checkbox', 'radio', 'button', 'submit', 'reset'].includes(
+              (target as HTMLInputElement).type.toLowerCase(),
+            )));
+      const isSlash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !inTextInput;
+      const isCmdK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k';
+      if (isSlash || isCmdK) {
         e.preventDefault();
         inputRef.current?.focus();
         setOpen(true);
@@ -106,7 +122,7 @@ export function TopBar({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('mousedown', onClickOutside);
     };
-  }, []);
+  }, [disabled]);
 
   const commitResult = (res: SearchResult) => {
     if (res.kind === 'location') {
@@ -118,6 +134,10 @@ export function TopBar({
     setOpen(false);
     inputRef.current?.blur();
   };
+
+  const dropdownOpen = open && results.length > 0;
+  const activeOptionId =
+    dropdownOpen && results[highlightIdx] ? `search-option-${highlightIdx}` : undefined;
 
   return (
     <header className="top-bar">
@@ -135,7 +155,15 @@ export function TopBar({
           </div>
         </div>
 
-        <div className="search-wrap hud-interactive" ref={wrapRef}>
+        <div
+          className="search-wrap hud-interactive"
+          ref={wrapRef}
+          onBlur={(e) => {
+            if (!wrapRef.current?.contains(e.relatedTarget as Node | null)) {
+              setOpen(false);
+            }
+          }}
+        >
           <div className="search-box glass-panel">
             <svg className="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <circle cx="11" cy="11" r="7" />
@@ -146,36 +174,49 @@ export function TopBar({
               ref={inputRef}
               className="search-input"
               type="text"
+              role="combobox"
+              aria-autocomplete="list"
+              aria-haspopup="listbox"
+              aria-controls="search-results-list"
+              aria-expanded={dropdownOpen}
+              aria-activedescendant={activeOptionId}
               value={query}
               placeholder="Search cities, peaks, ISS…"
               aria-label="Search global cities, landmarks, or satellites"
-              aria-expanded={open}
               onFocus={() => setOpen(true)}
               onChange={(e) => {
                 setQuery(e.target.value);
                 setOpen(true);
               }}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'ArrowDown') {
                   e.preventDefault();
-                  setHighlightIdx((i) => Math.min(results.length - 1, i + 1));
+                  setOpen(true);
+                  setHighlightIdx((i) => Math.min(Math.max(0, results.length - 1), i + 1));
                 } else if (e.key === 'ArrowUp') {
                   e.preventDefault();
                   setHighlightIdx((i) => Math.max(0, i - 1));
-                } else if (e.key === 'Enter' && results[highlightIdx]) {
+                } else if (e.key === 'Enter' && dropdownOpen && results[highlightIdx]) {
                   e.preventDefault();
                   commitResult(results[highlightIdx]);
                 } else if (e.key === 'Escape') {
+                  e.stopPropagation();
                   setOpen(false);
                   inputRef.current?.blur();
                 }
               }}
             />
-            <span className="search-kbd mono">/</span>
+            <span className="search-kbd mono" aria-hidden="true">/</span>
           </div>
 
-          {open && results.length > 0 && (
-            <div id="search-results-list" className="search-dropdown glass-panel" role="listbox">
+          {dropdownOpen && (
+            <div
+              id="search-results-list"
+              className="search-dropdown glass-panel"
+              role="listbox"
+              aria-label="Search suggestions"
+            >
               {results.map((res, idx) => {
                 const key = res.kind === 'location' ? `loc-${res.item.id}` : `sat-${res.item.noradId}`;
                 const title = res.item.name;
@@ -193,11 +234,14 @@ export function TopBar({
                 return (
                   <button
                     key={key}
+                    id={`search-option-${idx}`}
                     type="button"
                     role="option"
+                    tabIndex={-1}
                     aria-selected={idx === highlightIdx}
                     className={`search-item${idx === highlightIdx ? ' is-highlighted' : ''}`}
                     onMouseEnter={() => setHighlightIdx(idx)}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => commitResult(res)}
                   >
                     <span className="search-item-main">
@@ -220,6 +264,7 @@ export function TopBar({
               key={p.id}
               id={`preset-${p.id}`}
               type="button"
+              aria-pressed={activePreset === p.id}
               className={`preset-btn${activePreset === p.id ? ' is-active' : ''}`}
               onClick={() => onSelectPreset(p.id)}
             >
@@ -234,6 +279,7 @@ export function TopBar({
           className={`icon-btn glass-panel${drawerOpen ? ' is-active' : ''}`}
           onClick={onToggleDrawer}
           aria-expanded={drawerOpen}
+          aria-controls="control-drawer"
           title="Layers, events, satellites & telemetry"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
@@ -248,9 +294,9 @@ export function TopBar({
         <button
           id="measure-tool-btn"
           type="button"
-          className={`icon-btn icon-only glass-panel${isMeasuring ? ' is-active' : ''}`}
+          className={`icon-btn icon-only glass-panel${hasMeasurement ? ' is-active' : ''}`}
           onClick={onToggleMeasure}
-          aria-pressed={isMeasuring}
+          aria-pressed={hasMeasurement}
           title="Measure 3D distance (Shift+Click)"
           aria-label="Measure 3D great-circle distance"
         >

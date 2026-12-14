@@ -56,10 +56,11 @@ function buildCloudTexture(
     canvas.width = Math.max(2, Math.floor(img.naturalWidth * scale));
     canvas.height = Math.max(2, Math.floor(img.naturalHeight * scale));
     const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      source = canvas;
+    if (!ctx) {
+      throw new Error('Unable to acquire 2D canvas context to downscale live cloud texture');
     }
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    source = canvas;
   }
 
   const tex = new THREE.Texture(source);
