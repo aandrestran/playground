@@ -1005,12 +1005,33 @@ export class EarthEngine {
     if (auroraModeChanged && this.layers.liveAurora && !this.ovationGrid && this.auroraSyncStatus !== 'syncing') {
       void this.syncLiveSpaceWeather();
     }
+    if (patch.satellites === false && (this.followingSatelliteId !== null || this.selectedSatelliteId !== null)) {
+      this.followingSatelliteId = null;
+      this.selectedSatelliteId = null;
+      this.cameraController.setFollowMode(false);
+      this.satelliteSystem?.setSelected(null);
+    }
     if (eventsVisChanged) {
       this.planetaryEventsLayer?.setVisibility({
         earthquakes: this.layers.earthquakes,
         naturalEvents: this.layers.naturalEvents,
         wildfires: this.layers.wildfires,
       });
+      if (this.selectedEvent) {
+        const hiddenQuake = this.selectedEvent.kind === 'earthquake' && !this.layers.earthquakes;
+        const hiddenFire =
+          this.selectedEvent.kind === 'natural' &&
+          this.selectedEvent.event.category === 'wildfires' &&
+          !this.layers.wildfires;
+        const hiddenNatural =
+          this.selectedEvent.kind === 'natural' &&
+          this.selectedEvent.event.category !== 'wildfires' &&
+          !this.layers.naturalEvents;
+        if (hiddenQuake || hiddenFire || hiddenNatural) {
+          this.selectedEvent = null;
+          this.landmarkLayer?.clearPin();
+        }
+      }
     }
     if (reliefChanged) {
       this.landmarkLayer?.syncTerrainRelief(

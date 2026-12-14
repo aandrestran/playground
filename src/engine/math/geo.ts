@@ -188,28 +188,28 @@ export function slerpGreatCirclePoints(
   const peakLift = Math.min(0.16, omega * 0.055) + clearanceBoost;
   const points: THREE.Vector3[] = [];
 
-  let ortho: THREE.Vector3 | null = null;
-  if (Math.abs(Math.PI - omega) < 0.01) {
+  // Build an exact orthonormal tangent `tangent` in the (v1, v2) great-circle plane.
+  // Only fall back to an arbitrary meridian when v1 and v2 are truly collinear (|v2 - (v1·v2)v1| < 1e-6).
+  const tangent = v2.clone().addScaledVector(v1, -dot);
+  if (tangent.lengthSq() < 1e-12) {
     const ref = Math.abs(v1.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-    ortho = new THREE.Vector3().crossVectors(v1, ref).normalize();
+    tangent.crossVectors(v1, ref).normalize();
+  } else {
+    tangent.normalize();
   }
 
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const dir = new THREE.Vector3();
-    if (omega < 1e-4) {
+    if (omega < 1e-5) {
       dir.copy(v1);
-    } else if (ortho) {
+    } else {
+      const angle = t * omega;
       dir
         .copy(v1)
-        .multiplyScalar(Math.cos(t * Math.PI))
-        .addScaledVector(ortho, Math.sin(t * Math.PI))
+        .multiplyScalar(Math.cos(angle))
+        .addScaledVector(tangent, Math.sin(angle))
         .normalize();
-    } else {
-      const sinOmega = Math.sin(omega);
-      const w1 = Math.sin((1 - t) * omega) / sinOmega;
-      const w2 = Math.sin(t * omega) / sinOmega;
-      dir.copy(v1).multiplyScalar(w1).addScaledVector(v2, w2).normalize();
     }
 
     const r = THREE.MathUtils.lerp(rStart, rEnd, t) + Math.sin(t * Math.PI) * peakLift;

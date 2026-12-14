@@ -96,6 +96,55 @@ describe('Vercel API route handlers & client fallbacks', () => {
     const res3 = await fetchSurfaceWeather(48.85, 2.35, abortCtrl.signal);
     expect(fetchAbort).toHaveBeenCalledTimes(1);
     expect(res3).toBeNull();
+
+    vi.restoreAllMocks();
+
+    // Case 4: null temperature/wind from Open-Meteo must return null (not 0°C)
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('not found', { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            current: {
+              time: '2026-12-14T01:00',
+              temperature_2m: null,
+              wind_speed_10m: null,
+              surface_pressure: null,
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    const res4 = await fetchSurfaceWeather(48.85, 2.35);
+    expect(res4).toBeNull();
+
+    vi.restoreAllMocks();
+
+    // Case 5: null optional surface_pressure defaults to 1013 hPa instead of 0 hPa
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('not found', { status: 404 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            current: {
+              time: '2026-12-14T01:00',
+              temperature_2m: 9.4,
+              apparent_temperature: null,
+              relative_humidity_2m: null,
+              weather_code: null,
+              cloud_cover: null,
+              surface_pressure: null,
+              wind_speed_10m: 5.5,
+              wind_direction_10m: null,
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+    const res5 = await fetchSurfaceWeather(48.85, 2.35);
+    expect(res5?.temperatureC).toBe(9.4);
+    expect(res5?.apparentTempC).toBe(9.4);
+    expect(res5?.pressureHpa).toBe(1013);
   });
 
   it('aggregates and compacts USGS + NASA EONET payloads in /api/planetary-events', async () => {

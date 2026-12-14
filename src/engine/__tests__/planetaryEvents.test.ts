@@ -132,16 +132,26 @@ describe('Geodesic bearings and 3D great-circle arcs', () => {
     expect(degreesToCompass(270)).toBe('W');
   });
 
-  it('generates elevated finite slerp points including antipodal pairs', () => {
-    const pts = slerpGreatCirclePoints(0, 0, 0, 180, 64, 1.01);
-    expect(pts).toHaveLength(65);
-    for (const p of pts) {
+  it('generates elevated finite slerp points including exact and near-antipodal pairs', () => {
+    const antipodal = slerpGreatCirclePoints(0, 0, 0, 180, 64, 1.01);
+    expect(antipodal).toHaveLength(65);
+    for (const p of antipodal) {
       expect(Number.isFinite(p.x)).toBe(true);
       expect(Number.isFinite(p.y)).toBe(true);
       expect(Number.isFinite(p.z)).toBe(true);
     }
-    const midRadius = pts[32].length();
-    expect(midRadius).toBeGreaterThan(1.1);
+    expect(antipodal[32].length()).toBeGreaterThan(1.1);
+
+    // Near-antipodal (0°, 0°) -> (0°, 179.5°) must go eastward (~89.75° E) and land on (0°, 179.5°)
+    const nearAnti = slerpGreatCirclePoints(0, 0, 0, 179.5, 64, 1.01, 1.004, 1.004);
+    const midDir = nearAnti[32].clone().normalize();
+    const endDir = nearAnti[64].clone().normalize();
+    const expectedEnd = latLonToVector3(0, 179.5, 1.0).normalize();
+    // Eastward midpoint has negative Z in Earth-local coords (+90°E = -Z)
+    expect(midDir.z).toBeLessThan(-0.99);
+    expect(endDir.distanceTo(expectedEnd)).toBeLessThan(1e-5);
+    expect(nearAnti[0].length()).toBeCloseTo(1.004, 5);
+    expect(nearAnti[64].length()).toBeCloseTo(1.004, 5);
   });
 });
 

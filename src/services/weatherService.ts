@@ -66,31 +66,40 @@ export function describeWmoWeatherCode(code: number): string {
   }
 }
 
-function hydrateWeather(raw: Record<string, unknown>, lat: number, lon: number): SurfaceWeather | null {
-  const temperatureC = Number(raw.temperatureC);
-  const apparentTempC = Number(raw.apparentTempC);
-  const humidityPct = Number(raw.humidityPct);
-  const weatherCode = Number(raw.weatherCode);
-  const cloudCoverPct = Number(raw.cloudCoverPct);
-  const pressureHpa = Number(raw.pressureHpa);
-  const windSpeedKmh = Number(raw.windSpeedKmh);
-  const windDirectionDeg = Number(raw.windDirectionDeg);
+function toFiniteNumber(val: unknown): number | null {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
 
-  if (!Number.isFinite(temperatureC) || !Number.isFinite(windSpeedKmh)) return null;
+function hydrateWeather(raw: Record<string, unknown>, lat: number, lon: number): SurfaceWeather | null {
+  const temperatureC = toFiniteNumber(raw.temperatureC);
+  const windSpeedKmh = toFiniteNumber(raw.windSpeedKmh);
+  if (temperatureC === null || windSpeedKmh === null) return null;
+
+  const apparentTempC = toFiniteNumber(raw.apparentTempC) ?? temperatureC;
+  const humidityPct = toFiniteNumber(raw.humidityPct) ?? 0;
+  const weatherCode = toFiniteNumber(raw.weatherCode) ?? 0;
+  const cloudCoverPct = toFiniteNumber(raw.cloudCoverPct) ?? 0;
+  const pressureHpa = toFiniteNumber(raw.pressureHpa) ?? 1013;
+  const windDirectionDeg = toFiniteNumber(raw.windDirectionDeg) ?? 0;
 
   return {
     lat,
     lon,
     temperatureC,
-    apparentTempC: Number.isFinite(apparentTempC) ? apparentTempC : temperatureC,
-    humidityPct: Number.isFinite(humidityPct) ? humidityPct : 0,
-    weatherCode: Number.isFinite(weatherCode) ? weatherCode : 0,
-    conditionLabel: describeWmoWeatherCode(Number.isFinite(weatherCode) ? weatherCode : 0),
-    cloudCoverPct: Number.isFinite(cloudCoverPct) ? cloudCoverPct : 0,
-    pressureHpa: Number.isFinite(pressureHpa) ? pressureHpa : 1013,
+    apparentTempC,
+    humidityPct,
+    weatherCode,
+    conditionLabel: describeWmoWeatherCode(weatherCode),
+    cloudCoverPct,
+    pressureHpa,
     windSpeedKmh,
-    windDirectionDeg: Number.isFinite(windDirectionDeg) ? windDirectionDeg : 0,
-    windCompass: degreesToCompass(Number.isFinite(windDirectionDeg) ? windDirectionDeg : 0),
+    windDirectionDeg,
+    windCompass: degreesToCompass(windDirectionDeg),
     observedTimeUtc:
       typeof raw.observedTimeUtc === 'string' ? raw.observedTimeUtc : new Date().toISOString(),
   };

@@ -3,6 +3,15 @@ import { metric } from '@vercel/functions';
 const OPEN_METEO_BASE = 'https://api.open-meteo.com/v1/forecast';
 const UPSTREAM_TIMEOUT_MS = 8500;
 
+function toFiniteNumber(val: unknown): number | null {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  if (typeof val === 'string' && val.trim() !== '') {
+    const parsed = Number(val);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
 export async function GET(request: Request): Promise<Response> {
   const startedAt = performance.now();
   const url = new URL(request.url);
@@ -51,16 +60,9 @@ export async function GET(request: Request): Promise<Response> {
 
     const data = (await res.json()) as Record<string, unknown>;
     const current = data.current as Record<string, unknown> | undefined;
-    const temperatureC = current ? Number(current.temperature_2m) : NaN;
-    const windSpeedKmh = current ? Number(current.wind_speed_10m) : NaN;
-    if (
-      !current ||
-      typeof current !== 'object' ||
-      current.temperature_2m === null ||
-      current.wind_speed_10m === null ||
-      !Number.isFinite(temperatureC) ||
-      !Number.isFinite(windSpeedKmh)
-    ) {
+    const temperatureC = current && typeof current === 'object' ? toFiniteNumber(current.temperature_2m) : null;
+    const windSpeedKmh = current && typeof current === 'object' ? toFiniteNumber(current.wind_speed_10m) : null;
+    if (!current || typeof current !== 'object' || temperatureC === null || windSpeedKmh === null) {
       metric('weather.fetch', 1, { outcome: 'error' });
       metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'error' });
       return Response.json(
@@ -77,25 +79,13 @@ export async function GET(request: Request): Promise<Response> {
         lat,
         lon,
         temperatureC,
-        apparentTempC: Number.isFinite(Number(current.apparent_temperature))
-          ? Number(current.apparent_temperature)
-          : temperatureC,
-        humidityPct: Number.isFinite(Number(current.relative_humidity_2m))
-          ? Number(current.relative_humidity_2m)
-          : 0,
-        weatherCode: Number.isFinite(Number(current.weather_code))
-          ? Number(current.weather_code)
-          : 0,
-        cloudCoverPct: Number.isFinite(Number(current.cloud_cover))
-          ? Number(current.cloud_cover)
-          : 0,
-        pressureHpa: Number.isFinite(Number(current.surface_pressure))
-          ? Number(current.surface_pressure)
-          : 1013,
+        apparentTempC: toFiniteNumber(current.apparent_temperature) ?? temperatureC,
+        humidityPct: toFiniteNumber(current.relative_humidity_2m) ?? 0,
+        weatherCode: toFiniteNumber(current.weather_code) ?? 0,
+        cloudCoverPct: toFiniteNumber(current.cloud_cover) ?? 0,
+        pressureHpa: toFiniteNumber(current.surface_pressure) ?? 1013,
         windSpeedKmh,
-        windDirectionDeg: Number.isFinite(Number(current.wind_direction_10m))
-          ? Number(current.wind_direction_10m)
-          : 0,
+        windDirectionDeg: toFiniteNumber(current.wind_direction_10m) ?? 0,
         observedTimeUtc:
           typeof current.time === 'string' ? `${current.time}Z` : new Date().toISOString(),
       },
