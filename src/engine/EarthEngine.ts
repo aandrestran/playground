@@ -1063,6 +1063,8 @@ export class EarthEngine {
     this.cameraController.setFollowMode(false);
     this.selectedSatelliteId = null;
     this.selectedEvent = null;
+    this.isMeasuring = false;
+    this.measurementLayer?.clear();
     this.satelliteSystem?.setSelected(null);
 
     this.inspectedCoords = { lat, lon, matchedLocation };
@@ -1076,6 +1078,8 @@ export class EarthEngine {
     this.selectedSatelliteId = null;
     this.inspectedCoords = null;
     this.currentInspection = null;
+    this.isMeasuring = false;
+    this.measurementLayer?.clear();
     this.satelliteSystem?.setSelected(null);
 
     // Ensure the event's corresponding 3D layer is visible when selected from the drawer
@@ -1125,6 +1129,8 @@ export class EarthEngine {
 
   public dropMeasurementPoint(endpoint: MeasurementEndpoint): void {
     const current = this.measurementLayer?.getTelemetry();
+    this.followingSatelliteId = null;
+    this.cameraController.setFollowMode(false);
     this.selectedSatelliteId = null;
     this.selectedEvent = null;
     this.inspectedCoords = null;
@@ -1179,6 +1185,8 @@ export class EarthEngine {
     this.inspectedCoords = null;
     this.currentInspection = null;
     this.selectedEvent = null;
+    this.isMeasuring = false;
+    this.measurementLayer?.clear();
     this.landmarkLayer?.clearPin();
 
     if (!this.layers.satellites) {

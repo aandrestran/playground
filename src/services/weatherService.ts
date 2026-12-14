@@ -109,19 +109,23 @@ export async function fetchSurfaceWeather(
   const lon = Math.round(lonDeg * 10) / 10 || 0;
 
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const onExternalAbort = () => controller.abort();
   externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
   try {
-    const proxyRes = await fetch(
-      `${SAME_ORIGIN_WEATHER_URL}?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
-      { signal: controller.signal },
-    );
-    if (proxyRes.ok) {
-      const json = (await proxyRes.json()) as Record<string, unknown>;
-      const parsed = hydrateWeather(json, lat, lon);
-      if (parsed) return parsed;
+    try {
+      const proxyRes = await fetch(
+        `${SAME_ORIGIN_WEATHER_URL}?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+        { signal: controller.signal },
+      );
+      if (proxyRes.ok) {
+        const json = (await proxyRes.json()) as Record<string, unknown>;
+        const parsed = hydrateWeather(json, lat, lon);
+        if (parsed) return parsed;
+      }
+    } catch {
+      // Fall through to direct Open-Meteo if same-origin /api/weather fails or returns HTML
     }
 
     if (controller.signal.aborted) return null;
@@ -156,7 +160,7 @@ export async function fetchSurfaceWeather(
   } catch {
     return null;
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }

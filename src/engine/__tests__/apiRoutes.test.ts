@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GET as getPlanetaryEvents } from '../../../api/planetary-events';
 import { GET as getWeather } from '../../../api/weather';
+import { fetchSurfaceWeather } from '@/services/weatherService';
 
-describe('Vercel API route handlers', () => {
+describe('Vercel API route handlers & client fallbacks', () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
@@ -45,6 +46,56 @@ describe('Vercel API route handlers', () => {
       expect.stringContaining('latitude=35.7&longitude=139.7'),
       expect.anything(),
     );
+  });
+
+  it('falls back to direct Open-Meteo when /api/weather rejects or returns SPA HTML, unless aborted', async () => {
+    const openMeteoPayload = JSON.stringify({
+      current: {
+        time: '2026-12-14T01:00',
+        temperature_2m: 14.5,
+        apparent_temperature: 13.8,
+        relative_humidity_2m: 60,
+        weather_code: 2,
+        cloud_cover: 40,
+        surface_pressure: 1015,
+        wind_speed_10m: 12,
+        wind_direction_10m: 225,
+      },
+    });
+
+    // Case 1: /api/weather throws network error -> falls back to direct Open-Meteo
+    const fetchErr = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new TypeError('network down'))
+      .mockResolvedValueOnce(new Response(openMeteoPayload, { status: 200 }));
+    const res1 = await fetchSurfaceWeather(48.85, 2.35);
+    expect(fetchErr).toHaveBeenCalledTimes(2);
+    expect(res1?.temperatureC).toBe(14.5);
+    expect(res1?.conditionLabel).toBe('Partly Cloudy');
+    expect(res1?.windCompass).toBe('SW');
+
+    vi.restoreAllMocks();
+
+    // Case 2: /api/weather returns 200 HTML SPA fallback -> JSON parse throws -> falls back to Open-Meteo
+    const fetchHtml = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('<!doctype html><html></html>', { status: 200 }))
+      .mockResolvedValueOnce(new Response(openMeteoPayload, { status: 200 }));
+    const res2 = await fetchSurfaceWeather(48.85, 2.35);
+    expect(fetchHtml).toHaveBeenCalledTimes(2);
+    expect(res2?.temperatureC).toBe(14.5);
+
+    vi.restoreAllMocks();
+
+    // Case 3: caller aborts during proxy call -> does not attempt direct fallback
+    const abortCtrl = new AbortController();
+    const fetchAbort = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => {
+      abortCtrl.abort();
+      return Promise.reject(new DOMException('Aborted', 'AbortError'));
+    });
+    const res3 = await fetchSurfaceWeather(48.85, 2.35, abortCtrl.signal);
+    expect(fetchAbort).toHaveBeenCalledTimes(1);
+    expect(res3).toBeNull();
   });
 
   it('aggregates and compacts USGS + NASA EONET payloads in /api/planetary-events', async () => {
