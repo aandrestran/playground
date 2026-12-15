@@ -1,91 +1,25 @@
 import { degreesToCompass } from '@/engine/math/geo';
 import type { SurfaceWeather } from '@/types/terra';
+import {
+  CURRENT_FIELDS,
+  DAILY_FIELDS,
+  describeWmoWeatherCode,
+  firstOf,
+  localWallClock,
+  normalizeUtcIso,
+  parseDailyForecast,
+  toFiniteNumber,
+} from '../../api/_lib/weatherCore.js';
+
+export { describeWmoWeatherCode };
 
 const SAME_ORIGIN_WEATHER_URL = '/api/weather';
 const OPEN_METEO_DIRECT_URL = 'https://api.open-meteo.com/v1/forecast';
 const PROXY_TIMEOUT_MS = 6500;
 const DIRECT_TIMEOUT_MS = 8000;
 
-/**
- * Decodes WMO standard weather interpretation codes (Open-Meteo) into concise human-readable conditions.
- */
-export function describeWmoWeatherCode(code: number): string {
-  switch (code) {
-    case 0:
-      return 'Clear Sky';
-    case 1:
-      return 'Mainly Clear';
-    case 2:
-      return 'Partly Cloudy';
-    case 3:
-      return 'Overcast';
-    case 45:
-    case 48:
-      return 'Fog';
-    case 51:
-      return 'Light Drizzle';
-    case 53:
-      return 'Moderate Drizzle';
-    case 55:
-      return 'Dense Drizzle';
-    case 56:
-    case 57:
-      return 'Freezing Drizzle';
-    case 61:
-      return 'Light Rain';
-    case 63:
-      return 'Moderate Rain';
-    case 65:
-      return 'Heavy Rain';
-    case 66:
-    case 67:
-      return 'Freezing Rain';
-    case 71:
-      return 'Light Snow';
-    case 73:
-      return 'Moderate Snow';
-    case 75:
-      return 'Heavy Snow';
-    case 77:
-      return 'Snow Grains';
-    case 80:
-      return 'Light Showers';
-    case 81:
-      return 'Rain Showers';
-    case 82:
-      return 'Heavy Showers';
-    case 85:
-    case 86:
-      return 'Snow Showers';
-    case 95:
-      return 'Thunderstorm';
-    case 96:
-    case 99:
-      return 'Severe Thunderstorm';
-    default:
-      return 'Fair Conditions';
-  }
-}
-
-function toFiniteNumber(val: unknown): number | null {
-  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
-  if (typeof val === 'string' && val.trim() !== '') {
-    const parsed = Number(val);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
-}
-
-function normalizeUtcIso(raw: unknown): string {
-  if (typeof raw === 'string' && raw.trim()) {
-    const trimmed = raw.trim().replace(' ', 'T');
-    const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed);
-    const parsed = Date.parse(hasZone ? trimmed : `${trimmed}Z`);
-    if (Number.isFinite(parsed)) {
-      return new Date(parsed).toISOString();
-    }
-  }
-  return new Date().toISOString();
+function optionalString(val: unknown): string | null {
+  return typeof val === 'string' && val.trim() ? val.trim() : null;
 }
 
 function hydrateWeather(raw: Record<string, unknown>, lat: number, lon: number): SurfaceWeather | null {
@@ -99,8 +33,9 @@ function hydrateWeather(raw: Record<string, unknown>, lat: number, lon: number):
   const cloudCoverPct = toFiniteNumber(raw.cloudCoverPct) ?? 0;
   const pressureHpa = toFiniteNumber(raw.pressureHpa) ?? 1013;
   const windDirectionDeg = toFiniteNumber(raw.windDirectionDeg) ?? 0;
+  const utcOffsetSeconds = toFiniteNumber(raw.utcOffsetSeconds);
 
-  return {
+  const weather: SurfaceWeather = {
     lat,
     lon,
     temperatureC,
@@ -114,7 +49,32 @@ function hydrateWeather(raw: Record<string, unknown>, lat: number, lon: number):
     windDirectionDeg,
     windCompass: degreesToCompass(windDirectionDeg),
     observedTimeUtc: normalizeUtcIso(raw.observedTimeUtc),
+    timezone: optionalString(raw.timezone),
+    timezoneAbbreviation: optionalString(raw.timezoneAbbreviation),
+    utcOffsetSeconds,
+    isDay: typeof raw.isDay === 'boolean' ? raw.isDay : null,
+    dailyHighC: toFiniteNumber(raw.dailyHighC),
+    dailyLowC: toFiniteNumber(raw.dailyLowC),
+    sunriseLocal: localWallClock(raw.sunriseLocal),
+    sunsetLocal: localWallClock(raw.sunsetLocal),
   };
+  if (Array.isArray(raw.dailyForecast)) {
+    // Re-validate through the shared parser shape to drop malformed days from any source.
+    weather.dailyForecast = raw.dailyForecast
+      .filter((d): d is Record<string, unknown> => !!d && typeof d === 'object')
+      .map((d) => ({
+        date: typeof d.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date : '',
+        weatherCode: toFiniteNumber(d.weatherCode) ?? NaN,
+        tempMaxC: toFiniteNumber(d.tempMaxC) ?? NaN,
+        tempMinC: toFiniteNumber(d.tempMinC) ?? NaN,
+        uvIndexMax: toFiniteNumber(d.uvIndexMax),
+        precipProbMax: toFiniteNumber(d.precipProbMax),
+      }))
+      .filter((d) => d.date && Number.isFinite(d.weatherCode) && Number.isFinite(d.tempMaxC) && Number.isFinite(d.tempMinC))
+      .slice(0, 3)
+      .map((d) => ({ ...d, condition: describeWmoWeatherCode(d.weatherCode) }));
+  }
+  return weather;
 }
 
 async function fetchJsonWithAttemptTimeout(
@@ -144,10 +104,17 @@ async function fetchJsonWithAttemptTimeout(
   }
 }
 
+/** Canonical `/api/weather` query (0.1° grid, no trailing `.0`, matching the route's 308 target exactly). */
+export function canonicalWeatherQuery(latDeg: number, lonDeg: number): string {
+  const lat = Math.round(latDeg * 10) / 10 || 0;
+  const lon = Math.round(lonDeg * 10) / 10 || 0;
+  return `?lat=${lat}&lon=${lon}`;
+}
+
 /**
- * Fetches live surface weather for a clicked Earth coordinate.
- * Prefers /api/weather (0.1° edge-cached Vercel Function) with automatic direct Open-Meteo fallback,
- * using independent per-attempt timeouts so a stalled proxy still allows direct recovery.
+ * Fetches live surface weather (+ timezone, day/night, today's high/low, sunrise/sunset and a 3-day outlook)
+ * for a clicked Earth coordinate. Prefers /api/weather (0.1° edge-cached Vercel Function) with automatic
+ * direct Open-Meteo fallback, using independent per-attempt timeouts so a stalled proxy still allows direct recovery.
  */
 export async function fetchSurfaceWeather(
   latDeg: number,
@@ -168,11 +135,10 @@ export async function fetchSurfaceWeather(
 
   const lat = Math.round(latDeg * 10) / 10 || 0;
   const lon = Math.round(lonDeg * 10) / 10 || 0;
-  const canonicalLat = lat.toFixed(1);
-  const canonicalLon = lon.toFixed(1);
 
+  // Integer cells are sent as `lat=35` (not `35.0`) so the request is already canonical (no 308 hop).
   const proxyJson = await fetchJsonWithAttemptTimeout(
-    `${SAME_ORIGIN_WEATHER_URL}?lat=${encodeURIComponent(canonicalLat)}&lon=${encodeURIComponent(canonicalLon)}`,
+    `${SAME_ORIGIN_WEATHER_URL}${canonicalWeatherQuery(lat, lon)}`,
     PROXY_TIMEOUT_MS,
     externalSignal,
   );
@@ -186,11 +152,17 @@ export async function fetchSurfaceWeather(
   // Fallback to direct Open-Meteo API if deployed without /api backend or proxy timed out
   const directUrl =
     `${OPEN_METEO_DIRECT_URL}?latitude=${lat}&longitude=${lon}` +
-    '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m' +
-    '&wind_speed_unit=kmh&timezone=GMT';
+    `&current=${CURRENT_FIELDS}&daily=${DAILY_FIELDS}&forecast_days=3` +
+    '&wind_speed_unit=kmh&timezone=auto';
   const directJson = await fetchJsonWithAttemptTimeout(directUrl, DIRECT_TIMEOUT_MS, externalSignal);
   const current = directJson?.current as Record<string, unknown> | undefined;
-  if (!current || typeof current !== 'object') return null;
+  if (!directJson || !current || typeof current !== 'object') return null;
+
+  const utcOffsetSeconds = toFiniteNumber(directJson.utc_offset_seconds);
+  const dailyForecast = parseDailyForecast(directJson.daily);
+  const daily =
+    directJson.daily && typeof directJson.daily === 'object' ? (directJson.daily as Record<string, unknown>) : null;
+  const isDayRaw = toFiniteNumber(current.is_day);
 
   return hydrateWeather(
     {
@@ -202,7 +174,16 @@ export async function fetchSurfaceWeather(
       pressureHpa: current.surface_pressure,
       windSpeedKmh: current.wind_speed_10m,
       windDirectionDeg: current.wind_direction_10m,
-      observedTimeUtc: current.time,
+      observedTimeUtc: normalizeUtcIso(current.time, utcOffsetSeconds ?? 0),
+      timezone: directJson.timezone,
+      timezoneAbbreviation: directJson.timezone_abbreviation,
+      utcOffsetSeconds,
+      isDay: isDayRaw === null ? null : isDayRaw === 1,
+      dailyHighC: dailyForecast[0]?.tempMaxC ?? null,
+      dailyLowC: dailyForecast[0]?.tempMinC ?? null,
+      sunriseLocal: daily ? firstOf(daily.sunrise) : null,
+      sunsetLocal: daily ? firstOf(daily.sunset) : null,
+      dailyForecast,
     },
     lat,
     lon,

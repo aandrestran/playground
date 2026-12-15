@@ -7,6 +7,8 @@ import type {
   LayerSettings,
   LoadProgress,
   MeasurementEndpoint,
+  NearbyPlace,
+  PlacePhoto,
   PlanetaryEventSelection,
   SurfaceWeather,
   TelemetrySnapshot,
@@ -14,6 +16,21 @@ import type {
 import { ControlDrawer } from '@/ui/ControlDrawer';
 import { InspectorCard } from '@/ui/InspectorCard';
 import { LoadingCurtain } from '@/ui/LoadingCurtain';
+import { PhotoLightbox } from '@/ui/PhotoLightbox';
+import {
+  dismissOnOutsidePointer,
+  isTransientOverlay,
+  OVERLAY_ROOTS,
+  OVERLAY_TRIGGER_IDS,
+  overlayAfterSearchOpened,
+  overlayAfterSelection,
+  resolveEscapeAction,
+  shouldShowInspector,
+  toggleOverlay,
+  type ActiveHudOverlay,
+} from '@/ui/hudState';
+import { nearbyPlaceToGeoLocation } from '@/ui/place/placeFormatters';
+import { usePlaceDetails } from '@/ui/place/usePlaceDetails';
 import { TimeDeck } from '@/ui/TimeDeck';
 import { TopBar } from '@/ui/TopBar';
 
@@ -111,6 +128,13 @@ interface KeyedWeatherState {
   loading: boolean;
 }
 
+interface LightboxState {
+  photos: PlacePhoto[];
+  index: number;
+  placeTitle: string;
+  openerEl: HTMLElement | null;
+}
+
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<EarthEngine | null>(null);
@@ -119,7 +143,11 @@ export function App() {
   const [progress, setProgress] = useState<LoadProgress>(INITIAL_PROGRESS);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(INITIAL_TELEMETRY);
   const [layers, setLayers] = useState<LayerSettings>(DEFAULT_LAYERS);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [overlay, setOverlay] = useState<ActiveHudOverlay>('none');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window === 'undefined' ? 1440 : window.innerWidth,
+  );
   const [zenMode, setZenMode] = useState(false);
   const [activePreset, setActivePreset] = useState<CameraPresetId | null>('orbital');
   const [weatherState, setWeatherState] = useState<KeyedWeatherState>({
@@ -128,7 +156,11 @@ export function App() {
     loading: false,
   });
   const [weatherUnit, setWeatherUnit] = useState<'C' | 'F'>('C');
+  const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const placeDetailsState = usePlaceDetails(telemetry.inspection);
+  const lightboxOpen = lightbox !== null;
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -220,11 +252,82 @@ export function App() {
   const hasMeasurement = telemetry.isMeasuring || telemetry.measurement !== null;
   const hudLoading = !progress.ready && !progress.error;
   const hudDisabled = zenMode || hudLoading;
+  const hudInert = hudDisabled || lightboxOpen;
+  const drawerOpen = overlay === 'layers';
+  const selectionKey = telemetry.selectedEvent
+    ? `event:${telemetry.selectedEvent.kind}:${telemetry.selectedEvent.event.id}`
+    : telemetry.selectedSatelliteId !== null
+      ? `sat:${telemetry.selectedSatelliteId}`
+      : telemetry.inspection
+        ? `surface:${telemetry.inspection.lat.toFixed(3)},${telemetry.inspection.lon.toFixed(3)}`
+        : null;
+  const hasSelection = selectionKey !== null;
+  const showInspector = shouldShowInspector({ overlay, viewportWidth, searchOpen });
 
-  // Global keyboard shortcuts (H = Zen Mode, Space = Play/Pause, Escape = Close panels/cancel measure)
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  /** Close the active overlay and hand focus back to the trigger that opened it. */
+  const closeOverlay = useCallback((restoreFocus: boolean) => {
+    setOverlay((current) => {
+      if (current !== 'none' && restoreFocus) {
+        const triggerId = OVERLAY_TRIGGER_IDS[current];
+        window.requestAnimationFrame(() => document.getElementById(triggerId)?.focus());
+      }
+      return 'none';
+    });
+  }, []);
+
+  const handleToggleOverlay = useCallback((target: Exclude<ActiveHudOverlay, 'none'>) => {
+    setSearchOpen(false);
+    setOverlay((current) => toggleOverlay(current, target));
+  }, []);
+
+  const handleSearchOpenChange = useCallback((open: boolean) => {
+    setSearchOpen(open);
+    if (open) {
+      setOverlay((current) => overlayAfterSearchOpened(current, window.innerWidth));
+    }
+  }, []);
+
+  // Narrow viewports: a fresh selection wins over the drawer / time popover.
+  useEffect(() => {
+    if (selectionKey === null) return;
+    setOverlay((current) => overlayAfterSelection(current, window.innerWidth));
+  }, [selectionKey]);
+
+  // Close the photo lightbox whenever the inspected surface place changes or clears.
+  useEffect(() => {
+    setLightbox(null);
+  }, [placeDetailsState.key]);
+
+  // Click-outside (including the WebGL canvas) dismisses transient popovers.
+  useEffect(() => {
+    if (!isTransientOverlay(overlay)) return;
+    const root = OVERLAY_ROOTS[overlay as Exclude<ActiveHudOverlay, 'none'>];
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      const inside = Boolean(target?.closest(`[data-hud-overlay-root="${root}"]`));
+      setOverlay((current) => dismissOnOutsidePointer(current, inside));
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+  }, [overlay]);
+
+  // Global keyboard shortcuts (Lightbox first, H = Zen Mode, Space = Play/Pause, Escape = one-layer cascade)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (hudLoading) return;
+      if (hudLoading || e.defaultPrevented) return;
+      if (lightboxOpen) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (!e.repeat) setLightbox(null);
+        }
+        return;
+      }
       if (isTextEntryTarget(e.target)) return;
 
       const hasModifier = e.ctrlKey || e.metaKey || e.altKey;
@@ -239,21 +342,38 @@ export function App() {
         if (ownsSpaceKey(e.target)) return;
         e.preventDefault();
         engineRef.current?.setPlaying(!telemetry.isPlaying);
-      } else if (e.key === 'Escape') {
-        if (zenMode) {
-          setZenMode(false);
-        } else if (hasMeasurement) {
-          engineRef.current?.clearMeasurement();
-        } else if (drawerOpen) {
-          setDrawerOpen(false);
-        } else {
-          engineRef.current?.clearSelection();
-        }
+      } else if (e.key === 'Escape' && !e.repeat) {
+        const action = resolveEscapeAction({
+          zenMode,
+          lightboxOpen,
+          searchOpen,
+          overlay,
+          hasMeasurement,
+          hasSelection,
+        });
+        if (action === 'none') return;
+        e.preventDefault();
+        if (action === 'exit-zen') setZenMode(false);
+        else if (action === 'close-lightbox') setLightbox(null);
+        else if (action === 'close-search') setSearchOpen(false);
+        else if (action === 'close-overlay') closeOverlay(true);
+        else if (action === 'cancel-measure') engineRef.current?.clearMeasurement();
+        else if (action === 'clear-selection') engineRef.current?.clearSelection();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawerOpen, hasMeasurement, hudLoading, telemetry.isPlaying, zenMode]);
+  }, [
+    closeOverlay,
+    hasMeasurement,
+    hasSelection,
+    hudLoading,
+    lightboxOpen,
+    overlay,
+    searchOpen,
+    telemetry.isPlaying,
+    zenMode,
+  ]);
 
   const handleUpdateLayers = useCallback((patch: Partial<LayerSettings>) => {
     setLayers((prev) => ({ ...prev, ...patch }));
@@ -280,14 +400,51 @@ export function App() {
 
   const handleSelectLocation = useCallback((loc: GeoLocation) => {
     setActivePreset(null);
-    if (window.innerWidth <= 640) setDrawerOpen(false);
     engineRef.current?.focusLocation(loc);
   }, []);
+
+  const handleOpenLightbox = useCallback(
+    (photos: PlacePhoto[], index: number, openerEl: HTMLElement | null) => {
+      if (photos.length === 0) return;
+      const placeTitle =
+        telemetry.inspection?.matchedLocation?.name ??
+        placeDetailsState.data?.title ??
+        'Earth Surface';
+      setLightbox({ photos, index, placeTitle, openerEl });
+    },
+    [placeDetailsState.data?.title, telemetry.inspection?.matchedLocation?.name],
+  );
+
+  const handleCloseLightbox = useCallback(() => {
+    setLightbox(null);
+  }, []);
+
+  const handleSelectNearbyPlace = useCallback(
+    (nearby: NearbyPlace) => {
+      setLightbox(null);
+      const loc = nearbyPlaceToGeoLocation(nearby, {
+        parentCountry: telemetry.inspection?.matchedLocation?.country,
+        parentCountryCode:
+          telemetry.inspection?.matchedLocation?.countryCode ?? placeDetailsState.data?.countryCode,
+        parentRegion: telemetry.inspection?.matchedLocation?.region,
+        parentName: telemetry.inspection?.matchedLocation?.name ?? placeDetailsState.data?.title,
+      });
+      handleSelectLocation(loc);
+    },
+    [
+      handleSelectLocation,
+      placeDetailsState.data?.countryCode,
+      placeDetailsState.data?.title,
+      telemetry.inspection?.matchedLocation?.country,
+      telemetry.inspection?.matchedLocation?.countryCode,
+      telemetry.inspection?.matchedLocation?.name,
+      telemetry.inspection?.matchedLocation?.region,
+    ],
+  );
 
   const handleSelectSatellite = useCallback((noradId: number, follow = false) => {
     setActivePreset(null);
     setLayers((prev) => (prev.satellites ? prev : { ...prev, satellites: true }));
-    if (window.innerWidth <= 640) setDrawerOpen(false);
     engineRef.current?.selectSatellite(noradId, follow);
   }, []);
 
@@ -307,9 +464,18 @@ export function App() {
       }
       return prev;
     });
-    if (window.innerWidth <= 640) setDrawerOpen(false);
     engineRef.current?.selectPlanetaryEvent(selection, true);
   }, []);
+
+  const handleHome = useCallback(() => {
+    setOverlay('none');
+    setSearchOpen(false);
+    if (window.location.hash) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    engineRef.current?.clearSelection();
+    handleSelectPreset('orbital');
+  }, [handleSelectPreset]);
 
   const handleToggleMeasure = useCallback(() => {
     if (hasMeasurement) {
@@ -398,22 +564,23 @@ export function App() {
       </div>
 
       <div
-        className={`hud-layer${zenMode ? ' is-zen' : ''}`}
-        aria-hidden={hudDisabled}
-        inert={hudDisabled}
+        className={`hud-layer${zenMode ? ' is-zen' : ''}${telemetry.isMeasuring ? ' is-measuring' : ''}`}
+        aria-hidden={hudInert}
+        inert={hudInert}
       >
         <TopBar
-          simulationDateMs={telemetry.simulationDateMs}
-          subsolarLat={telemetry.subsolarLat}
-          subsolarLon={telemetry.subsolarLon}
           activePreset={activePreset}
-          drawerOpen={drawerOpen}
+          overlay={overlay}
           hasMeasurement={hasMeasurement}
-          disabled={hudDisabled}
+          searchOpen={searchOpen}
+          disabled={hudInert}
+          onSearchOpenChange={handleSearchOpenChange}
+          onToggleOverlay={handleToggleOverlay}
+          onCloseOverlay={() => closeOverlay(false)}
+          onHome={handleHome}
           onSelectPreset={handleSelectPreset}
           onSelectLocation={handleSelectLocation}
           onSelectSatellite={(id) => handleSelectSatellite(id, false)}
-          onToggleDrawer={() => setDrawerOpen((o) => !o)}
           onToggleMeasure={handleToggleMeasure}
           onShareView={handleShareView}
           onCaptureSnapshot={handleCaptureSnapshot}
@@ -427,57 +594,84 @@ export function App() {
             onUpdateLayers={handleUpdateLayers}
             onSelectSatellite={handleSelectSatellite}
             onSelectEvent={handleSelectEvent}
+            onClose={() => closeOverlay(true)}
           />
         )}
 
-        <InspectorCard
-          inspection={telemetry.inspection}
-          selectedSatellite={selectedSatellite}
-          selectedEvent={telemetry.selectedEvent}
-          measurement={telemetry.measurement}
-          isMeasuring={telemetry.isMeasuring}
-          isFollowingSatellite={
-            selectedSatellite !== null && telemetry.followingSatelliteId === selectedSatellite.noradId
-          }
-          weather={activeWeather}
-          weatherLoading={activeWeatherLoading}
-          weatherUnit={weatherUnit}
-          onToggleWeatherUnit={() => setWeatherUnit((u) => (u === 'C' ? 'F' : 'C'))}
-          onStartMeasureFrom={handleStartMeasureFrom}
-          onClearMeasurement={() => engineRef.current?.clearMeasurement()}
-          onRestartMeasurement={() => engineRef.current?.startMeasurement()}
-          onClose={() => engineRef.current?.clearSelection()}
-          onZoomCloser={() => engineRef.current?.zoomCloserToInspection()}
-          onToggleFollowSatellite={(id) => engineRef.current?.toggleFollowSatellite(id)}
-        />
+        {showInspector && (
+          <InspectorCard
+            inspection={telemetry.inspection}
+            selectedSatellite={selectedSatellite}
+            selectedEvent={telemetry.selectedEvent}
+            measurement={telemetry.measurement}
+            isMeasuring={telemetry.isMeasuring}
+            isFollowingSatellite={
+              selectedSatellite !== null && telemetry.followingSatelliteId === selectedSatellite.noradId
+            }
+            weather={activeWeather}
+            weatherLoading={activeWeatherLoading}
+            weatherUnit={weatherUnit}
+            onToggleWeatherUnit={() => setWeatherUnit((u) => (u === 'C' ? 'F' : 'C'))}
+            onStartMeasureFrom={handleStartMeasureFrom}
+            onClearMeasurement={() => engineRef.current?.clearMeasurement()}
+            onRestartMeasurement={() => engineRef.current?.startMeasurement()}
+            onClose={() => engineRef.current?.clearSelection()}
+            onZoomCloser={() => engineRef.current?.zoomCloserToInspection()}
+            onToggleFollowSatellite={(id) => engineRef.current?.toggleFollowSatellite(id)}
+            placeSelectionKey={placeDetailsState.key}
+            placeDetails={placeDetailsState.data}
+            placeDetailsLoading={placeDetailsState.loading}
+            simulationDateMs={telemetry.simulationDateMs}
+            onOpenLightbox={handleOpenLightbox}
+            onSelectNearbyPlace={handleSelectNearbyPlace}
+          />
+        )}
+
+        {telemetry.isMeasuring && (
+          <div id="measure-banner" className="measure-banner glass-panel hud-interactive" role="status">
+            <span className="measure-banner-dot" aria-hidden="true" />
+            <span className="measure-banner-text">
+              <strong>Measure</strong>
+              <span>
+                {telemetry.measurement ? 'Click a second point' : 'Click Earth to drop point A'}
+              </span>
+            </span>
+            <button
+              id="measure-banner-cancel-btn"
+              type="button"
+              className="measure-banner-cancel"
+              onClick={() => engineRef.current?.clearMeasurement()}
+            >
+              Cancel <kbd className="mono">Esc</kbd>
+            </button>
+          </div>
+        )}
 
         <TimeDeck
           simulationDateMs={telemetry.simulationDateMs}
           isLiveUtc={telemetry.isLiveUtc}
           isPlaying={telemetry.isPlaying}
           timeScale={telemetry.timeScale}
+          subsolarLat={telemetry.subsolarLat}
+          subsolarLon={telemetry.subsolarLon}
+          expanded={overlay === 'time'}
+          onToggleExpanded={() => handleToggleOverlay('time')}
           onSetLiveUtc={() => engineRef.current?.setLiveUtc()}
           onTogglePlay={() => engineRef.current?.setPlaying(!telemetry.isPlaying)}
           onSetTimeScale={(scale) => engineRef.current?.setTimeScale(scale)}
           onScrubDateMs={(ms) => engineRef.current?.setSimulationDate(ms)}
         />
-
-        <div className="altitude-chip glass-panel mono" aria-live="off">
-          {telemetry.isMeasuring ? (
-            <>
-              <span className="measure-hint-accent">MEASURE MODE</span>
-              <span>·</span>
-              <span>Click Earth to drop point · Esc cancels</span>
-            </>
-          ) : (
-            <>
-              <span>ALT {telemetry.cameraAltitudeKm.toLocaleString()} km</span>
-              <span>·</span>
-              <span>Click to inspect · Shift+Click to measure</span>
-            </>
-          )}
-        </div>
       </div>
+
+      {lightbox && (
+        <PhotoLightbox
+          photos={lightbox.photos}
+          initialIndex={lightbox.index}
+          placeTitle={lightbox.placeTitle}
+          openerElement={lightbox.openerEl}
+          onClose={handleCloseLightbox}
+        />
+      )}
     </main>
   );
 }

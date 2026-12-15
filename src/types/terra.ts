@@ -1,16 +1,121 @@
-export type LocationCategory = 'city' | 'landmark' | 'spaceport' | 'natural';
+export type LocationCategory = 'city' | 'landmark' | 'spaceport' | 'natural' | 'region' | 'country';
 
 export interface GeoLocation {
   id: string;
   name: string;
   country: string;
+  /** ISO-3166-1 alpha-2 uppercase, e.g. 'JP', 'PE'. */
+  countryCode?: string;
   region: string;
+  /** State / prefecture / province. */
+  admin1?: string;
   category: LocationCategory;
   lat: number;
   lon: number;
-  elevationM: number;
+  /** Null-safe; EarthEngine falls back to the GEBCO-sampled elevation. */
+  elevationM: number | null;
   summary: string;
   cameraDistance?: number;
+  /** Canonical en.wikipedia title. */
+  wikiTitle?: string;
+  /** Optional Wikidata QID, e.g. 'Q1490'. */
+  wikidataId?: string;
+  /** Allowlisted https://upload.wikimedia.org thumbnail at a Wikimedia standard width step. */
+  thumbnailUrl?: string;
+  population?: number;
+  /** IANA timezone, e.g. 'Asia/Tokyo'. */
+  timezone?: string;
+  aliases?: string[];
+  highlights?: string[];
+  source?: 'curated' | 'remote' | 'coordinates';
+}
+
+export interface PlacePhoto {
+  /** 500px Wikimedia standard-step URL. */
+  thumbUrl: string;
+  /** 1280px (or 960/500px) Wikimedia standard-step URL. */
+  fullUrl: string;
+  caption?: string;
+  /** Commons file title, e.g. 'File:Tokyo_Tower.jpg'. */
+  title?: string;
+  /** https://commons.wikimedia.org/wiki/File:... */
+  commonsUrl?: string;
+}
+
+export interface NearbyPlace {
+  title: string;
+  description?: string;
+  lat: number;
+  lon: number;
+  distanceKm: number;
+  thumbnailUrl?: string;
+  wikiTitle: string;
+  countryCode?: string;
+}
+
+export interface PlaceQuickFacts {
+  population?: number;
+  elevationM?: number;
+  areaKm2?: number;
+  heightM?: number;
+  /** Regex-extracted year, e.g. '1450', '447 BCE'. */
+  inceptionYear?: string;
+  isUnescoHeritage?: boolean;
+  /** Strictly https: validated. */
+  officialWebsite?: string;
+}
+
+export interface PlaceDetails {
+  title: string;
+  subtitle?: string;
+  extract?: string;
+  heroImageUrl?: string;
+  thumbnailUrl?: string;
+  /** Max 6 filtered photos (no SVGs/maps/flags/logos). */
+  photos: PlacePhoto[];
+  /** Max 5 nearby clickable landmarks. */
+  nearby: NearbyPlace[];
+  facts?: PlaceQuickFacts;
+  countryCode?: string;
+  /** Strictly https://en.wikipedia.org/... */
+  wikipediaUrl?: string;
+  wikiTitle?: string;
+  wikidataId?: string;
+  resolvedLat?: number;
+  resolvedLon?: number;
+  source: 'wikipedia' | 'curated';
+}
+
+export interface DailyWeatherDay {
+  /** YYYY-MM-DD (location-local date). */
+  date: string;
+  weatherCode: number;
+  condition: string;
+  tempMaxC: number;
+  tempMinC: number;
+  uvIndexMax: number | null;
+  precipProbMax: number | null;
+}
+
+export interface SolarRiseSetInfo {
+  sunriseUtcMs: number | null;
+  sunsetUtcMs: number | null;
+  daylightMinutes: number | null;
+  solarNoonAltDeg: number;
+  polarState: 'normal' | 'polar-day' | 'polar-night';
+}
+
+export interface CountryProfile {
+  /** ISO-3166-1 alpha-2 uppercase. */
+  code: string;
+  name: string;
+  capital?: string;
+  region: string;
+  subregion?: string;
+  population?: number;
+  areaKm2?: number;
+  currency?: string;
+  languages?: string[];
 }
 
 export type DaylightPhase =
@@ -117,6 +222,34 @@ export interface SurfaceWeather {
   windDirectionDeg: number;
   windCompass: string;
   observedTimeUtc: string;
+  // Backward-compatible optional extensions (timezone=auto + 3-day daily outlook)
+  /** IANA timezone resolved by Open-Meteo, e.g. 'Asia/Tokyo'. */
+  timezone?: string | null;
+  timezoneAbbreviation?: string | null;
+  utcOffsetSeconds?: number | null;
+  isDay?: boolean | null;
+  /** Today's high/low (location-local day). */
+  dailyHighC?: number | null;
+  dailyLowC?: number | null;
+  /** Location-local wall-clock ISO without offset, e.g. '2026-12-14T06:41'. */
+  sunriseLocal?: string | null;
+  sunsetLocal?: string | null;
+  dailyForecast?: DailyWeatherDay[];
+}
+
+/** `GET /api/place-search?q=` 200 body. */
+export interface PlaceSearchResponse {
+  query: string;
+  results: GeoLocation[];
+  fetchedAtIso: string;
+  partial?: boolean;
+}
+
+/** `GET /api/place-details?...` 200 body. `details: null` = nothing notable nearby. */
+export interface PlaceDetailsResponse {
+  details: PlaceDetails | null;
+  fetchedAtIso: string;
+  partial?: boolean;
 }
 
 export interface MeasurementEndpoint {

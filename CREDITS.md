@@ -22,3 +22,12 @@ TERRA uses authentic scientific imagery, elevation models, star catalogs, and or
 - **Solar & Lunar Positions, Sidereal Time**: [`astronomy-engine`](https://github.com/cosinekitty/astronomy) (MIT License)
 - **Satellite Orbit Propagation (SGP4/SDP4)**: [`satellite.js`](https://github.com/shashwatak/satellite-js) (MIT License)
 - **Live NORAD Two-Line Element (TLE) Sets**: CelesTrak / [TLE API (`tle.ivanstanojevic.me`)](https://tle.ivanstanojevic.me/)
+
+## Place Search, Details, Photos & Country Data (zero API keys)
+- **Global Place Search (Geocoding)**: [Open-Meteo Geocoding API](https://open-meteo.com/en/docs/geocoding-api) (CC BY 4.0), based on [GeoNames](https://www.geonames.org/) (CC BY 4.0)
+- **Place Summaries, Nearby Landmarks & Article Search**: [Wikipedia](https://en.wikipedia.org/) via the [Wikimedia REST API](https://en.wikipedia.org/api/rest_v1/) (`page/summary`, `page/media-list`) and the [MediaWiki Action API](https://www.mediawiki.org/wiki/API:Main_page) (`generator=search`, `geosearch`) — text licensed [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); every place card links back to its source article
+- **Place Photos**: [Wikimedia Commons](https://commons.wikimedia.org/) contributors — each photo is individually licensed (mostly CC BY / CC BY-SA / public domain); the gallery and lightbox link every image to its Commons file page for author and license details
+- **Structured Quick Facts (population, area, height, inception, UNESCO status, website)**: [Wikidata](https://www.wikidata.org/) `wbgetentities` (CC0 1.0 Public Domain)
+- **Country Flags**: [Flagpedia / FlagCDN](https://flagcdn.com/) (public domain flag artwork)
+- **Bundled ISO-3166-1 Country Profiles (`src/data/countries.ts`)**: names, capitals, regions, areas, currencies and languages from [mledoze/countries](https://github.com/mledoze/countries) (ODbL 1.0); population from World Bank WDI `SP.POP.TOTL` (CC BY 4.0)
+- **Live Weather Outlook, Sunrise/Sunset & Local Timezone**: [Open-Meteo Weather Forecast API](https://open-meteo.com/) (CC BY 4.0)

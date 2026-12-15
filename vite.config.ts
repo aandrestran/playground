@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import { GET as getSpaceWeather } from './api/space-weather.ts';
 import { GET as getPlanetaryEvents } from './api/planetary-events.ts';
 import { GET as getWeather } from './api/weather.ts';
+import { GET as getPlaceSearch } from './api/place-search.ts';
+import { GET as getPlaceDetails } from './api/place-details.ts';
 
 const DEFAULT_LOCAL_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
@@ -78,6 +80,10 @@ function terraLocalApiPlugin(): Plugin {
       routeHandler = (request) => getPlanetaryEvents(request);
     } else if (pathname === '/api/weather') {
       routeHandler = (request) => getWeather(request);
+    } else if (pathname === '/api/place-search') {
+      routeHandler = (request) => getPlaceSearch(request);
+    } else if (pathname === '/api/place-details') {
+      routeHandler = (request) => getPlaceDetails(request);
     } else {
       next();
       return;

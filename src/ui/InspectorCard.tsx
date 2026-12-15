@@ -1,14 +1,21 @@
+import type { ReactNode } from 'react';
+import { getCountryByCode } from '@/data/countries';
 import { formatCoordDD } from '@/engine/math/geo';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
+import '@/styles/place.css';
 import type {
   MeasurementEndpoint,
   MeasurementTelemetry,
   NaturalEventCategory,
+  NearbyPlace,
+  PlaceDetails,
+  PlacePhoto,
   PlanetaryEventSelection,
   SatelliteTelemetry,
   SurfaceInspection,
   SurfaceWeather,
 } from '@/types/terra';
+import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
 
 interface InspectorCardProps {
   inspection: SurfaceInspection | null;
@@ -27,6 +34,17 @@ interface InspectorCardProps {
   onClose: () => void;
   onZoomCloser: () => void;
   onToggleFollowSatellite: (noradId: number) => void;
+  /** Keyed place details state for the active surface inspection. */
+  placeSelectionKey?: string | null;
+  placeDetails?: PlaceDetails | null;
+  placeDetailsLoading?: boolean;
+  simulationDateMs?: number;
+  onOpenLightbox?: (photos: PlacePhoto[], index: number, openerEl: HTMLElement | null) => void;
+  onSelectNearbyPlace?: (place: NearbyPlace) => void;
+  /**
+   * Optional custom section rendered in the surface inspector if supplied by caller.
+   */
+  placeBody?: ReactNode;
 }
 
 const NATURAL_CATEGORY_LABEL: Record<NaturalEventCategory, string> = {
@@ -93,6 +111,13 @@ export function InspectorCard({
   onClose,
   onZoomCloser,
   onToggleFollowSatellite,
+  placeSelectionKey = null,
+  placeDetails = null,
+  placeDetailsLoading = false,
+  simulationDateMs,
+  onOpenLightbox,
+  onSelectNearbyPlace,
+  placeBody,
 }: InspectorCardProps) {
   // 1. 3D Great-Circle Measurement Telemetry Card
   if (measurement || isMeasuring) {
@@ -440,46 +465,55 @@ export function InspectorCard({
     );
   }
 
-  // 4. Surface Coordinate + Live Weather Card
+  // 4. Surface Coordinate + Rich Place Details & Live Weather Card
   if (!inspection) return null;
 
   const title = inspection.matchedLocation
     ? inspection.matchedLocation.name
-    : inspection.isOcean
-      ? 'Open Ocean Surface'
-      : 'Terrestrial Surface';
+    : placeDetails?.title
+      ? placeDetails.title
+      : inspection.isOcean
+        ? 'Open Ocean Surface'
+        : 'Terrestrial Surface';
+
+  const resolvedCountry =
+    inspection.matchedLocation?.country ||
+    getCountryByCode(inspection.matchedLocation?.countryCode ?? placeDetails?.countryCode)?.name ||
+    '';
 
   const kicker = inspection.matchedLocation
-    ? `${inspection.matchedLocation.country} · ${inspection.matchedLocation.category}`
-    : inspection.daylightPhase;
+    ? inspection.matchedLocation.source === 'coordinates'
+      ? [inspection.isOcean ? 'Open Ocean' : 'Coordinates', inspection.daylightPhase]
+          .filter(Boolean)
+          .join(' · ')
+      : [resolvedCountry || inspection.matchedLocation.region, inspection.matchedLocation.category]
+          .filter(Boolean)
+          .join(' · ')
+    : placeDetails
+      ? [resolvedCountry, inspection.daylightPhase].filter(Boolean).join(' · ')
+      : inspection.daylightPhase;
 
-  const elevFormatted =
-    inspection.elevationM !== null
-      ? `${inspection.elevationM >= 0 ? '+' : ''}${inspection.elevationM.toLocaleString()} m`
-      : '—';
-
-  const displayTemp = weather
-    ? weatherUnit === 'C'
-      ? `${weather.temperatureC.toFixed(1)}°C`
-      : `${((weather.temperatureC * 9) / 5 + 32).toFixed(1)}°F`
-    : null;
-
-  const displayFeels = weather
-    ? weatherUnit === 'C'
-      ? `${Math.round(weather.apparentTempC)}°C`
-      : `${Math.round((weather.apparentTempC * 9) / 5 + 32)}°F`
-    : null;
-
-  const displayWind = weather
-    ? weatherUnit === 'C'
-      ? `${Math.round(weather.windSpeedKmh)} km/h ${weather.windCompass}`
-      : `${Math.round(weather.windSpeedKmh * 0.621371)} mph ${weather.windCompass}`
-    : null;
+  const handleStartMeasure = () => {
+    onStartMeasureFrom({
+      lat: inspection.lat,
+      lon: inspection.lon,
+      label:
+        inspection.matchedLocation?.name ??
+        placeDetails?.title ??
+        (inspection.nearestLocation.distanceKm <= 65
+          ? inspection.nearestLocation.location.name
+          : undefined),
+    });
+  };
 
   return (
-    <section id="inspector-card" className="inspector-card glass-panel hud-interactive" aria-label="Surface coordinate inspector">
+    <section
+      id="inspector-card"
+      className="inspector-card is-place-inspector glass-panel hud-interactive"
+      aria-label="Surface coordinate inspector"
+    >
       <div className="inspector-head">
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div className="inspector-kicker mono">{kicker}</div>
           <h2 className="inspector-title">{title}</h2>
         </div>
@@ -494,118 +528,24 @@ export function InspectorCard({
         </button>
       </div>
 
-      {inspection.matchedLocation && (
-        <p className="inspector-sub" style={{ margin: 0 }}>
-          {inspection.matchedLocation.summary}
-        </p>
-      )}
+      {placeBody && <div className="inspector-place-body">{placeBody}</div>}
 
-      <div className="metric-grid">
-        <div className="metric-cell">
-          <span className="metric-label">Coordinates</span>
-          <span className="metric-value mono">
-            {formatCoordDD(inspection.lat, 'N', 'S', 2)}, {formatCoordDD(inspection.lon, 'E', 'W', 2)}
-          </span>
-        </div>
-        <div className="metric-cell">
-          <span className="metric-label">{inspection.isOcean ? 'Bathymetry' : 'Elevation'}</span>
-          <span className="metric-value mono">{elevFormatted}</span>
-        </div>
-        <div className="metric-cell">
-          <span className="metric-label">Solar Elevation</span>
-          <span className="metric-value mono">
-            {inspection.solarAltitudeDeg >= 0 ? '+' : ''}
-            {inspection.solarAltitudeDeg.toFixed(1)}° · {inspection.daylightPhase}
-          </span>
-        </div>
-        <div className="metric-cell">
-          <span className="metric-label">Local Solar Time</span>
-          <span className="metric-value mono">{inspection.localSolarTime}</span>
-        </div>
-      </div>
-
-      <div id="weather-strip" className="weather-strip">
-        <div className="weather-head">
-          <span className="metric-label">Live Surface Weather</span>
-          <button
-            id="weather-unit-toggle"
-            type="button"
-            className="unit-toggle mono"
-            onClick={onToggleWeatherUnit}
-            aria-label={`Switch temperature and wind units to ${weatherUnit === 'C' ? 'Fahrenheit and mph' : 'Celsius and km/h'}`}
-            aria-pressed={weatherUnit === 'F'}
-            title="Switch between Celsius/km·h and Fahrenheit/mph"
-          >
-            <span className={weatherUnit === 'C' ? 'is-active' : ''} aria-hidden="true">°C</span>
-            <span aria-hidden="true">|</span>
-            <span className={weatherUnit === 'F' ? 'is-active' : ''} aria-hidden="true">°F</span>
-          </button>
-        </div>
-
-        {weatherLoading && !weather ? (
-          <div className="weather-loading mono">Syncing Open-Meteo telemetry…</div>
-        ) : weather ? (
-          <>
-            <div className="weather-primary">
-              <span id="weather-temp" className="weather-temp mono">
-                {displayTemp}
-              </span>
-              <span className="weather-cond">{weather.conditionLabel}</span>
-              <span className="weather-feels mono">Feels {displayFeels}</span>
-            </div>
-            <div className="weather-meta mono">
-              <span>Wind {displayWind}</span>
-              <span>·</span>
-              <span>Clouds {Math.round(weather.cloudCoverPct)}%</span>
-              <span>·</span>
-              <span>{Math.round(weather.pressureHpa)} hPa</span>
-            </div>
-          </>
-        ) : (
-          <div className="weather-loading mono">Live weather unavailable for this point</div>
-        )}
-      </div>
-
-      {Math.abs(inspection.lat) >= 40 && inspection.auroraProbPct !== null && (
-        <div className="inspector-sub mono">
-          NOAA OVATION Aurora Chance: {inspection.auroraProbPct}%
-        </div>
-      )}
-
-      {!inspection.matchedLocation && (
-        <div className="inspector-sub mono">
-          Nearest: {inspection.nearestLocation.location.name} (
-          {Math.round(inspection.nearestLocation.distanceKm).toLocaleString()} km) · {inspection.latDMS},{' '}
-          {inspection.lonDMS}
-        </div>
-      )}
-
-      <div className="inspector-actions">
-        <button id="inspector-zoom-btn" type="button" className="action-btn is-primary" onClick={onZoomCloser}>
-          Fly Closer
-        </button>
-        <button
-          id="inspector-measure-btn"
-          type="button"
-          className="action-btn"
-          onClick={() =>
-            onStartMeasureFrom({
-              lat: inspection.lat,
-              lon: inspection.lon,
-              label:
-                inspection.matchedLocation?.name ??
-                (inspection.nearestLocation.distanceKm <= 65
-                  ? inspection.nearestLocation.location.name
-                  : undefined),
-            })
-          }
-        >
-          Measure
-        </button>
-        <button id="inspector-clear-btn" type="button" className="action-btn" onClick={onClose}>
-          Clear
-        </button>
-      </div>
+      <PlaceDetailsPanel
+        key={placeSelectionKey ?? 'surface'}
+        inspection={inspection}
+        details={placeDetails}
+        detailsLoading={placeDetailsLoading}
+        weather={weather}
+        weatherLoading={weatherLoading}
+        weatherUnit={weatherUnit}
+        simulationDateMs={simulationDateMs ?? Date.now()}
+        onToggleWeatherUnit={onToggleWeatherUnit}
+        onZoomCloser={onZoomCloser}
+        onStartMeasure={handleStartMeasure}
+        onClear={onClose}
+        onOpenLightbox={onOpenLightbox ?? (() => {})}
+        onSelectNearbyPlace={onSelectNearbyPlace ?? (() => {})}
+      />
     </section>
   );
 }

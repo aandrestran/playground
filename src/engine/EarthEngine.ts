@@ -970,7 +970,7 @@ export class EarthEngine {
       lon,
       latDMS: formatCoordDMS(lat, 'N', 'S'),
       lonDMS: formatCoordDMS(lon, 'E', 'W'),
-      elevationM: matchedLocation ? matchedLocation.elevationM : sampled.elevationM,
+      elevationM: matchedLocation?.elevationM ?? sampled.elevationM,
       // Always trust the specular water mask so below-sea-level land basins (e.g. Dead Sea) stay Land
       isOcean: sampled.isOcean,
       solarAltitudeDeg: solar.altitudeDeg,

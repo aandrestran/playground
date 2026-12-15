@@ -1,0 +1,406 @@
+import { describe, expect, it } from 'vitest';
+import { getAntipode } from '@/engine/AstronomySystem';
+import type { GeoLocation, NearbyPlace, PlaceDetails, SurfaceInspection } from '@/types/terra';
+import {
+  buildHeroCandidates,
+  buildPlacePhotos,
+  convertTempC,
+  filterVisibleGalleryThumbs,
+  formatAntipodeCoords,
+  formatAreaKm2,
+  formatCompactNumber,
+  formatDaylightDuration,
+  formatDistanceKm,
+  formatElevationM,
+  formatForecastDayLabel,
+  formatHeightM,
+  formatInstantInZone,
+  formatLocalIsoTime,
+  formatLocalWallClock,
+  formatTemp,
+  formatUtcOffsetLabel,
+  formatWind,
+  getHeroFallbackTheme,
+  nearbyPlaceToGeoLocation,
+  sanitizeCommonsUrl,
+  sanitizeOfficialWebsite,
+  selectActiveHeroCandidate,
+  shouldClampSummary,
+} from '@/ui/place/placeFormatters';
+import {
+  buildPlaceDetailsRequest,
+  getPlaceSelectionKey,
+} from '@/ui/place/usePlaceDetails';
+
+const SAMPLE_HERO =
+  'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Tokyo_Skyline.jpg/1280px-Tokyo_Skyline.jpg';
+const SAMPLE_THUMB_1 =
+  'https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Tokyo_Skyline.jpg/500px-Tokyo_Skyline.jpg';
+const SAMPLE_FULL_2 =
+  'https://upload.wikimedia.org/wikipedia/commons/thumb/b/b2/Shibuya.jpg/1280px-Shibuya.jpg';
+const SAMPLE_THUMB_2 =
+  'https://upload.wikimedia.org/wikipedia/commons/thumb/b/b2/Shibuya.jpg/500px-Shibuya.jpg';
+
+const SAMPLE_TOKYO: GeoLocation = {
+  id: 'tokyo',
+  name: 'Tokyo',
+  country: 'Japan',
+  countryCode: 'JP',
+  region: 'Asia',
+  category: 'city',
+  lat: 35.6762,
+  lon: 139.6503,
+  elevationM: 40,
+  summary: 'Kanto Plain megacity beside Tokyo Bay and Mount Fuji.',
+  wikiTitle: 'Tokyo',
+  timezone: 'Asia/Tokyo',
+  population: 14_000_000,
+};
+
+function makeInspection(overrides: Partial<SurfaceInspection> = {}): SurfaceInspection {
+  return {
+    lat: 35.6762,
+    lon: 139.6503,
+    latDMS: `35°40'34" N`,
+    lonDMS: `139°39'01" E`,
+    elevationM: 40,
+    isOcean: false,
+    solarAltitudeDeg: 28.5,
+    solarAzimuthDeg: 170,
+    localSolarTime: '11:45 LST',
+    daylightPhase: 'Daylight',
+    nearestLocation: { location: SAMPLE_TOKYO, distanceKm: 0 },
+    matchedLocation: SAMPLE_TOKYO,
+    auroraProbPct: null,
+    ...overrides,
+  };
+}
+
+describe('number, area, elevation, distance & duration formatters', () => {
+  it('formats compact populations across magnitudes and rejects invalid inputs', () => {
+    expect(formatCompactNumber(1_408_975_000)).toBe('1.41B');
+    expect(formatCompactNumber(124_000_000)).toBe('124M');
+    expect(formatCompactNumber(14_200_000)).toBe('14.2M');
+    expect(formatCompactNumber(8_260_000)).toBe('8.26M');
+    expect(formatCompactNumber(455_000)).toBe('455K');
+    expect(formatCompactNumber(12_400)).toBe('12.4K');
+    expect(formatCompactNumber(3_210)).toBe('3,210');
+    expect(formatCompactNumber(0)).toBe('0');
+    expect(formatCompactNumber(-5)).toBeNull();
+    expect(formatCompactNumber(Number.NaN)).toBeNull();
+    expect(formatCompactNumber(undefined)).toBeNull();
+  });
+
+  it('formats areas, elevations, heights and distances cleanly', () => {
+    expect(formatAreaKm2(377_930)).toBe('377,930 km²');
+    expect(formatAreaKm2(42.5)).toBe('42.5 km²');
+    expect(formatAreaKm2(2.345)).toBe('2.35 km²');
+    expect(formatAreaKm2(0)).toBeNull();
+
+    expect(formatElevationM(8849)).toBe('+8,849 m');
+    expect(formatElevationM(0)).toBe('0 m');
+    expect(formatElevationM(-10984)).toBe('-10,984 m');
+    expect(formatElevationM(null)).toBe('—');
+
+    expect(formatHeightM(330)).toBe('330 m');
+    expect(formatHeightM(828.5)).toBe('828.5 m');
+    expect(formatHeightM(0)).toBeNull();
+
+    expect(formatDistanceKm(0.04)).toBe('<0.1 km');
+    expect(formatDistanceKm(2.36)).toBe('2.4 km');
+    expect(formatDistanceKm(18.7)).toBe('19 km');
+    expect(formatDistanceKm(-1)).toBe('—');
+  });
+
+  it('formats daylight duration and polar states verbatim', () => {
+    expect(formatDaylightDuration(588, 'normal')).toBe('9h 48m');
+    expect(formatDaylightDuration(65, 'normal')).toBe('1h 05m');
+    expect(formatDaylightDuration(1440, 'polar-day')).toBe('Polar Day · 24h');
+    expect(formatDaylightDuration(0, 'polar-night')).toBe('Polar Night · 0h');
+    expect(formatDaylightDuration(null, 'normal')).toBe('—');
+  });
+
+  it('formats antipode coordinates from AstronomySystem.getAntipode', () => {
+    const anti = getAntipode(35.68, 139.65);
+    expect(formatAntipodeCoords(anti)).toBe('35.68° S, 40.35° W');
+    expect(formatAntipodeCoords(null)).toBe('—');
+  });
+});
+
+describe('local wall-clock time & ephemeris time formatters', () => {
+  it('formats live wall-clock time in IANA timezones with h23 (00:xx at midnight, never 24:xx)', () => {
+    // 2026-12-15T15:05:00Z = 2026-12-16 00:05 in Asia/Tokyo (UTC+9)
+    const utcMs = Date.UTC(2026, 11, 15, 15, 5, 0);
+    const formatted = formatLocalWallClock(utcMs, 'Asia/Tokyo', 139.65, '00:20 LST');
+    expect(formatted.isEstimated).toBe(false);
+    expect(formatted.timeText).toBe('00:05');
+    expect(formatted.dateText).toContain('Dec 16');
+    expect(formatted.zoneLabel.length).toBeGreaterThan(0);
+  });
+
+  it('falls back gracefully to solar local time + estimated UTC offset when timezone is missing or invalid', () => {
+    const utcMs = Date.UTC(2026, 11, 15, 12, 0, 0);
+    const missing = formatLocalWallClock(utcMs, null, -74.0, '07:04 LST');
+    expect(missing.isEstimated).toBe(true);
+    expect(missing.timeText).toBe('07:04 LST');
+    expect(missing.zoneLabel).toBe('Est. UTC-5');
+
+    const invalid = formatLocalWallClock(utcMs, 'Mars/Olympus_Mons', 139.65, '21:15 LST', 19800);
+    expect(invalid.isEstimated).toBe(true);
+    expect(invalid.zoneLabel).toBe('Est. UTC+5:30');
+  });
+
+  it('formats UTC offset labels including zero and half-hour offsets', () => {
+    expect(formatUtcOffsetLabel(0)).toBe('UTC');
+    expect(formatUtcOffsetLabel(32400)).toBe('UTC+9');
+    expect(formatUtcOffsetLabel(-18000)).toBe('UTC-5');
+    expect(formatUtcOffsetLabel(19800)).toBe('UTC+5:30');
+  });
+
+  it('formats solar instants in place timezone or falls back to UTC', () => {
+    const sunriseMs = Date.UTC(2026, 11, 14, 21, 41, 0); // 06:41 JST
+    expect(formatInstantInZone(sunriseMs, 'Asia/Tokyo')).toBe('06:41');
+    expect(formatInstantInZone(sunriseMs, null)).toBe('21:41 UTC');
+    expect(formatInstantInZone(sunriseMs, 'Invalid/Zone')).toBe('21:41 UTC');
+    expect(formatInstantInZone(null, 'Asia/Tokyo')).toBe('—');
+  });
+});
+
+describe('3-tier resilient hero image selection & orbital fallback themes', () => {
+  it('selects Tier 1 primary hero, falls back to Tier 2 gallery photos on error, and returns null for Tier 3', () => {
+    const details: PlaceDetails = {
+      title: 'Tokyo',
+      heroImageUrl: SAMPLE_HERO,
+      photos: [
+        { thumbUrl: SAMPLE_THUMB_1, fullUrl: SAMPLE_HERO, caption: 'Skyline' },
+        { thumbUrl: SAMPLE_THUMB_2, fullUrl: SAMPLE_FULL_2, caption: 'Shibuya' },
+      ],
+      nearby: [],
+      source: 'wikipedia',
+    };
+
+    const photos = buildPlacePhotos(details);
+    expect(photos).toHaveLength(2);
+
+    const candidates = buildHeroCandidates(details, photos);
+    expect(candidates.map((c) => c.url)).toEqual([
+      SAMPLE_HERO,
+      SAMPLE_THUMB_1,
+      SAMPLE_FULL_2,
+      SAMPLE_THUMB_2,
+    ]);
+
+    // Tier 1: primary hero
+    const tier1 = selectActiveHeroCandidate(candidates, new Set());
+    expect(tier1?.url).toBe(SAMPLE_HERO);
+    expect(tier1?.tier).toBe(1);
+    expect(tier1?.photoIndex).toBe(0);
+
+    // Tier 2: primary hero + thumb failed -> falls back automatically to second gallery photo
+    const tier2 = selectActiveHeroCandidate(
+      candidates,
+      new Set([SAMPLE_HERO, SAMPLE_THUMB_1]),
+    );
+    expect(tier2?.url).toBe(SAMPLE_FULL_2);
+    expect(tier2?.tier).toBe(2);
+    expect(tier2?.photoIndex).toBe(1);
+
+    // Tier 3: all candidates failed -> null activates deterministic orbital gradient banner
+    const tier3 = selectActiveHeroCandidate(
+      candidates,
+      new Set([SAMPLE_HERO, SAMPLE_THUMB_1, SAMPLE_FULL_2, SAMPLE_THUMB_2]),
+    );
+    expect(tier3).toBeNull();
+  });
+
+  it('drops non-allowlisted / insecure image URLs from gallery and hero candidates', () => {
+    const details: PlaceDetails = {
+      title: 'Malicious Test',
+      heroImageUrl: 'https://evil.example.com/tracker.jpg',
+      photos: [
+        {
+          thumbUrl: 'http://upload.wikimedia.org/insecure.jpg',
+          fullUrl: 'javascript:alert(1)',
+        },
+        {
+          thumbUrl: SAMPLE_THUMB_2,
+          fullUrl: SAMPLE_FULL_2,
+          commonsUrl: 'https://commons.wikimedia.org/wiki/File:Shibuya.jpg',
+        },
+      ],
+      nearby: [],
+      source: 'wikipedia',
+    };
+
+    const photos = buildPlacePhotos(details);
+    expect(photos).toHaveLength(1);
+    expect(photos[0].fullUrl).toBe(SAMPLE_FULL_2);
+
+    const candidates = buildHeroCandidates(details, photos);
+    expect(candidates.every((c) => c.url.startsWith('https://upload.wikimedia.org/'))).toBe(true);
+  });
+
+  it('returns empty candidates for open-ocean null details so Tier 3 fallback renders immediately', () => {
+    const photos = buildPlacePhotos(null);
+    expect(photos).toEqual([]);
+    const candidates = buildHeroCandidates(null, photos);
+    expect(selectActiveHeroCandidate(candidates, new Set())).toBeNull();
+  });
+
+  it('maps solar elevation deterministically to daylight / golden / twilight / night themes', () => {
+    expect(getHeroFallbackTheme(32)).toBe('daylight');
+    expect(getHeroFallbackTheme(6)).toBe('daylight');
+    expect(getHeroFallbackTheme(2)).toBe('golden');
+    expect(getHeroFallbackTheme(-0.833)).toBe('golden');
+    expect(getHeroFallbackTheme(-5)).toBe('twilight');
+    expect(getHeroFallbackTheme(-12)).toBe('twilight');
+    expect(getHeroFallbackTheme(-25)).toBe('night');
+    expect(getHeroFallbackTheme(Number.NaN)).toBe('daylight');
+  });
+});
+
+describe('https URL safety sanitizers', () => {
+  it('validates official website URLs strictly as https without credentials', () => {
+    expect(sanitizeOfficialWebsite('https://www.metro.tokyo.lg.jp/')).toBe(
+      'https://www.metro.tokyo.lg.jp/',
+    );
+    expect(sanitizeOfficialWebsite('http://example.com')).toBeUndefined();
+    expect(sanitizeOfficialWebsite('javascript:alert(1)')).toBeUndefined();
+    expect(sanitizeOfficialWebsite('data:text/html,hi')).toBeUndefined();
+    expect(sanitizeOfficialWebsite('https://user:pass@example.com')).toBeUndefined();
+    expect(sanitizeOfficialWebsite('https://localhost/admin')).toBeUndefined();
+  });
+
+  it('validates Wikimedia Commons / Wikipedia attribution links strictly', () => {
+    expect(
+      sanitizeCommonsUrl('https://commons.wikimedia.org/wiki/File:Tokyo_Tower.jpg'),
+    ).toBe('https://commons.wikimedia.org/wiki/File:Tokyo_Tower.jpg');
+    expect(sanitizeCommonsUrl('//commons.wikimedia.org/wiki/File:Fuji.jpg')).toBe(
+      'https://commons.wikimedia.org/wiki/File:Fuji.jpg',
+    );
+    expect(sanitizeCommonsUrl('https://evil.org/wiki/File:Fake.jpg')).toBeUndefined();
+    expect(sanitizeCommonsUrl('https://commons.wikimedia.org/w/index.php')).toBeUndefined();
+    expect(sanitizeCommonsUrl('http://commons.wikimedia.org/wiki/File:A.jpg')).toBeUndefined();
+  });
+});
+
+describe('weather C/F conversion, wind & 3-day forecast helpers', () => {
+  it('converts Celsius to Fahrenheit accurately including 0°C and -40°C', () => {
+    expect(convertTempC(0, 'C')).toBe(0);
+    expect(convertTempC(0, 'F')).toBe(32);
+    expect(convertTempC(100, 'F')).toBe(212);
+    expect(convertTempC(-40, 'F')).toBe(-40);
+
+    expect(formatTemp(12.4, 'C', 1)).toBe('12.4°C');
+    expect(formatTemp(12.4, 'F', 1)).toBe('54.3°F');
+    expect(formatTemp(20, 'C', 0)).toBe('20°C');
+    expect(formatTemp(20, 'F', 0)).toBe('68°F');
+  });
+
+  it('formats wind speed in km/h or mph and extracts local ISO clock times', () => {
+    expect(formatWind(20, 'NW', 'C')).toBe('20 km/h NW');
+    expect(formatWind(20, 'NW', 'F')).toBe('12 mph NW');
+
+    expect(formatLocalIsoTime('2026-12-14T06:41')).toBe('06:41');
+    expect(formatLocalIsoTime('invalid')).toBeNull();
+    expect(formatLocalIsoTime(null)).toBeNull();
+  });
+
+  it('formats forecast day labels deterministically in UTC', () => {
+    expect(formatForecastDayLabel('2026-12-15', 0)).toBe('Today');
+    // 2026-12-16 is Wednesday, 2026-12-17 is Thursday
+    expect(formatForecastDayLabel('2026-12-16', 1)).toBe('Wed');
+    expect(formatForecastDayLabel('2026-12-17', 2)).toBe('Thu');
+  });
+
+  it('detects when Wikipedia summaries should be line-clamped', () => {
+    expect(shouldClampSummary('Short blurb.')).toBe(false);
+    expect(shouldClampSummary('A'.repeat(181))).toBe(true);
+    expect(shouldClampSummary(null)).toBe(false);
+  });
+});
+
+describe('keyed selection stability & nearby place conversion', () => {
+  it('keeps place selection key stable across telemetry ticks and changes on new selection', () => {
+    const tick1 = makeInspection({ solarAltitudeDeg: 28.5, localSolarTime: '11:45 LST' });
+    const tick2 = makeInspection({ solarAltitudeDeg: 28.6, localSolarTime: '11:46 LST' });
+    expect(getPlaceSelectionKey(tick1)).toBe(getPlaceSelectionKey(tick2));
+
+    const oceanClick = makeInspection({ matchedLocation: undefined, lat: 12.345, lon: -145.678, isOcean: true });
+    expect(getPlaceSelectionKey(oceanClick)).toBe('geo:12.35,-145.68');
+    expect(getPlaceSelectionKey(oceanClick)).not.toBe(getPlaceSelectionKey(tick1));
+    expect(getPlaceSelectionKey(null)).toBeNull();
+  });
+
+  it('builds title-mode requests for matched locations and coordinate requests for raw globe clicks', () => {
+    const locReq = buildPlaceDetailsRequest(makeInspection());
+    expect(locReq).toEqual({
+      title: 'Tokyo',
+      lat: 35.6762,
+      lon: 139.6503,
+      cc: 'JP',
+    });
+
+    const clickReq = buildPlaceDetailsRequest(
+      makeInspection({ matchedLocation: undefined, lat: 48.8566, lon: 2.3522 }),
+    );
+    expect(clickReq).toEqual({ lat: 48.86, lon: 2.35 });
+  });
+
+  it('converts a NearbyPlace into a flyable GeoLocation with GEBCO null-safe elevation', () => {
+    const nearby: NearbyPlace = {
+      title: 'Senso-ji',
+      description: 'Ancient Buddhist temple in Asakusa',
+      lat: 35.7148,
+      lon: 139.7967,
+      distanceKm: 5.2,
+      thumbnailUrl: SAMPLE_THUMB_2,
+      wikiTitle: 'Sensō-ji',
+      countryCode: 'JP',
+    };
+    const loc = nearbyPlaceToGeoLocation(nearby, {
+      parentCountry: 'Japan',
+      parentCountryCode: 'JP',
+      parentRegion: 'Asia',
+      parentName: 'Tokyo',
+    });
+    expect(loc.name).toBe('Senso-ji');
+    expect(loc.wikiTitle).toBe('Sensō-ji');
+    expect(loc.elevationM).toBeNull();
+    expect(loc.country).toBe('Japan');
+    expect(loc.countryCode).toBe('JP');
+    expect(loc.thumbnailUrl).toBe(SAMPLE_THUMB_2);
+    expect(loc.source).toBe('remote');
+  });
+
+  it('filters failed gallery thumbnails by thumbUrl so pre-hydration index-0 errors never hide hydrated lead photos', () => {
+    const preHydrationUrl =
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/9/99/Broken_PreHydration.jpg/330px-Broken_PreHydration.jpg';
+    const failedUrls = new Set<string>([preHydrationUrl]);
+
+    // Pre-hydration: single broken fallback thumb at index 0 is hidden
+    const prePhotos = buildPlacePhotos(null, preHydrationUrl);
+    expect(filterVisibleGalleryThumbs(prePhotos, failedUrls)).toEqual([]);
+
+    // Post-hydration: hydrated gallery arrives with fresh lead photo at index 0 -> MUST remain visible
+    const hydratedPhotos = [
+      { thumbUrl: SAMPLE_THUMB_1, fullUrl: SAMPLE_HERO, caption: 'Hydrated lead' },
+      { thumbUrl: SAMPLE_THUMB_2, fullUrl: SAMPLE_FULL_2, caption: 'Second photo' },
+    ];
+    const visible = filterVisibleGalleryThumbs(hydratedPhotos, failedUrls);
+    expect(visible.map((v) => ({ index: v.index, thumbUrl: v.photo.thumbUrl }))).toEqual([
+      { index: 0, thumbUrl: SAMPLE_THUMB_1 },
+      { index: 1, thumbUrl: SAMPLE_THUMB_2 },
+    ]);
+
+    // Failing photo 0's exact URL hides only photo 0 while preserving original lightbox index 1 for photo 1
+    const afterLeadFail = filterVisibleGalleryThumbs(
+      hydratedPhotos,
+      new Set([preHydrationUrl, SAMPLE_THUMB_1]),
+    );
+    expect(afterLeadFail.map((v) => ({ index: v.index, thumbUrl: v.photo.thumbUrl }))).toEqual([
+      { index: 1, thumbUrl: SAMPLE_THUMB_2 },
+    ]);
+  });
+});
+

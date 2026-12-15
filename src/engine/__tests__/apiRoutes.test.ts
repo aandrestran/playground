@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { metric } from '@vercel/functions';
+import { GET as getPlaceDetails } from '../../../api/place-details';
+import { GET as getPlaceSearch } from '../../../api/place-search';
 import { GET as getPlanetaryEvents } from '../../../api/planetary-events';
 import { GET as getSpaceWeather } from '../../../api/space-weather';
 import { GET as getWeather } from '../../../api/weather';
 import { fetchLivePlanetaryEvents } from '@/services/planetaryEventsService';
 import { fetchLiveSpaceWeather } from '@/services/spaceWeatherService';
 import { fetchSurfaceWeather } from '@/services/weatherService';
+
+vi.mock('@vercel/functions', () => ({ metric: vi.fn() }));
 
 describe('Vercel API route handlers & client fallbacks', () => {
   afterEach(() => {
@@ -364,5 +369,321 @@ describe('Vercel API route handlers & client fallbacks', () => {
     expect(clientFetch).toHaveBeenCalledTimes(2);
     expect(recovered?.kp?.kpIndex).toBeCloseTo(4.33, 2);
     expect(recovered?.ovation?.maxProb).toBe(44);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M1: /api/weather upgrade, /api/place-search, /api/place-details
+// ---------------------------------------------------------------------------
+
+type RouteTable = Array<[RegExp, () => Response | Promise<Response>]>;
+
+/** Routes mocked fetch calls by URL pattern; unmatched URLs reject like a network failure. */
+function mockFetchRoutes(table: RouteTable) {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    for (const [pattern, respond] of table) {
+      if (pattern.test(url)) return respond();
+    }
+    throw new TypeError(`unmocked fetch ${url}`);
+  });
+}
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+const GEOCODING_TOKYO = {
+  results: [
+    { id: 1850147, name: 'Tokyo', latitude: 35.6895, longitude: 139.69171, elevation: 44, feature_code: 'PPLC', country_code: 'JP', timezone: 'Asia/Tokyo', population: 9733276, country: 'Japan', admin1: 'Tokyo' },
+    { id: 2085290, name: 'Tokyo', latitude: -8.4, longitude: 147.15, elevation: -9999, feature_code: 'PPL', country_code: 'PG', timezone: 'Pacific/Port_Moresby', country: 'Papua New Guinea', admin1: 'Central Province' },
+  ],
+};
+
+const WIKI_SEARCH_TOKYO = {
+  query: {
+    pages: [
+      { pageid: 30057, title: 'Tokyo', index: 1, coordinates: [{ lat: 35.68972, lon: 139.69222, globe: 'earth', type: 'city', country: 'JP' }], thumbnail: { source: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Shinjuku.jpg/330px-Shinjuku.jpg?utm_source=en.wikipedia.org' }, description: 'Capital of Japan', pageprops: { wikibase_item: 'Q1490' } },
+      { pageid: 1, title: 'Tokyo Tower', index: 2, coordinates: [{ lat: 35.6586, lon: 139.7454, globe: 'earth', type: 'landmark', country: 'JP' }], description: 'Tower in Minato, Tokyo' },
+      { pageid: 2, title: 'Tokyo (disambiguation)', index: 3, pageprops: { disambiguation: '' } },
+      { pageid: 3, title: 'Tokyo crater', index: 4, coordinates: [{ lat: 10, lon: 20, globe: 'mars' }] },
+      { pageid: 4, title: 'Tokyo Story', index: 5, description: '1953 film' },
+    ],
+  },
+};
+
+describe('M1 place & weather API routes', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(metric).mockClear();
+  });
+
+  it('/api/weather adds timezone, is_day, today high/low, sunrise/sunset and a 3-day outlook (UTC via utc_offset_seconds)', async () => {
+    const fetchMock = mockFetchRoutes([
+      [
+        /api\.open-meteo\.com\/v1\/forecast/,
+        () =>
+          json({
+            timezone: 'Asia/Tokyo',
+            timezone_abbreviation: 'GMT+9',
+            utc_offset_seconds: 32400,
+            current: { time: '2026-12-14T09:45', temperature_2m: 8, apparent_temperature: 6, relative_humidity_2m: 50, weather_code: 1, cloud_cover: 10, surface_pressure: 1020, wind_speed_10m: 7, wind_direction_10m: 90, is_day: 1 },
+            daily: {
+              time: ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17'],
+              weather_code: [1, 61, null, 3],
+              temperature_2m_max: [12.1, 10, 9, 8],
+              temperature_2m_min: [3.4, 4, 2, 1],
+              sunrise: ['2026-12-14T06:41', '2026-12-15T06:42', '2026-12-16T06:42', '2026-12-17T06:43'],
+              sunset: ['2026-12-14T16:28', '2026-12-15T16:29', '2026-12-16T16:29', '2026-12-17T16:30'],
+              uv_index_max: [2.5, 1.2, null, 2],
+              precipitation_probability_max: [5, 80, 10, null],
+            },
+          }),
+      ],
+    ]);
+    const res = await getWeather(new Request('https://terra.local/api/weather?lat=35.7&lon=139.7'));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/timezone=auto/);
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/is_day/);
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/forecast_days=3/);
+    // Legacy contract preserved
+    expect(body.temperatureC).toBe(8);
+    expect(body.windSpeedKmh).toBe(7);
+    expect(body.observedTimeUtc).toBe('2026-12-14T00:45:00.000Z');
+    // New optional fields
+    expect(body.timezone).toBe('Asia/Tokyo');
+    expect(body.timezoneAbbreviation).toBe('GMT+9');
+    expect(body.utcOffsetSeconds).toBe(32400);
+    expect(body.isDay).toBe(true);
+    expect(body.dailyHighC).toBe(12.1);
+    expect(body.dailyLowC).toBe(3.4);
+    expect(body.sunriseLocal).toBe('2026-12-14T06:41');
+    expect(body.sunsetLocal).toBe('2026-12-14T16:28');
+    const days = body.dailyForecast as Array<Record<string, unknown>>;
+    // Day 3 lacks a weather code → skipped; capped at 3 days
+    expect(days.map((d) => d.date)).toEqual(['2026-12-14', '2026-12-15', '2026-12-17']);
+    expect(days[1]).toMatchObject({ condition: 'Light Rain', precipProbMax: 80, uvIndexMax: 1.2 });
+    expect(days[2].precipProbMax).toBeNull();
+    expect(metric).toHaveBeenCalledWith('weather.fetch', 1, { outcome: 'success' });
+    expect(metric).toHaveBeenCalledWith('weather.duration_ms', expect.any(Number), { outcome: 'success' });
+  });
+
+  it('/api/place-search validates, 308-canonicalizes, merges Open-Meteo + Wikipedia within 25 km and emits metrics', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    expect((await getPlaceSearch(new Request('https://terra.local/api/place-search?q=a'))).status).toBe(400);
+    expect((await getPlaceSearch(new Request('https://terra.local/api/place-search'))).status).toBe(400);
+    const long = await getPlaceSearch(new Request(`https://terra.local/api/place-search?q=${'x'.repeat(81)}`));
+    expect(long.status).toBe(400);
+    expect(long.headers.get('cache-control')).toBe('no-store');
+
+    const redirect = await getPlaceSearch(new Request('https://terra.local/api/place-search?q=%20%20New%20%20York%20'));
+    expect(redirect.status).toBe(308);
+    expect(redirect.headers.get('location')).toBe('/api/place-search?q=new%20york');
+    expect(redirect.headers.get('cache-control')).toContain('s-maxage=86400');
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+
+    mockFetchRoutes([
+      [/geocoding-api\.open-meteo\.com/, () => json(GEOCODING_TOKYO)],
+      [/en\.wikipedia\.org\/w\/api\.php.*generator=search/, () => json(WIKI_SEARCH_TOKYO)],
+    ]);
+    const res = await getPlaceSearch(new Request('https://terra.local/api/place-search?q=tokyo'));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toContain('s-maxage=3600');
+    const body = (await res.json()) as { query: string; results: Array<Record<string, unknown>>; partial?: boolean };
+    expect(body.query).toBe('tokyo');
+    expect(body.partial).toBeUndefined();
+    const [first] = body.results;
+    // Geocoding Tokyo + Wikipedia Tokyo merged into one enriched entry
+    expect(first).toMatchObject({ name: 'Tokyo', countryCode: 'JP', country: 'Japan', category: 'city', wikiTitle: 'Tokyo', wikidataId: 'Q1490', timezone: 'Asia/Tokyo', population: 9733276, elevationM: 44, region: 'Asia', source: 'remote' });
+    expect(first.thumbnailUrl).toBe('https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b2/Shinjuku.jpg/330px-Shinjuku.jpg');
+    expect(body.results.filter((r) => r.name === 'Tokyo' && r.countryCode === 'JP')).toHaveLength(1);
+    // -9999 coastal sentinel → null; disambiguation / Mars / coordinate-less pages dropped
+    expect(body.results.find((r) => r.countryCode === 'PG')?.elevationM).toBeNull();
+    const names = body.results.map((r) => r.name);
+    expect(names).toContain('Tokyo Tower');
+    expect(names).not.toContain('Tokyo crater');
+    expect(names).not.toContain('Tokyo Story');
+    expect(names.some((n) => String(n).includes('disambiguation'))).toBe(false);
+    expect(metric).toHaveBeenCalledWith('place_search.fetch', 1, { outcome: 'success' });
+    expect(metric).toHaveBeenCalledWith('place_search.duration_ms', expect.any(Number), { outcome: 'success' });
+  });
+
+  it('/api/place-search reports partial when one upstream fails, 502 when both fail, empty when nothing matches', async () => {
+    mockFetchRoutes([
+      [/geocoding-api/, () => new Response('boom', { status: 500 })],
+      [/generator=search/, () => json(WIKI_SEARCH_TOKYO)],
+    ]);
+    const partial = await getPlaceSearch(new Request('https://terra.local/api/place-search?q=tokyo'));
+    const partialBody = (await partial.json()) as { partial?: boolean; results: unknown[] };
+    expect(partialBody.partial).toBe(true);
+    expect(partialBody.results.length).toBeGreaterThan(0);
+    expect(partial.headers.get('cache-control')).toContain('s-maxage=120');
+    expect(metric).toHaveBeenCalledWith('place_search.fetch', 1, { outcome: 'partial' });
+    vi.restoreAllMocks();
+
+    mockFetchRoutes([]);
+    const failed = await getPlaceSearch(new Request('https://terra.local/api/place-search?q=tokyo'));
+    expect(failed.status).toBe(502);
+    expect(failed.headers.get('cache-control')).toBe('no-store');
+    expect(metric).toHaveBeenCalledWith('place_search.fetch', 1, { outcome: 'error' });
+    vi.restoreAllMocks();
+
+    mockFetchRoutes([
+      [/geocoding-api/, () => json({ generationtime_ms: 0.1 })],
+      [/generator=search/, () => json({ batchcomplete: true })],
+    ]);
+    const empty = await getPlaceSearch(new Request('https://terra.local/api/place-search?q=zzqxv'));
+    expect(empty.status).toBe(200);
+    expect(((await empty.json()) as { results: unknown[] }).results).toEqual([]);
+    expect(metric).toHaveBeenCalledWith('place_search.fetch', 1, { outcome: 'empty' });
+  });
+
+  const SUMMARY_EIFFEL = {
+    type: 'standard',
+    title: 'Eiffel Tower',
+    wikibase_item: 'Q243',
+    description: 'Tower in Paris, France',
+    extract: 'The Eiffel Tower is a wrought-iron lattice tower on the Champ de Mars in Paris, France.',
+    coordinates: { lat: 48.85822, lon: 2.2945 },
+    thumbnail: { source: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Tour_Eiffel.jpg/330px-Tour_Eiffel.jpg?utm_source=x', width: 330, height: 500 },
+    originalimage: { source: 'https://upload.wikimedia.org/wikipedia/commons/8/85/Tour_Eiffel.jpg', width: 2000, height: 3000 },
+    content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Eiffel_Tower' } },
+  };
+  const MEDIA_EIFFEL = {
+    items: [
+      { title: 'File:Eiffel_Tower_logo.svg', type: 'image', showInGallery: true, srcset: [{ src: '//thumb.wikimedia.org/wikipedia/en/thumb/b/ba/Eiffel_Tower_logo.svg/120px-Eiffel_Tower_logo.svg.png', scale: '1x' }] },
+      { title: 'File:Tour_Eiffel.jpg', leadImage: true, type: 'image', showInGallery: true, srcset: [{ src: '//thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Tour_Eiffel.jpg/500px-Tour_Eiffel.jpg?utm_source=en.wikipedia.org', scale: '1x' }, { src: '//thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Tour_Eiffel.jpg/1280px-Tour_Eiffel.jpg', scale: '2x' }] },
+      { title: 'File:Paris_location_map.png', type: 'image', srcset: [{ src: '//thumb.wikimedia.org/wikipedia/commons/thumb/a/aa/Paris_location_map.png/500px-Paris_location_map.png', scale: '1x' }] },
+      { title: 'File:Eiffel_night.jpg', type: 'image', caption: { text: 'At night' }, srcset: [{ src: '//thumb.wikimedia.org/wikipedia/commons/thumb/3/32/Eiffel_night.jpg/500px-Eiffel_night.jpg', scale: '1x' }, { src: 'http://evil.example.com/x.jpg', scale: '2x' }] },
+      { title: 'File:Flag_of_France.svg', type: 'image', srcset: [{ src: '//upload.wikimedia.org/wikipedia/commons/c/c3/Flag_of_France.svg', scale: '1x' }] },
+      { title: 'File:Odd_width.jpg', type: 'image', srcset: [{ src: '//thumb.wikimedia.org/wikipedia/commons/thumb/1/11/Odd_width.jpg/640px-Odd_width.jpg', scale: '1x' }] },
+      { title: 'File:Video.webm', type: 'video', srcset: [] },
+    ],
+  };
+  const GEOSEARCH_EIFFEL = {
+    query: {
+      pages: [
+        { pageid: 9232, title: 'Eiffel Tower', coordinates: [{ lat: 48.85822, lon: 2.2945, globe: 'earth', country: 'FR' }] },
+        { pageid: 1, title: "Pont d'Iéna", coordinates: [{ lat: 48.85972, lon: 2.29222, globe: 'earth', country: 'FR', type: 'landmark' }], description: 'Bridge in Paris', thumbnail: { source: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/p/pi/Pont.jpg/120px-Pont.jpg' } },
+        { pageid: 2, title: 'Champ de Mars', coordinates: [{ lat: 48.8556, lon: 2.2986, globe: 'earth', country: 'FR' }], description: 'Public green space in Paris' },
+        { pageid: 3, title: '1900 Paris bombing', coordinates: [{ lat: 48.858, lon: 2.295, globe: 'earth', type: 'event' }], description: 'Terrorist attack' },
+      ],
+    },
+  };
+  const WIKIDATA_EIFFEL = {
+    entities: {
+      Q243: {
+        claims: {
+          P2048: [{ rank: 'normal', mainsnak: { snaktype: 'value', datavalue: { value: { amount: '+1083', unit: 'http://www.wikidata.org/entity/Q3710' } } } }],
+          P571: [{ rank: 'normal', mainsnak: { snaktype: 'value', datavalue: { value: { time: '+1887-01-28T00:00:00Z' } } } }],
+          P2046: [{ rank: 'normal', mainsnak: { snaktype: 'value', datavalue: { value: { amount: '+1.25', unit: 'http://www.wikidata.org/entity/Q35852' } } } }],
+          P1435: [{ rank: 'normal', mainsnak: { snaktype: 'value', datavalue: { value: { id: 'Q9259' } } } }],
+          P856: [{ rank: 'normal', mainsnak: { snaktype: 'value', datavalue: { value: 'https://www.toureiffel.paris' } } }],
+        },
+      },
+    },
+  };
+
+  it('/api/place-details title mode aggregates summary, filtered gallery, nearby and Wikidata facts', async () => {
+    const bad = await getPlaceDetails(new Request('https://terra.local/api/place-details?lat=100&lon=0'));
+    expect(bad.status).toBe(400);
+    expect((await getPlaceDetails(new Request('https://terra.local/api/place-details?lat=10'))).status).toBe(400);
+    expect((await getPlaceDetails(new Request('https://terra.local/api/place-details'))).status).toBe(400);
+    expect((await getPlaceDetails(new Request('https://terra.local/api/place-details?title=Tokyo&qid=bogus'))).status).toBe(400);
+
+    const redirect = await getPlaceDetails(
+      new Request('https://terra.local/api/place-details?cc=fr&lon=2.29451&title=Eiffel%20Tower&lat=48.85822'),
+    );
+    expect(redirect.status).toBe(308);
+    expect(redirect.headers.get('location')).toBe('/api/place-details?title=Eiffel_Tower&lat=48.86&lon=2.29&cc=FR');
+
+    mockFetchRoutes([
+      [/rest_v1\/page\/summary\/Eiffel_Tower/, () => json(SUMMARY_EIFFEL)],
+      [/rest_v1\/page\/media-list\/Eiffel_Tower/, () => json(MEDIA_EIFFEL)],
+      [/generator=geosearch/, () => json(GEOSEARCH_EIFFEL)],
+      [/wikidata\.org.*ids=Q243/, () => json(WIKIDATA_EIFFEL)],
+    ]);
+    const res = await getPlaceDetails(new Request('https://terra.local/api/place-details?title=Eiffel_Tower&lat=48.86&lon=2.29'));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toContain('s-maxage=43200');
+    const { details, partial } = (await res.json()) as { details: Record<string, any>; partial?: boolean };
+    expect(partial).toBeUndefined();
+    expect(details).toMatchObject({
+      title: 'Eiffel Tower',
+      subtitle: 'Tower in Paris, France',
+      wikiTitle: 'Eiffel Tower',
+      wikidataId: 'Q243',
+      countryCode: 'FR',
+      wikipediaUrl: 'https://en.wikipedia.org/wiki/Eiffel_Tower',
+      resolvedLat: 48.85822,
+      resolvedLon: 2.2945,
+      source: 'wikipedia',
+    });
+    // Gallery: lead photo first, SVG/logo/map/flag/video excluded, `//` normalized, tracking stripped, standard widths only
+    const photos = details.photos as Array<Record<string, string>>;
+    expect(photos.map((p) => p.title)).toEqual(['File:Tour_Eiffel.jpg', 'File:Eiffel_night.jpg', 'File:Odd_width.jpg']);
+    expect(photos[0].thumbUrl).toBe('https://thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Tour_Eiffel.jpg/500px-Tour_Eiffel.jpg');
+    expect(photos[0].fullUrl).toBe('https://thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Tour_Eiffel.jpg/1280px-Tour_Eiffel.jpg');
+    expect(photos[1]).toMatchObject({ caption: 'At night', commonsUrl: 'https://commons.wikimedia.org/wiki/File:Eiffel_night.jpg' });
+    expect(photos[2].thumbUrl).toContain('/500px-Odd_width.jpg');
+    expect(photos.every((p) => p.thumbUrl.startsWith('https://') && !p.fullUrl.includes('evil'))).toBe(true);
+    expect(details.heroImageUrl).toBe(photos[0].fullUrl);
+    expect(details.thumbnailUrl).toBe('https://thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Tour_Eiffel.jpg/330px-Tour_Eiffel.jpg');
+    // Nearby: self and event articles excluded, sorted by distance
+    const nearby = details.nearby as Array<Record<string, unknown>>;
+    expect(nearby.map((n) => n.title)).toEqual(["Pont d'Iéna", 'Champ de Mars']);
+    expect(nearby[0]).toMatchObject({ wikiTitle: "Pont d'Iéna", countryCode: 'FR', distanceKm: 0.2 });
+    // Wikidata facts: ft→m, ha→km², year, UNESCO, https website
+    expect(details.facts).toEqual({
+      heightM: 330.1,
+      areaKm2: 0.01,
+      inceptionYear: '1887',
+      isUnescoHeritage: true,
+      officialWebsite: 'https://www.toureiffel.paris/',
+    });
+    expect(metric).toHaveBeenCalledWith('place_details.fetch', 1, { outcome: 'success', mode: 'title' });
+    expect(metric).toHaveBeenCalledWith('place_details.duration_ms', expect.any(Number), { outcome: 'success', mode: 'title' });
+  });
+
+  it('/api/place-details reverse mode resolves the nearest article, returns details:null on open ocean, and flags partial/error', async () => {
+    // Nearest visitable article to (48.86, 2.29) is the Eiffel Tower once the closer event article is skipped
+    const geoNoBridge = { query: { pages: GEOSEARCH_EIFFEL.query.pages.filter((p) => p.title !== "Pont d'Iéna") } };
+    mockFetchRoutes([
+      [/generator=geosearch/, () => json(geoNoBridge)],
+      [/rest_v1\/page\/summary\/Eiffel_Tower/, () => json(SUMMARY_EIFFEL)],
+      [/rest_v1\/page\/media-list/, () => new Response('down', { status: 503 })],
+      [/wikidata\.org/, () => json(WIKIDATA_EIFFEL)],
+    ]);
+    const reverse = await getPlaceDetails(new Request('https://terra.local/api/place-details?lat=48.86&lon=2.29'));
+    expect(reverse.status).toBe(200);
+    const reverseBody = (await reverse.json()) as { details: Record<string, any>; partial?: boolean };
+    expect(reverseBody.details.title).toBe('Eiffel Tower');
+    expect(reverseBody.details.photos).toEqual([]);
+    expect(reverseBody.details.heroImageUrl).toContain('/1280px-Tour_Eiffel.jpg');
+    expect(reverseBody.partial).toBe(true);
+    expect(reverse.headers.get('cache-control')).toContain('s-maxage=300');
+    expect(metric).toHaveBeenCalledWith('place_details.fetch', 1, { outcome: 'partial', mode: 'reverse' });
+    vi.restoreAllMocks();
+
+    mockFetchRoutes([[/generator=geosearch/, () => json({ batchcomplete: true })]]);
+    const ocean = await getPlaceDetails(new Request('https://terra.local/api/place-details?lat=-30&lon=-140'));
+    expect(ocean.status).toBe(200);
+    expect(((await ocean.json()) as { details: unknown }).details).toBeNull();
+    expect(metric).toHaveBeenCalledWith('place_details.fetch', 1, { outcome: 'empty', mode: 'reverse' });
+    vi.restoreAllMocks();
+
+    // Missing title (404) is a normal empty answer, not an upstream error
+    mockFetchRoutes([[/rest_v1\/page\/summary/, () => json({ type: 'https://mediawiki.org/wiki/HyperSwitch/errors/not_found' }, 404)]]);
+    const missing = await getPlaceDetails(new Request('https://terra.local/api/place-details?title=No_Such_Place_Xyz'));
+    expect(missing.status).toBe(200);
+    expect(((await missing.json()) as { details: unknown }).details).toBeNull();
+    vi.restoreAllMocks();
+
+    mockFetchRoutes([]);
+    const down = await getPlaceDetails(new Request('https://terra.local/api/place-details?title=Tokyo'));
+    expect(down.status).toBe(502);
+    expect(down.headers.get('cache-control')).toBe('no-store');
+    expect(metric).toHaveBeenCalledWith('place_details.fetch', 1, { outcome: 'error', mode: 'title' });
   });
 });

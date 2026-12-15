@@ -1,7 +1,8 @@
 import { haversineDistanceKm } from '@/engine/math/geo';
 import type { GeoLocation } from '@/types/terra';
 
-export const GLOBAL_LOCATIONS: GeoLocation[] = [
+/** Base curated rows (ids, coordinates and summaries are stable public identifiers). */
+const BASE_LOCATIONS: GeoLocation[] = [
   // Major Cities
   { id: 'nyc', name: 'New York City', country: 'United States', region: 'North America', category: 'city', lat: 40.7128, lon: -74.006, elevationM: 10, summary: 'Atlantic metropolis on the Hudson estuary; dense Black Marble corridor.' },
   { id: 'sf', name: 'San Francisco', country: 'United States', region: 'North America', category: 'city', lat: 37.7749, lon: -122.4194, elevationM: 16, summary: 'Pacific coastal bay framed by the Golden Gate strait and Coast Ranges.' },
@@ -76,30 +77,414 @@ export const GLOBAL_LOCATIONS: GeoLocation[] = [
   { id: 'mauna-kea', name: 'Mauna Kea Observatories', country: 'United States', region: 'Pacific', category: 'landmark', lat: 19.8207, lon: -155.4681, elevationM: 4207, summary: 'Hawaiian volcanic summit rising above 40% of Earth’s atmosphere.' },
 ];
 
+type LocationEnrichment = Pick<
+  GeoLocation,
+  'countryCode' | 'wikiTitle' | 'timezone' | 'population' | 'aliases' | 'highlights'
+>;
+
+/**
+ * Curated enrichment merged over BASE_LOCATIONS by id.
+ * wikiTitle = canonical en.wikipedia title (verified via the REST summary API);
+ * population = city proper (or the city's administrative unit), rounded.
+ */
+const ENRICHMENT: Record<string, LocationEnrichment> = {
+  // Major Cities
+  nyc: { countryCode: 'US', wikiTitle: 'New York City', timezone: 'America/New_York', population: 8_260_000, aliases: ['NYC', 'New York', 'Big Apple', 'Manhattan'], highlights: ['Most populous US city', 'Statue of Liberty & Central Park', 'Hudson River estuary'] },
+  sf: { countryCode: 'US', wikiTitle: 'San Francisco', timezone: 'America/Los_Angeles', population: 808_000, aliases: ['SF', 'San Fran', 'Frisco', 'Bay Area'], highlights: ['Golden Gate Bridge', 'Silicon Valley gateway', 'Fog-wrapped peninsula hills'] },
+  la: { countryCode: 'US', wikiTitle: 'Los Angeles', timezone: 'America/Los_Angeles', population: 3_820_000, aliases: ['LA', 'L.A.', 'Hollywood', 'City of Angels'], highlights: ['Hollywood film capital', 'Sprawling basin night lights', 'Griffith Observatory'] },
+  chicago: { countryCode: 'US', wikiTitle: 'Chicago', timezone: 'America/Chicago', population: 2_660_000, aliases: ['Windy City', 'Chi-Town'], highlights: ['Lake Michigan lakefront', 'Birthplace of the skyscraper', 'Rail & air hub of the Midwest'] },
+  miami: { countryCode: 'US', wikiTitle: 'Miami', timezone: 'America/New_York', population: 455_000, aliases: ['Magic City', 'South Beach'], highlights: ['Art Deco South Beach', 'Biscayne Bay', 'Gateway to the Caribbean'] },
+  toronto: { countryCode: 'CA', wikiTitle: 'Toronto', timezone: 'America/Toronto', population: 2_790_000, aliases: ['The Six', 'GTA'], highlights: ['CN Tower', 'Largest Canadian city', 'Lake Ontario waterfront'] },
+  'mexico-city': { countryCode: 'MX', wikiTitle: 'Mexico City', timezone: 'America/Mexico_City', population: 9_210_000, aliases: ['CDMX', 'Ciudad de México', 'Tenochtitlan'], highlights: ['Built on Aztec Tenochtitlan', '2,240 m high valley', 'Popocatépetl on the horizon'] },
+  london: { countryCode: 'GB', wikiTitle: 'London', timezone: 'Europe/London', population: 8_870_000, aliases: ['Greenwich', 'Londres', 'Big Ben'], highlights: ['Prime Meridian at Greenwich', 'River Thames', 'Tower of London'] },
+  paris: { countryCode: 'FR', wikiTitle: 'Paris', timezone: 'Europe/Paris', population: 2_100_000, aliases: ['City of Light', 'Ville Lumière', 'Eiffel Tower'], highlights: ['Eiffel Tower', 'Louvre Museum', 'River Seine'] },
+  berlin: { countryCode: 'DE', wikiTitle: 'Berlin', timezone: 'Europe/Berlin', population: 3_780_000, aliases: ['Brandenburg Gate'], highlights: ['Brandenburg Gate', 'Berlin Wall remnants', 'River Spree'] },
+  madrid: { countryCode: 'ES', wikiTitle: 'Madrid', timezone: 'Europe/Madrid', population: 3_330_000, aliases: ['Villa y Corte'], highlights: ['Prado Museum', 'Royal Palace', 'Highest EU capital plateau'] },
+  rome: { countryCode: 'IT', wikiTitle: 'Rome', timezone: 'Europe/Rome', population: 2_750_000, aliases: ['Roma', 'Eternal City'], highlights: ['Colosseum', 'Surrounds Vatican City', 'River Tiber'] },
+  zurich: { countryCode: 'CH', wikiTitle: 'Zurich', timezone: 'Europe/Zurich', population: 436_000, aliases: ['Zürich', 'Zuerich'], highlights: ['Lake Zurich', 'Global finance centre', 'Alpine views'] },
+  istanbul: { countryCode: 'TR', wikiTitle: 'Istanbul', timezone: 'Europe/Istanbul', population: 15_660_000, aliases: ['Constantinople', 'Byzantium', 'Bosphorus'], highlights: ['Spans Europe and Asia', 'Hagia Sophia', 'Bosphorus Strait'] },
+  reykjavik: { countryCode: 'IS', wikiTitle: 'Reykjavík', timezone: 'Atlantic/Reykjavik', population: 140_000, aliases: ['Reykjavik City'], highlights: ['Northernmost national capital', 'Aurora viewing', 'Geothermal heating'] },
+  tromso: { countryCode: 'NO', wikiTitle: 'Tromsø', timezone: 'Europe/Oslo', population: 78_000, aliases: ['Tromsoe', 'Gateway to the Arctic'], highlights: ['Northern Lights capital', 'Polar night & midnight sun', 'Arctic Cathedral'] },
+  moscow: { countryCode: 'RU', wikiTitle: 'Moscow', timezone: 'Europe/Moscow', population: 13_100_000, aliases: ['Moskva', 'Kremlin'], highlights: ['Kremlin & Red Square', 'Radial ring-road layout', 'Moskva River'] },
+  cairo: { countryCode: 'EG', wikiTitle: 'Cairo', timezone: 'Africa/Cairo', population: 10_100_000, aliases: ['Al-Qahira', 'Qahira'], highlights: ['Head of the Nile Delta', 'Near the Giza pyramids', 'Largest Arab city'] },
+  'cape-town': { countryCode: 'ZA', wikiTitle: 'Cape Town', timezone: 'Africa/Johannesburg', population: 4_770_000, aliases: ['Mother City', 'Table Mountain', 'Kaapstad'], highlights: ['Table Mountain', 'Cape of Good Hope', 'Robben Island'] },
+  lagos: { countryCode: 'NG', wikiTitle: 'Lagos', timezone: 'Africa/Lagos', population: 15_400_000, aliases: ['Eko'], highlights: ['Largest city in Africa', 'Lagos Lagoon', 'West African commerce hub'] },
+  nairobi: { countryCode: 'KE', wikiTitle: 'Nairobi', timezone: 'Africa/Nairobi', population: 4_400_000, aliases: ['Green City in the Sun'], highlights: ['National park inside city limits', 'Great Rift Valley edge', 'East African hub'] },
+  dubai: { countryCode: 'AE', wikiTitle: 'Dubai', timezone: 'Asia/Dubai', population: 3_600_000, aliases: ['Palm Jumeirah', 'Burj Khalifa'], highlights: ['Burj Khalifa, tallest building', 'Palm Jumeirah islands', 'Persian Gulf coast'] },
+  mumbai: { countryCode: 'IN', wikiTitle: 'Mumbai', timezone: 'Asia/Kolkata', population: 12_440_000, aliases: ['Bombay'], highlights: ['Gateway of India', 'Bollywood film industry', 'Financial capital of India'] },
+  delhi: { countryCode: 'IN', wikiTitle: 'New Delhi', timezone: 'Asia/Kolkata', population: 250_000, aliases: ['Delhi', 'NCR'], highlights: ['Capital of India', 'India Gate', 'Yamuna River plain'] },
+  singapore: { countryCode: 'SG', wikiTitle: 'Singapore', timezone: 'Asia/Singapore', population: 5_920_000, aliases: ['Lion City', 'Singapura'], highlights: ['City-state on the equator', 'Strait of Malacca shipping', 'Gardens by the Bay'] },
+  bangkok: { countryCode: 'TH', wikiTitle: 'Bangkok', timezone: 'Asia/Bangkok', population: 10_500_000, aliases: ['Krung Thep'], highlights: ['Grand Palace', 'Chao Phraya River', 'Floating markets'] },
+  beijing: { countryCode: 'CN', wikiTitle: 'Beijing', timezone: 'Asia/Shanghai', population: 21_860_000, aliases: ['Peking', 'Forbidden City'], highlights: ['Forbidden City', 'Great Wall nearby', 'Capital of China'] },
+  shanghai: { countryCode: 'CN', wikiTitle: 'Shanghai', timezone: 'Asia/Shanghai', population: 24_870_000, aliases: ['The Bund', 'Pudong'], highlights: ['The Bund waterfront', 'Busiest container port', 'Yangtze River Delta'] },
+  'hong-kong': { countryCode: 'HK', wikiTitle: 'Hong Kong', timezone: 'Asia/Hong_Kong', population: 7_500_000, aliases: ['HK', 'HKSAR', 'Victoria Harbour'], highlights: ['Victoria Harbour skyline', 'Most skyscrapers on Earth', 'Victoria Peak'] },
+  seoul: { countryCode: 'KR', wikiTitle: 'Seoul', timezone: 'Asia/Seoul', population: 9_390_000, aliases: ['Gangnam'], highlights: ['Han River', 'Gyeongbokgung Palace', 'Bright night lights near the DMZ'] },
+  tokyo: { countryCode: 'JP', wikiTitle: 'Tokyo', timezone: 'Asia/Tokyo', population: 14_050_000, aliases: ['Edo'], highlights: ['Largest metropolitan area', 'Shibuya Crossing', 'Mount Fuji views'] },
+  sydney: { countryCode: 'AU', wikiTitle: 'Sydney', timezone: 'Australia/Sydney', population: 5_450_000, aliases: ['Harbour City', 'Sydney Opera House'], highlights: ['Sydney Opera House', 'Harbour Bridge', 'Bondi Beach'] },
+  auckland: { countryCode: 'NZ', wikiTitle: 'Auckland', timezone: 'Pacific/Auckland', population: 1_700_000, aliases: ['City of Sails', 'Tāmaki Makaurau'], highlights: ['Built on a volcanic field', 'Two harbours', 'Sky Tower'] },
+  rio: { countryCode: 'BR', wikiTitle: 'Rio de Janeiro', timezone: 'America/Sao_Paulo', population: 6_210_000, aliases: ['Rio', 'Cidade Maravilhosa', 'Copacabana'], highlights: ['Christ the Redeemer', 'Sugarloaf Mountain', 'Copacabana Beach'] },
+  'sao-paulo': { countryCode: 'BR', wikiTitle: 'São Paulo', timezone: 'America/Sao_Paulo', population: 11_450_000, aliases: ['Sampa', 'SP'], highlights: ['Largest city in the Southern Hemisphere', 'Avenida Paulista', 'Brazil’s economic engine'] },
+  'buenos-aires': { countryCode: 'AR', wikiTitle: 'Buenos Aires', timezone: 'America/Argentina/Buenos_Aires', population: 3_120_000, aliases: ['BA', 'CABA'], highlights: ['Birthplace of tango', 'Río de la Plata', 'Avenida 9 de Julio'] },
+  santiago: { countryCode: 'CL', wikiTitle: 'Santiago', timezone: 'America/Santiago', population: 6_900_000, aliases: ['Santiago de Chile'], highlights: ['Andes backdrop', 'Capital of Chile', 'Cerro San Cristóbal'] },
+  lima: { countryCode: 'PE', wikiTitle: 'Lima', timezone: 'America/Lima', population: 10_000_000, aliases: ['City of Kings', 'Ciudad de los Reyes'], highlights: ['Coastal desert capital', 'Historic colonial centre', 'Pacific cliffs of Miraflores'] },
+  honolulu: { countryCode: 'US', wikiTitle: 'Honolulu', timezone: 'Pacific/Honolulu', population: 350_000, aliases: ['Oahu', 'Waikiki'], highlights: ['Waikiki Beach', 'Diamond Head crater', 'Pearl Harbor'] },
+  anchorage: { countryCode: 'US', wikiTitle: 'Anchorage, Alaska', timezone: 'America/Anchorage', population: 291_000, aliases: ['Alaska'], highlights: ['Largest city in Alaska', 'Chugach Mountains', 'Frequent aurora displays'] },
+
+  // Natural Wonders, Peaks & Geologic Features
+  everest: { countryCode: 'NP', wikiTitle: 'Mount Everest', timezone: 'Asia/Kathmandu', aliases: ['Chomolungma', 'Sagarmatha', 'Qomolangma', 'Himalaya', 'Himalayas'], highlights: ['Highest mountain above sea level', 'Nepal–China border summit', 'First ascent 1953'] },
+  'tibetan-plateau': { countryCode: 'CN', wikiTitle: 'Tibetan Plateau', timezone: 'Asia/Shanghai', aliases: ['Roof of the World', 'Tibet', 'Qinghai–Tibet Plateau'], highlights: ['Average elevation over 4,500 m', 'Source of major Asian rivers', 'Third Pole ice reserves'] },
+  andes: { countryCode: 'AR', wikiTitle: 'Andes', timezone: 'America/Argentina/Mendoza', aliases: ['Aconcagua', 'Andes Mountains', 'Cordillera de los Andes'], highlights: ['Longest continental mountain range', 'Aconcagua 6,961 m', 'Spans seven countries'] },
+  alps: { countryCode: 'FR', wikiTitle: 'Alps', timezone: 'Europe/Paris', aliases: ['Mont Blanc', 'Monte Bianco', 'Alpine'], highlights: ['Mont Blanc 4,808 m', 'Glaciers & ski resorts', 'Spans eight countries'] },
+  rockies: { countryCode: 'US', wikiTitle: 'Rocky Mountains', timezone: 'America/Denver', aliases: ['Rockies', 'Continental Divide'], highlights: ['Continental Divide', 'Mount Elbert 4,401 m', 'Yellowstone & Banff'] },
+  'grand-canyon': { countryCode: 'US', wikiTitle: 'Grand Canyon', timezone: 'America/Phoenix', aliases: ['Colorado River Canyon'], highlights: ['1.8 km deep gorge', 'Two billion years of rock layers', 'National park since 1919'] },
+  amazon: { countryCode: 'BR', wikiTitle: 'Amazon basin', timezone: 'America/Manaus', aliases: ['Amazon Rainforest', 'Amazonia', 'Amazon River'], highlights: ['Largest tropical rainforest', 'Largest river by discharge', 'Extraordinary biodiversity'] },
+  'sahara-eye': { countryCode: 'MR', wikiTitle: 'Richat Structure', timezone: 'Africa/Nouakchott', aliases: ['Eye of the Sahara', 'Eye of Africa', 'Guelb er Richât', 'Sahara'], highlights: ['40 km concentric rings', 'Eroded geological dome', 'Astronaut landmark'] },
+  kilimanjaro: { countryCode: 'TZ', wikiTitle: 'Mount Kilimanjaro', timezone: 'Africa/Dar_es_Salaam', aliases: ['Kilimanjaro', 'Kibo', 'Uhuru Peak'], highlights: ['Highest peak in Africa', 'Free-standing volcano', 'Shrinking summit glaciers'] },
+  'great-barrier-reef': { countryCode: 'AU', wikiTitle: 'Great Barrier Reef', timezone: 'Australia/Brisbane', aliases: ['GBR', 'Coral Sea'], highlights: ['Largest coral reef system', 'Visible from orbit', 'UNESCO World Heritage Site'] },
+  'mariana-trench': { wikiTitle: 'Mariana Trench', timezone: 'Pacific/Guam', aliases: ['Challenger Deep', 'Marianas Trench'], highlights: ['Deepest point in the ocean', 'Pacific Plate subduction', 'Reached by Trieste in 1960'] },
+  galapagos: { countryCode: 'EC', wikiTitle: 'Galápagos Islands', timezone: 'Pacific/Galapagos', aliases: ['Archipiélago de Colón', 'Darwin'], highlights: ['Inspired Darwin’s evolution theory', 'Giant tortoises', 'Active volcanic hotspot'] },
+  greenland: { countryCode: 'GL', wikiTitle: 'Greenland ice sheet', timezone: 'America/Nuuk', aliases: ['Greenland', 'Kalaallit Nunaat'], highlights: ['Up to 3 km thick ice', 'Major sea-level contributor', 'Second-largest ice body'] },
+  svalbard: { countryCode: 'SJ', wikiTitle: 'Svalbard', timezone: 'Arctic/Longyearbyen', aliases: ['Spitsbergen', 'Longyearbyen', 'Seed Vault'], highlights: ['Global Seed Vault', 'Polar bears', 'Satellite ground station'] },
+  mcmurdo: { countryCode: 'AQ', wikiTitle: 'McMurdo Station', timezone: 'Antarctica/McMurdo', aliases: ['McMurdo', 'Ross Island'], highlights: ['Largest Antarctic station', 'Next to Mount Erebus', 'US Antarctic Program hub'] },
+  'south-pole': { countryCode: 'AQ', wikiTitle: 'Amundsen–Scott South Pole Station', timezone: 'Antarctica/McMurdo', aliases: ['South Pole', 'Amundsen-Scott', 'Pole Station'], highlights: ['Geographic South Pole', 'Six months of daylight', 'IceCube neutrino observatory'] },
+  fuji: { countryCode: 'JP', wikiTitle: 'Mount Fuji', timezone: 'Asia/Tokyo', aliases: ['Fuji', 'Fujisan', 'Fuji-san'], highlights: ['Highest peak in Japan', 'Active stratovolcano', 'UNESCO cultural site'] },
+  giza: { countryCode: 'EG', wikiTitle: 'Giza pyramid complex', timezone: 'Africa/Cairo', aliases: ['Great Pyramid', 'Pyramids', 'Sphinx'], highlights: ['Great Pyramid of Khufu', 'Great Sphinx', 'Last standing ancient wonder'] },
+  'machu-picchu': { countryCode: 'PE', wikiTitle: 'Machu Picchu', timezone: 'America/Lima', aliases: ['Machu Pichu', 'Inca citadel'], highlights: ['15th-century Inca citadel', 'Andean cloud forest', 'New Seven Wonders'] },
+
+  // Spaceports & Ground Observatories
+  ksc: { countryCode: 'US', wikiTitle: 'Kennedy Space Center', timezone: 'America/New_York', aliases: ['KSC', 'Cape Canaveral', 'Space Coast', 'LC-39A'], highlights: ['Apollo & Shuttle launches', 'Launch Complex 39A', 'Vehicle Assembly Building'] },
+  starbase: { countryCode: 'US', wikiTitle: 'SpaceX Starbase', timezone: 'America/Chicago', aliases: ['Boca Chica', 'Starship'], highlights: ['SpaceX Starship launch site', 'Gulf of Mexico coast', 'Super Heavy booster catches'] },
+  vandenberg: { countryCode: 'US', wikiTitle: 'Vandenberg Space Force Base', timezone: 'America/Los_Angeles', aliases: ['Vandenberg AFB', 'VSFB'], highlights: ['Polar orbit launches', 'Pacific coast range', 'Falcon 9 landing zone'] },
+  kourou: { countryCode: 'GF', wikiTitle: 'Guiana Space Centre', timezone: 'America/Cayenne', aliases: ['Kourou', 'CSG', 'Centre Spatial Guyanais', 'Europe’s Spaceport'], highlights: ['Ariane launch site', 'Near-equator rotation boost', 'ESA & CNES operations'] },
+  baikonur: { countryCode: 'KZ', wikiTitle: 'Baikonur Cosmodrome', timezone: 'Asia/Qyzylorda', aliases: ['Baikonur', 'Tyuratam', 'Gagarin’s Start'], highlights: ['Sputnik & Gagarin launches', 'Soyuz crew launches', 'Leased by Russia'] },
+  tanegashima: { countryCode: 'JP', wikiTitle: 'Tanegashima Space Center', timezone: 'Asia/Tokyo', aliases: ['TNSC', 'JAXA', 'Tanegashima'], highlights: ['H3 & H-IIA launches', 'Largest Japanese launch site', 'Coastal island setting'] },
+  paranal: { countryCode: 'CL', wikiTitle: 'Paranal Observatory', timezone: 'America/Santiago', aliases: ['VLT', 'Very Large Telescope', 'ESO', 'Cerro Paranal', 'Atacama'], highlights: ['Very Large Telescope', 'Extremely dry, dark skies', 'European Southern Observatory'] },
+  'mauna-kea': { countryCode: 'US', wikiTitle: 'Maunakea Observatories', timezone: 'Pacific/Honolulu', aliases: ['Maunakea', 'Mauna Kea', 'Keck', 'Subaru Telescope'], highlights: ['Keck & Subaru telescopes', '4,207 m summit', 'Above most atmospheric water vapor'] },
+};
+
+export const GLOBAL_LOCATIONS: GeoLocation[] = BASE_LOCATIONS.map((base) => ({
+  ...base,
+  ...ENRICHMENT[base.id],
+  source: 'curated' as const,
+}));
+
+const BY_ID = new Map<string, GeoLocation>(GLOBAL_LOCATIONS.map((loc) => [loc.id, loc]));
+
+/** Letters that NFD does not decompose into base + combining mark. */
+const SPECIAL_FOLDS: Record<string, string> = {
+  ø: 'o', Ø: 'o', æ: 'ae', Æ: 'ae', œ: 'oe', Œ: 'oe', ß: 'ss', ł: 'l', Ł: 'l',
+  đ: 'd', Đ: 'd', ð: 'd', Ð: 'd', þ: 'th', Þ: 'th', ı: 'i', ħ: 'h', Ħ: 'h',
+};
+
+/**
+ * Lowercase, strip diacritics (Unicode NFD), fold special letters (ø→o, ß→ss…),
+ * collapse punctuation/whitespace to single spaces. 'São Paulo' → 'sao paulo'.
+ */
+export function foldText(s: string): string {
+  if (!s) return '';
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[øØæÆœŒßłŁđĐðÐþÞıħĦ]/g, (ch) => SPECIAL_FOLDS[ch] ?? ch)
+    .toLowerCase()
+    .replace(/['’‘`.]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+interface SearchIndexEntry {
+  loc: GeoLocation;
+  name: string;
+  aliases: string[];
+  wiki: string;
+  country: string;
+  code: string;
+  region: string;
+  category: string;
+  highlights: string[];
+  summary: string;
+}
+
+const SEARCH_INDEX: SearchIndexEntry[] = GLOBAL_LOCATIONS.map((loc) => ({
+  loc,
+  name: foldText(loc.name),
+  aliases: (loc.aliases ?? []).map(foldText).filter(Boolean),
+  wiki: foldText(loc.wikiTitle ?? ''),
+  country: foldText(loc.country),
+  code: (loc.countryCode ?? '').toLowerCase(),
+  region: foldText(loc.region),
+  category: foldText(loc.category),
+  highlights: (loc.highlights ?? []).map(foldText).filter(Boolean),
+  summary: foldText(loc.summary),
+}));
+
+/** Graded text match: exact > prefix > word-prefix > substring (0 = no match). */
+function matchGrade(field: string, q: string, exact: number, prefix: number, word: number, sub: number): number {
+  if (!field || !q) return 0;
+  if (field === q) return exact;
+  if (field.startsWith(q)) return prefix;
+  if (` ${field}`.includes(` ${q}`)) return word;
+  if (q.length >= 3 && field.includes(q)) return sub;
+  return 0;
+}
+
+function bestOf(fields: string[], q: string, exact: number, prefix: number, word: number, sub: number): number {
+  let best = 0;
+  for (const f of fields) best = Math.max(best, matchGrade(f, q, exact, prefix, word, sub));
+  return best;
+}
+
+/** Field priority: name > aliases > wikiTitle > country/code > region/category > highlights > summary. */
+function scoreEntry(e: SearchIndexEntry, q: string): number {
+  return Math.max(
+    matchGrade(e.name, q, 100, 92, 86, 72),
+    bestOf(e.aliases, q, 90, 80, 74, 62),
+    matchGrade(e.wiki, q, 84, 76, 70, 58),
+    matchGrade(e.country, q, 52, 48, 44, 36),
+    e.code && e.code === q ? 46 : 0,
+    matchGrade(e.region, q, 32, 28, 26, 22),
+    matchGrade(e.category, q, 32, 28, 26, 0),
+    bestOf(e.highlights, q, 18, 16, 15, 13),
+    matchGrade(e.summary, q, 12, 11, 10, 8),
+  );
+}
+
+/**
+ * Ranked, diacritic-insensitive search over the curated catalog.
+ * Multi-word queries fall back to AND-matching each token across all fields.
+ */
 export function searchLocations(query: string, limit = 8): GeoLocation[] {
-  const q = query.trim().toLowerCase();
+  const q = foldText(query ?? '');
   if (!q) return GLOBAL_LOCATIONS.slice(0, limit);
+  const tokens = q.split(' ').filter(Boolean);
 
-  const scored = GLOBAL_LOCATIONS.map((loc) => {
-    const name = loc.name.toLowerCase();
-    const country = loc.country.toLowerCase();
-    const region = loc.region.toLowerCase();
-    const cat = loc.category.toLowerCase();
-
-    let score = 0;
-    if (name === q) score = 100;
-    else if (name.startsWith(q)) score = 80;
-    else if (name.includes(q)) score = 60;
-    else if (country.startsWith(q)) score = 45;
-    else if (country.includes(q)) score = 30;
-    else if (region.includes(q) || cat.includes(q)) score = 20;
-
-    return { loc, score };
+  const scored = SEARCH_INDEX.map((entry) => {
+    let score = scoreEntry(entry, q);
+    if (score === 0 && tokens.length > 1) {
+      let total = 0;
+      for (const t of tokens) {
+        const s = scoreEntry(entry, t);
+        if (s === 0) {
+          total = 0;
+          break;
+        }
+        total += s;
+      }
+      score = total > 0 ? Math.round((total / tokens.length) * 0.6) : 0;
+    }
+    return { loc: entry.loc, score };
   })
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || a.loc.name.localeCompare(b.loc.name));
 
-  return scored.slice(0, limit).map((entry) => entry.loc);
+  return scored.slice(0, Math.max(0, limit)).map((entry) => entry.loc);
+}
+
+/** Curated location by id; also rehydrates `coord-<lat>_<lon>` ids from coordinateToLocation. */
+export function getLocationById(id: string): GeoLocation | undefined {
+  if (!id) return undefined;
+  const hit = BY_ID.get(id);
+  if (hit) return hit;
+  const m = /^coord-(-?\d+(?:\.\d+)?)_(-?\d+(?:\.\d+)?)$/.exec(id);
+  if (m) {
+    const lat = Number(m[1]);
+    const lon = Number(m[2]);
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return coordinateToLocation(lat, lon);
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Coordinate parsing
+// ---------------------------------------------------------------------------
+
+type CoordToken =
+  | { kind: 'num'; value: number; raw: string }
+  | { kind: 'hemi'; value: 'N' | 'S' | 'E' | 'W' }
+  | { kind: 'unit'; value: 'deg' | 'min' | 'sec' }
+  | { kind: 'sep' };
+
+function tokenizeCoordinates(input: string): CoordToken[] | null {
+  const s = input
+    .trim()
+    .toUpperCase()
+    .replace(/[º˚]/g, '°')
+    .replace(/(?:''|″|”|“|〃)/g, '"')
+    .replace(/[′’‘´`]/g, "'")
+    .replace(/[−–—]/g, '-');
+  if (!s) return null;
+
+  const tokens: CoordToken[] = [];
+  const re = /\s*(?:(-?\d+(?:\.\d+)?)|([NSEW])|(°)|(')|(")|([,;]))\s*/y;
+  let pos = 0;
+  while (pos < s.length) {
+    re.lastIndex = pos;
+    const m = re.exec(s);
+    if (!m || m[0].length === 0) return null;
+    pos = re.lastIndex;
+    if (m[1] !== undefined) tokens.push({ kind: 'num', value: Number(m[1]), raw: m[1] });
+    else if (m[2] !== undefined) tokens.push({ kind: 'hemi', value: m[2] as 'N' | 'S' | 'E' | 'W' });
+    else if (m[3] !== undefined) tokens.push({ kind: 'unit', value: 'deg' });
+    else if (m[4] !== undefined) tokens.push({ kind: 'unit', value: 'min' });
+    else if (m[5] !== undefined) tokens.push({ kind: 'unit', value: 'sec' });
+    else tokens.push({ kind: 'sep' });
+  }
+  // Reject adjacent numbers glued without whitespace (e.g. '1.2.3' or '12-3').
+  if (/\d\.\d+\.|\d-\d/.test(s)) return null;
+  return tokens;
+}
+
+/** Splits the token stream into exactly two coordinate groups, or null. */
+function splitCoordinateGroups(tokens: CoordToken[]): CoordToken[][] | null {
+  const seps = tokens.filter((t) => t.kind === 'sep').length;
+  if (seps > 1) return null;
+  if (seps === 1) {
+    const i = tokens.findIndex((t) => t.kind === 'sep');
+    return [tokens.slice(0, i), tokens.slice(i + 1)];
+  }
+
+  const hemiIdx = tokens.flatMap((t, i) => (t.kind === 'hemi' ? [i] : []));
+  if (hemiIdx.length > 0) {
+    if (hemiIdx.length !== 2) return null;
+    if (hemiIdx[0] === 0) {
+      // Leading style: 'N 40 42 51 W 74 0 21'
+      return [tokens.slice(0, hemiIdx[1]), tokens.slice(hemiIdx[1])];
+    }
+    // Trailing style: '40°42′N 74°0′W'
+    if (hemiIdx[1] !== tokens.length - 1) return null;
+    return [tokens.slice(0, hemiIdx[0] + 1), tokens.slice(hemiIdx[0] + 1)];
+  }
+
+  const degIdx = tokens.flatMap((t, i) => (t.kind === 'unit' && t.value === 'deg' ? [i] : []));
+  if (degIdx.length > 0) {
+    if (degIdx.length !== 2) return null;
+    // Second group starts at the number preceding the second degree mark.
+    const start = degIdx[1] - 1;
+    if (start <= degIdx[0]) return null;
+    return [tokens.slice(0, start), tokens.slice(start)];
+  }
+
+  if (tokens.some((t) => t.kind !== 'num')) return null;
+  if (tokens.length === 2 || tokens.length === 4 || tokens.length === 6) {
+    const half = tokens.length / 2;
+    return [tokens.slice(0, half), tokens.slice(half)];
+  }
+  return null;
+}
+
+interface ParsedGroup {
+  value: number;
+  hemi: 'N' | 'S' | 'E' | 'W' | null;
+}
+
+function parseCoordinateGroup(group: CoordToken[]): ParsedGroup | null {
+  if (group.length === 0) return null;
+  let hemi: ParsedGroup['hemi'] = null;
+  let body = group;
+  if (body[0].kind === 'hemi') {
+    hemi = body[0].value;
+    body = body.slice(1);
+  } else if (body[body.length - 1].kind === 'hemi') {
+    hemi = (body[body.length - 1] as { kind: 'hemi'; value: ParsedGroup['hemi'] & string }).value;
+    body = body.slice(0, -1);
+  }
+  if (body.some((t) => t.kind === 'hemi' || t.kind === 'sep')) return null;
+
+  // Assign numbers to deg/min/sec slots, honoring explicit unit marks.
+  const slots: (number | null)[] = [null, null, null];
+  const raws: string[] = ['', '', ''];
+  let next = 0;
+  let i = 0;
+  while (i < body.length) {
+    const t = body[i];
+    if (t.kind !== 'num') return null;
+    let slot = next;
+    const unit = body[i + 1];
+    if (unit && unit.kind === 'unit') {
+      slot = unit.value === 'deg' ? 0 : unit.value === 'min' ? 1 : 2;
+      i += 2;
+    } else {
+      i += 1;
+    }
+    if (slot < next || slot > 2 || slots[slot] !== null) return null;
+    slots[slot] = t.value;
+    raws[slot] = t.raw;
+    next = slot + 1;
+  }
+  const [deg, min, sec] = slots;
+  if (deg === null) return null;
+  if (min !== null && (min < 0 || min >= 60 || raws[1].startsWith('-'))) return null;
+  if (sec !== null && (sec < 0 || sec >= 60 || raws[2].startsWith('-'))) return null;
+  if (sec !== null && min === null) return null;
+  // Fractional degrees combined with minutes (or fractional minutes with seconds) is ambiguous.
+  if (min !== null && !Number.isInteger(deg)) return null;
+  if (sec !== null && min !== null && !Number.isInteger(min)) return null;
+
+  const negative = raws[0].startsWith('-');
+  if (negative && hemi) return null;
+  const magnitude = Math.abs(deg) + (min ?? 0) / 60 + (sec ?? 0) / 3600;
+  const signed = negative || hemi === 'S' || hemi === 'W' ? -magnitude : magnitude;
+  return { value: signed, hemi };
+}
+
+/**
+ * Parses decimal or DMS coordinate strings, e.g. '35.68, 139.65', '35.68N 139.65E',
+ * "40°42'51\"N 74°0'21\"W", 'N 40 42 51 W 74 0 21', '74W 40N'. Hemisphere letters
+ * decide which value is latitude; otherwise the first value is latitude.
+ * Returns null for anything that is not an unambiguous in-range coordinate pair.
+ */
+export function parseCoordinateQuery(input: string): { lat: number; lon: number } | null {
+  if (typeof input !== 'string' || input.length > 120) return null;
+  const tokens = tokenizeCoordinates(input);
+  if (!tokens || tokens.filter((t) => t.kind === 'num').length < 2) return null;
+  const groups = splitCoordinateGroups(tokens);
+  if (!groups) return null;
+  const a = parseCoordinateGroup(groups[0]);
+  const b = parseCoordinateGroup(groups[1]);
+  if (!a || !b) return null;
+
+  const isLat = (h: ParsedGroup['hemi']) => h === 'N' || h === 'S';
+  const isLon = (h: ParsedGroup['hemi']) => h === 'E' || h === 'W';
+  let lat: number;
+  let lon: number;
+  if (a.hemi && b.hemi) {
+    if (isLat(a.hemi) && isLon(b.hemi)) [lat, lon] = [a.value, b.value];
+    else if (isLon(a.hemi) && isLat(b.hemi)) [lat, lon] = [b.value, a.value];
+    else return null;
+  } else if (a.hemi) {
+    [lat, lon] = isLat(a.hemi) ? [a.value, b.value] : [b.value, a.value];
+  } else if (b.hemi) {
+    [lat, lon] = isLat(b.hemi) ? [b.value, a.value] : [a.value, b.value];
+  } else {
+    [lat, lon] = [a.value, b.value];
+  }
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { lat: lat + 0, lon: lon + 0 };
+}
+
+function round4(x: number): number {
+  return Math.round(x * 1e4) / 1e4 + 0; // `+ 0` normalizes -0
+}
+
+/** Synthetic GeoLocation for an arbitrary coordinate (search result / deep link). */
+export function coordinateToLocation(lat: number, lon: number): GeoLocation {
+  const la = round4(lat);
+  const lo = round4(lon);
+  const name = `${Math.abs(la).toFixed(4)}° ${la >= 0 ? 'N' : 'S'}, ${Math.abs(lo).toFixed(4)}° ${lo >= 0 ? 'E' : 'W'}`;
+  return {
+    id: `coord-${la.toFixed(4)}_${lo.toFixed(4)}`,
+    name,
+    country: '',
+    region: 'Coordinates',
+    category: 'region',
+    lat: la,
+    lon: lo,
+    elevationM: null,
+    summary: 'Custom coordinate',
+    source: 'coordinates',
+  };
 }
 
 export function findNearestLocation(lat: number, lon: number): {

@@ -8,6 +8,8 @@ const CATEGORY_COLORS: Record<LocationCategory, THREE.Color> = {
   landmark: new THREE.Color('#fbbf24'),
   natural: new THREE.Color('#34d399'),
   spaceport: new THREE.Color('#38bdf8'),
+  region: new THREE.Color('#a78bfa'),
+  country: new THREE.Color('#f472b6'),
 };
 
 const LOCAL_Z = new THREE.Vector3(0, 0, 1);

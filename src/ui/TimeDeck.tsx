@@ -1,8 +1,15 @@
+import { useEffect, useRef } from 'react';
+import { formatCoordDD } from '@/engine/math/geo';
+
 interface TimeDeckProps {
   simulationDateMs: number;
   isLiveUtc: boolean;
   isPlaying: boolean;
   timeScale: number;
+  subsolarLat: number;
+  subsolarLon: number;
+  expanded: boolean;
+  onToggleExpanded: () => void;
   onSetLiveUtc: () => void;
   onTogglePlay: () => void;
   onSetTimeScale: (scale: number) => void;
@@ -27,16 +34,26 @@ function getDaysInYearUtc(year: number): number {
   return Math.round((Date.UTC(year + 1, 0, 1) - Date.UTC(year, 0, 1)) / 86_400_000);
 }
 
+/**
+ * Collapsible 1-row bottom time pill:
+ *   [● status] [Play/Pause] [single authoritative #utc-clock] [LIVE] [▴ expand]
+ * The upward #time-popover hosts speeds, the two scrub sliders and the subsolar point.
+ */
 export function TimeDeck({
   simulationDateMs,
   isLiveUtc,
   isPlaying,
   timeScale,
+  subsolarLat,
+  subsolarLon,
+  expanded,
+  onToggleExpanded,
   onSetLiveUtc,
   onTogglePlay,
   onSetTimeScale,
   onScrubDateMs,
 }: TimeDeckProps) {
+  const popoverRef = useRef<HTMLDivElement>(null);
   const d = new Date(simulationDateMs);
   const utcMinutes = d.getUTCHours() * 60 + d.getUTCMinutes();
   const year = d.getUTCFullYear();
@@ -44,6 +61,17 @@ export function TimeDeck({
   const dayOfYear = Math.min(daysInYear, Math.max(1, getDayOfYearUtc(d)));
   const dateLabel = `${MONTHS[d.getUTCMonth()]} ${String(d.getUTCDate()).padStart(2, '0')}, ${year}`;
   const timeLabel = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+  const isoDate = d.toISOString().slice(0, 10);
+  const isoTime = d.toISOString().slice(11, 19);
+  const statusLabel = isLiveUtc ? 'Live' : isPlaying ? `Simulating ${timeScale.toLocaleString()}×` : 'Paused';
+
+  useEffect(() => {
+    if (!expanded) return;
+    const first =
+      popoverRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]') ??
+      popoverRef.current?.querySelector<HTMLButtonElement>('button');
+    first?.focus({ preventScroll: true });
+  }, [expanded]);
 
   const handleTimeScrub = (minutes: number) => {
     const clampedMinutes = Math.min(1439, Math.max(0, Math.round(minutes)));
@@ -63,93 +91,152 @@ export function TimeDeck({
   };
 
   return (
-    <section className="time-deck glass-panel hud-interactive" aria-label="Astronomical time controls">
-      <div className="time-deck-top">
-        <div className="time-transport">
-          <button
-            id="time-live-btn"
-            type="button"
-            className={`pill-btn mono${isLiveUtc ? ' is-live' : ''}`}
-            aria-pressed={isLiveUtc}
-            onClick={onSetLiveUtc}
-            title="Sync to live UTC time"
-          >
-            LIVE
-          </button>
+    <div className="time-anchor hud-interactive" data-hud-overlay-root="time">
+      {expanded && (
+        <div
+          id="time-popover"
+          ref={popoverRef}
+          className="hud-popover time-popover glass-panel"
+          role="group"
+          aria-label="Time travel controls"
+        >
+          <div className="time-popover-row">
+            <span className="time-popover-label">Speed</span>
+            <div className="speed-group" role="group" aria-label="Simulation speed">
+              {SPEED_OPTIONS.map((opt) => {
+                const isSelectedSpeed = !isLiveUtc && timeScale === opt.scale;
+                return (
+                  <button
+                    key={opt.scale}
+                    id={`speed-${opt.scale}`}
+                    type="button"
+                    className={`pill-btn mono${isSelectedSpeed ? ' is-active' : ''}`}
+                    aria-pressed={isSelectedSpeed}
+                    onClick={() => onSetTimeScale(opt.scale)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-          <button
-            id="time-play-pause-btn"
-            type="button"
-            className="pill-btn"
-            aria-pressed={isPlaying}
-            onClick={onTogglePlay}
-            aria-label={isPlaying ? 'Pause simulation' : 'Play simulation'}
-            title="Play / Pause (Space)"
-          >
-            {isPlaying ? 'Pause' : 'Play'}
-          </button>
+          <label className="slider-group">
+            <span className="slider-meta">
+              <span>Time of day</span>
+              <span className="mono">{timeLabel}</span>
+            </span>
+            <input
+              id="scrub-time-of-day"
+              type="range"
+              className="terra-range"
+              min={0}
+              max={1439}
+              step={1}
+              value={utcMinutes}
+              aria-valuetext={timeLabel}
+              onChange={(e) => handleTimeScrub(Number(e.target.value))}
+            />
+          </label>
 
-          {SPEED_OPTIONS.map((opt) => {
-            const isSelectedSpeed = !isLiveUtc && timeScale === opt.scale;
-            return (
-              <button
-                key={opt.scale}
-                id={`speed-${opt.scale}`}
-                type="button"
-                className={`pill-btn mono${isSelectedSpeed ? ' is-active' : ''}`}
-                aria-pressed={isSelectedSpeed}
-                onClick={() => onSetTimeScale(opt.scale)}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
+          <label className="slider-group">
+            <span className="slider-meta">
+              <span>Season · day of year</span>
+              <span className="mono">
+                {dateLabel} · Day {dayOfYear}
+              </span>
+            </span>
+            <input
+              id="scrub-day-of-year"
+              type="range"
+              className="terra-range"
+              min={1}
+              max={daysInYear}
+              step={1}
+              value={dayOfYear}
+              aria-valuetext={`${dateLabel} (Day ${dayOfYear} of ${daysInYear})`}
+              onChange={(e) => handleDayScrub(Number(e.target.value))}
+            />
+          </label>
+
+          <div className="time-popover-foot mono">
+            <span>Subsolar point</span>
+            <span>
+              {formatCoordDD(subsolarLat, 'N', 'S', 1)}, {formatCoordDD(subsolarLon, 'E', 'W', 1)}
+            </span>
+          </div>
         </div>
+      )}
 
-        <div className="time-date-readout mono">
-          <span>{dateLabel}</span>
-          <span>·</span>
-          <span>{timeLabel}</span>
-        </div>
-      </div>
+      <section className="time-pill glass-panel" aria-label="Simulation time">
+        <span
+          className={`time-status-dot${isLiveUtc ? ' is-live' : isPlaying ? ' is-running' : ''}`}
+          role="img"
+          aria-label={statusLabel}
+          title={statusLabel}
+        />
+        <button
+          id="time-play-pause-btn"
+          type="button"
+          className="time-icon-btn"
+          aria-pressed={isPlaying}
+          onClick={onTogglePlay}
+          aria-label={isPlaying ? 'Pause simulation' : 'Play simulation'}
+          title="Play / Pause (Space)"
+        >
+          {isPlaying ? (
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1" />
+              <rect x="14" y="5" width="4" height="14" rx="1" />
+            </svg>
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M7 5v14l12-7z" />
+            </svg>
+          )}
+        </button>
 
-      <div className="time-sliders">
-        <label className="slider-group">
-          <span className="slider-meta">
-            <span>Solar Time of Day</span>
-            <span className="mono">{timeLabel}</span>
-          </span>
-          <input
-            id="scrub-time-of-day"
-            type="range"
-            className="terra-range"
-            min={0}
-            max={1439}
-            step={1}
-            value={utcMinutes}
-            aria-valuetext={timeLabel}
-            onChange={(e) => handleTimeScrub(Number(e.target.value))}
-          />
-        </label>
+        <time id="utc-clock" className="utc-clock mono" dateTime={d.toISOString()} aria-live="off">
+          <span className="utc-clock-date">{isoDate} </span>
+          <span className="utc-clock-time">{isoTime}</span>
+          <span className="utc-clock-zone"> UTC</span>
+        </time>
 
-        <label className="slider-group">
-          <span className="slider-meta">
-            <span>Season / Axial Tilt</span>
-            <span className="mono">Day {dayOfYear}</span>
-          </span>
-          <input
-            id="scrub-day-of-year"
-            type="range"
-            className="terra-range"
-            min={1}
-            max={daysInYear}
-            step={1}
-            value={dayOfYear}
-            aria-valuetext={`${dateLabel} (Day ${dayOfYear} of ${daysInYear})`}
-            onChange={(e) => handleDayScrub(Number(e.target.value))}
-          />
-        </label>
-      </div>
-    </section>
+        <button
+          id="time-live-btn"
+          type="button"
+          className={`live-chip mono${isLiveUtc ? ' is-live' : ''}`}
+          aria-pressed={isLiveUtc}
+          onClick={onSetLiveUtc}
+          title={isLiveUtc ? 'Synced to live UTC' : 'Return to live UTC time'}
+        >
+          {isLiveUtc ? 'LIVE' : '↺ LIVE'}
+        </button>
+
+        <button
+          id="time-expand-btn"
+          type="button"
+          className={`time-icon-btn${expanded ? ' is-active' : ''}`}
+          aria-expanded={expanded}
+          aria-controls="time-popover"
+          aria-label={expanded ? 'Hide time controls' : 'Show time controls'}
+          title="Speed, time of day & season"
+          onClick={onToggleExpanded}
+        >
+          <svg
+            className="time-expand-chevron"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            aria-hidden="true"
+          >
+            <path d="m6 15 6-6 6 6" />
+          </svg>
+        </button>
+      </section>
+    </div>
   );
 }

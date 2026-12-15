@@ -1,28 +1,16 @@
 import { metric } from '@vercel/functions';
+import {
+  CURRENT_FIELDS,
+  DAILY_FIELDS,
+  firstOf,
+  localWallClock,
+  normalizeUtcIso,
+  parseDailyForecast,
+  toFiniteNumber,
+} from './_lib/weatherCore.js';
 
 const OPEN_METEO_BASE = 'https://api.open-meteo.com/v1/forecast';
 const UPSTREAM_TIMEOUT_MS = 5000;
-
-function toFiniteNumber(val: unknown): number | null {
-  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
-  if (typeof val === 'string' && val.trim() !== '') {
-    const parsed = Number(val);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
-}
-
-function normalizeUtcIso(raw: unknown): string {
-  if (typeof raw === 'string' && raw.trim()) {
-    const trimmed = raw.trim().replace(' ', 'T');
-    const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed);
-    const parsed = Date.parse(hasZone ? trimmed : `${trimmed}Z`);
-    if (Number.isFinite(parsed)) {
-      return new Date(parsed).toISOString();
-    }
-  }
-  return new Date().toISOString();
-}
 
 export async function GET(request: Request): Promise<Response> {
   const startedAt = performance.now();
@@ -63,8 +51,9 @@ export async function GET(request: Request): Promise<Response> {
 
   const upstream =
     `${OPEN_METEO_BASE}?latitude=${lat}&longitude=${lon}` +
-    '&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m' +
-    '&wind_speed_unit=kmh&timezone=GMT';
+    `&current=${CURRENT_FIELDS}` +
+    `&daily=${DAILY_FIELDS}&forecast_days=3` +
+    '&wind_speed_unit=kmh&timezone=auto';
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -97,6 +86,12 @@ export async function GET(request: Request): Promise<Response> {
     metric('weather.fetch', 1, { outcome: 'success' });
     metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'success' });
 
+    const utcOffsetSeconds = toFiniteNumber(data.utc_offset_seconds);
+    const isDayRaw = toFiniteNumber(current.is_day);
+    const dailyForecast = parseDailyForecast(data.daily);
+    const today = dailyForecast[0];
+    const dailyRaw = data.daily && typeof data.daily === 'object' ? (data.daily as Record<string, unknown>) : null;
+
     return Response.json(
       {
         lat,
@@ -109,7 +104,17 @@ export async function GET(request: Request): Promise<Response> {
         pressureHpa: toFiniteNumber(current.surface_pressure) ?? 1013,
         windSpeedKmh,
         windDirectionDeg: toFiniteNumber(current.wind_direction_10m) ?? 0,
-        observedTimeUtc: normalizeUtcIso(current.time),
+        observedTimeUtc: normalizeUtcIso(current.time, utcOffsetSeconds ?? 0),
+        timezone: typeof data.timezone === 'string' && data.timezone ? data.timezone : null,
+        timezoneAbbreviation:
+          typeof data.timezone_abbreviation === 'string' && data.timezone_abbreviation ? data.timezone_abbreviation : null,
+        utcOffsetSeconds,
+        isDay: isDayRaw === null ? null : isDayRaw === 1,
+        dailyHighC: today ? today.tempMaxC : null,
+        dailyLowC: today ? today.tempMinC : null,
+        sunriseLocal: localWallClock(dailyRaw ? firstOf(dailyRaw.sunrise) : null),
+        sunsetLocal: localWallClock(dailyRaw ? firstOf(dailyRaw.sunset) : null),
+        dailyForecast,
       },
       {
         headers: {

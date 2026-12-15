@@ -11,10 +11,12 @@ import {
   Observer,
   RotateVector,
   Rotation_EQJ_EQD,
+  SearchHourAngle,
+  SearchRiseSet,
   SiderealTime,
 } from 'astronomy-engine';
 import { normalizeLongitude, raDecToThree } from './math/geo';
-import type { DaylightPhase } from '@/types/terra';
+import type { DaylightPhase, SolarRiseSetInfo } from '@/types/terra';
 
 const AU_TO_KM = 149_597_870.7;
 
@@ -135,4 +137,159 @@ export function computeSurfaceSolarInfo(
     localSolarTime,
     daylightPhase: classifyDaylightPhase(geometricHor.altitude),
   };
+}
+
+// ---------------------------------------------------------------------------
+// LOC-06: deterministic local-day ephemeris & geography helpers (pure)
+// ---------------------------------------------------------------------------
+
+const MS_PER_DAY = 86_400_000;
+const MS_PER_HOUR = 3_600_000;
+/** Geometric altitude of the Sun's centre at apparent rise/set (34' refraction + 16' semi-diameter). */
+const SUN_RISE_SET_ALT_DEG = -0.833;
+const MAX_OBSERVER_LAT = 89.9999;
+
+function isValidLatLon(lat: number, lon: number): boolean {
+  return (
+    typeof lat === 'number' &&
+    typeof lon === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90
+  );
+}
+
+function geometricSunAltitudeDeg(date: Date, observer: Observer): number {
+  const equ = Equator(Body.Sun, date, observer, true, true);
+  return Horizon(date, observer, equ.ra, equ.dec).altitude;
+}
+
+/**
+ * UTC start (ms) of the local *mean solar* day containing `date` at longitude `lonDeg`
+ * (local solar midnight = UTC midnight shifted by -lon/15 hours). Any instant within the same
+ * local day maps to the same window, which makes rise/set results deterministic per place-day.
+ */
+export function getLocalSolarDayStartUtcMs(lonDeg: number, date: Date): number {
+  const offsetMs = (normalizeLongitude(lonDeg) / 15) * MS_PER_HOUR;
+  const localDayStart = Math.floor((date.getTime() + offsetMs) / MS_PER_DAY) * MS_PER_DAY;
+  return localDayStart - offsetMs;
+}
+
+function collectEvents(
+  observer: Observer,
+  direction: 1 | -1,
+  startMs: number,
+  endMs: number,
+): number[] {
+  const out: number[] = [];
+  let cursorMs = startMs;
+  for (let i = 0; i < 4 && cursorMs < endMs; i++) {
+    const limitDays = (endMs - cursorMs) / MS_PER_DAY;
+    const ev = SearchRiseSet(Body.Sun, observer, direction, new Date(cursorMs), limitDays);
+    if (!ev) break;
+    const t = ev.date.getTime();
+    if (!Number.isFinite(t) || t > endMs) break;
+    out.push(t);
+    cursorMs = t + 60_000;
+  }
+  return out;
+}
+
+/**
+ * Sunrise, sunset, daylight duration, solar-noon altitude and Polar Day/Night classification for the
+ * local solar day (windowed from local solar midnight) containing `date` at (`lat`, `lon`).
+ * Returns `null` for non-finite / out-of-range coordinates or an invalid date.
+ * - `sunriseUtcMs` / `sunsetUtcMs`: first rise / set inside the local day, or `null` if none occurs.
+ * - `daylightMinutes`: total minutes the Sun is up within the local day (1440 polar day, 0 polar night).
+ * - `solarNoonAltDeg`: geometric altitude of the Sun at upper transit (max altitude of the day).
+ */
+export function computeSolarRiseSet(
+  lat: number,
+  lon: number,
+  date: Date = new Date(),
+): SolarRiseSetInfo | null {
+  if (!isValidLatLon(lat, lon)) return null;
+  if (!(date instanceof Date) || !Number.isFinite(date.getTime())) return null;
+
+  try {
+    const observer = new Observer(
+      Math.max(-MAX_OBSERVER_LAT, Math.min(MAX_OBSERVER_LAT, lat)),
+      normalizeLongitude(lon),
+      0,
+    );
+    const startMs = getLocalSolarDayStartUtcMs(lon, date);
+    const endMs = startMs + MS_PER_DAY;
+
+    const noon = SearchHourAngle(Body.Sun, observer, 0, new Date(startMs), +1);
+    const solarNoonAltDeg = geometricSunAltitudeDeg(noon.time.date, observer);
+
+    const rises = collectEvents(observer, +1, startMs, endMs);
+    const sets = collectEvents(observer, -1, startMs, endMs);
+
+    if (rises.length === 0 && sets.length === 0) {
+      // No horizon crossings: the Sun's up/down state is constant all day, so transit altitude decides.
+      const polarDay = solarNoonAltDeg > SUN_RISE_SET_ALT_DEG;
+      return {
+        sunriseUtcMs: null,
+        sunsetUtcMs: null,
+        daylightMinutes: polarDay ? 24 * 60 : 0,
+        solarNoonAltDeg,
+        polarState: polarDay ? 'polar-day' : 'polar-night',
+      };
+    }
+
+    const events = [
+      ...rises.map((t) => ({ t, rise: true })),
+      ...sets.map((t) => ({ t, rise: false })),
+    ].sort((a, b) => a.t - b.t);
+    // Crossings alternate, so the first one tells us the state at local midnight (a set ⇒ Sun was up).
+    // This stays consistent with SearchRiseSet's own refraction/semi-diameter model.
+    let up = !events[0].rise;
+    let lastMs = startMs;
+    let upMs = 0;
+    for (const ev of events) {
+      if (ev.rise && !up) {
+        up = true;
+        lastMs = ev.t;
+      } else if (!ev.rise && up) {
+        upMs += ev.t - lastMs;
+        up = false;
+      }
+    }
+    if (up) upMs += endMs - lastMs;
+
+    return {
+      sunriseUtcMs: rises[0] ?? null,
+      sunsetUtcMs: sets[0] ?? null,
+      daylightMinutes: Math.round(upMs / 60_000),
+      solarNoonAltDeg,
+      polarState: 'normal',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type ClimateBand = 'Polar' | 'Subpolar' | 'Temperate' | 'Subtropical' | 'Tropical';
+
+/**
+ * Coarse latitude-based climate/biome band (no altitude or continentality):
+ * |lat| ≥ 66.56 Polar · ≥ 55 Subpolar · ≥ 35 Temperate · ≥ 23.44 Subtropical · else Tropical.
+ * Returns `null` for non-finite or out-of-range latitude.
+ */
+export function getClimateBand(lat: number): ClimateBand | null {
+  if (typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90) return null;
+  const a = Math.abs(lat);
+  if (a >= 66.56) return 'Polar';
+  if (a >= 55) return 'Subpolar';
+  if (a >= 35) return 'Temperate';
+  if (a >= 23.44) return 'Subtropical';
+  return 'Tropical';
+}
+
+/** Antipodal point (lat negated, lon shifted 180° and normalised to [-180, 180]); `null` if invalid. */
+export function getAntipode(lat: number, lon: number): { lat: number; lon: number } | null {
+  if (!isValidLatLon(lat, lon)) return null;
+  return { lat: lat === 0 ? 0 : -lat, lon: normalizeLongitude(normalizeLongitude(lon) + 180) };
 }

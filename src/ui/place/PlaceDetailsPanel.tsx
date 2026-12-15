@@ -1,0 +1,792 @@
+import { useMemo, useState } from 'react';
+import {
+  countryCodeFromName,
+  getCountryByCode,
+  getFlagEmoji,
+  getFlagSvgUrl,
+} from '@/data/countries';
+import {
+  computeSolarRiseSet,
+  getAntipode,
+  getClimateBand,
+  getLocalSolarDayStartUtcMs,
+} from '@/engine/AstronomySystem';
+import { formatCoordDD } from '@/engine/math/geo';
+import type {
+  NearbyPlace,
+  PlaceDetails,
+  PlacePhoto,
+  SurfaceInspection,
+  SurfaceWeather,
+} from '@/types/terra';
+import {
+  buildHeroCandidates,
+  buildPlacePhotos,
+  filterVisibleGalleryThumbs,
+  formatAntipodeCoords,
+  formatAreaKm2,
+  formatCompactNumber,
+  formatDaylightDuration,
+  formatDistanceKm,
+  formatElevationM,
+  formatForecastDayLabel,
+  formatHeightM,
+  formatInstantInZone,
+  formatLocalIsoTime,
+  formatLocalWallClock,
+  formatTemp,
+  formatWind,
+  getHeroFallbackTheme,
+  sanitizeCommonsUrl,
+  sanitizeImageUrl,
+  sanitizeOfficialWebsite,
+  sanitizeWikipediaUrl,
+  selectActiveHeroCandidate,
+  shouldClampSummary,
+} from './placeFormatters';
+
+export interface PlaceDetailsPanelProps {
+  inspection: SurfaceInspection;
+  details: PlaceDetails | null;
+  detailsLoading: boolean;
+  weather: SurfaceWeather | null;
+  weatherLoading: boolean;
+  weatherUnit: 'C' | 'F';
+  simulationDateMs: number;
+  onToggleWeatherUnit: () => void;
+  onZoomCloser: () => void;
+  onStartMeasure: () => void;
+  onClear: () => void;
+  onOpenLightbox: (photos: PlacePhoto[], index: number, openerEl: HTMLElement | null) => void;
+  onSelectNearbyPlace: (place: NearbyPlace) => void;
+}
+
+function formatCategoryBadge(inspection: SurfaceInspection): string {
+  const loc = inspection.matchedLocation;
+  if (loc?.source === 'coordinates') {
+    return inspection.isOcean ? 'Open Ocean' : 'Coordinates';
+  }
+  if (loc?.category) {
+    return loc.category.charAt(0).toUpperCase() + loc.category.slice(1);
+  }
+  return inspection.isOcean ? 'Open Ocean' : 'Surface';
+}
+
+export function PlaceDetailsPanel({
+  inspection,
+  details,
+  detailsLoading,
+  weather,
+  weatherLoading,
+  weatherUnit,
+  simulationDateMs,
+  onToggleWeatherUnit,
+  onZoomCloser,
+  onStartMeasure,
+  onClear,
+  onOpenLightbox,
+  onSelectNearbyPlace,
+}: PlaceDetailsPanelProps) {
+  const [failedHeroUrls, setFailedHeroUrls] = useState<ReadonlySet<string>>(() => new Set());
+  const [loadedHeroUrl, setLoadedHeroUrl] = useState<string | null>(null);
+  const [failedThumbUrls, setFailedThumbUrls] = useState<ReadonlySet<string>>(() => new Set());
+  const [failedNearbyKeys, setFailedNearbyKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [flagFailed, setFlagFailed] = useState(false);
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
+
+  const matchedLocation = inspection.matchedLocation;
+  const placeTitle =
+    matchedLocation?.name ??
+    details?.title ??
+    (inspection.isOcean ? 'Open Ocean Surface' : 'Terrestrial Surface');
+
+  // Photos & 3-tier resilient hero pipeline
+  const photos = useMemo(
+    () => buildPlacePhotos(details, matchedLocation?.thumbnailUrl),
+    [details, matchedLocation?.thumbnailUrl],
+  );
+  const heroCandidates = useMemo(
+    () => buildHeroCandidates(details, photos, matchedLocation?.thumbnailUrl),
+    [details, photos, matchedLocation?.thumbnailUrl],
+  );
+  const activeHero = useMemo(
+    () => selectActiveHeroCandidate(heroCandidates, failedHeroUrls),
+    [heroCandidates, failedHeroUrls],
+  );
+
+  const visibleThumbs = useMemo(
+    () => filterVisibleGalleryThumbs(photos, failedThumbUrls),
+    [photos, failedThumbUrls],
+  );
+
+  const heroTheme = getHeroFallbackTheme(inspection.solarAltitudeDeg);
+  const effectiveTimeZone = weather?.timezone || matchedLocation?.timezone || null;
+  const effectiveElevationM =
+    details?.facts?.elevationM ?? matchedLocation?.elevationM ?? inspection.elevationM;
+
+  // Live local wall-clock time
+  const localClock = useMemo(
+    () =>
+      formatLocalWallClock(
+        simulationDateMs,
+        effectiveTimeZone,
+        inspection.lon,
+        inspection.localSolarTime,
+        weather?.utcOffsetSeconds,
+      ),
+    [
+      simulationDateMs,
+      effectiveTimeZone,
+      inspection.lon,
+      inspection.localSolarTime,
+      weather?.utcOffsetSeconds,
+    ],
+  );
+
+  // Country profile lookup (offline ISO-3166 table)
+  const countryCode =
+    matchedLocation?.countryCode ??
+    details?.countryCode ??
+    countryCodeFromName(matchedLocation?.country) ??
+    null;
+  const countryProfile = useMemo(() => getCountryByCode(countryCode), [countryCode]);
+  const flagSvgUrl = countryProfile ? getFlagSvgUrl(countryProfile.code) : null;
+  const flagEmoji = countryProfile ? getFlagEmoji(countryProfile.code) : '';
+
+  // Deterministic solar ephemeris (memoized per place + local solar day to avoid 4Hz recompute)
+  const solarDayStartMs = getLocalSolarDayStartUtcMs(inspection.lon, new Date(simulationDateMs));
+  const latKey = Math.round(inspection.lat * 10_000) / 10_000;
+  const lonKey = Math.round(inspection.lon * 10_000) / 10_000;
+
+  const solarEphemeris = useMemo(
+    () => computeSolarRiseSet(latKey, lonKey, new Date(solarDayStartMs + 43_200_000)),
+    [latKey, lonKey, solarDayStartMs],
+  );
+  const climateBand = useMemo(() => getClimateBand(inspection.lat), [inspection.lat]);
+  const antipode = useMemo(() => getAntipode(inspection.lat, inspection.lon), [inspection.lat, inspection.lon]);
+
+  // Summary & attribution
+  const wikiExtract = details?.extract?.trim() || '';
+  const curatedSummary = matchedLocation?.summary?.trim() || '';
+  const summaryText = wikiExtract || curatedSummary;
+  const fallbackGeoSummary = !summaryText && !detailsLoading
+    ? `${inspection.isOcean ? 'Open ocean' : 'Terrestrial surface'} coordinates in the ${climateBand ?? 'global'} zone, ${Math.round(inspection.nearestLocation.distanceKm).toLocaleString('en-US')} km from ${inspection.nearestLocation.location.name}.`
+    : '';
+  const displaySummary = summaryText || fallbackGeoSummary;
+  const canClampSummary = shouldClampSummary(displaySummary);
+  const wikiUrl = sanitizeWikipediaUrl(details?.wikipediaUrl);
+  const commonsUrl = useMemo(() => {
+    for (const p of photos) {
+      const safe = sanitizeCommonsUrl(p.commonsUrl);
+      if (safe) return safe;
+    }
+    return undefined;
+  }, [photos]);
+
+  // Merged Wikidata + curated Quick Facts
+  const mergedPopulation = formatCompactNumber(
+    details?.facts?.population ?? matchedLocation?.population,
+  );
+  const mergedArea = formatAreaKm2(details?.facts?.areaKm2);
+  const mergedHeight = formatHeightM(details?.facts?.heightM);
+  const inceptionYear = details?.facts?.inceptionYear;
+  const isUnesco = details?.facts?.isUnescoHeritage === true;
+  const officialWebsite = sanitizeOfficialWebsite(details?.facts?.officialWebsite);
+
+  const extraFacts: { label: string; value: string }[] = [];
+  if (mergedPopulation) extraFacts.push({ label: 'Population', value: mergedPopulation });
+  if (mergedArea) extraFacts.push({ label: 'Area', value: mergedArea });
+  if (mergedHeight) extraFacts.push({ label: 'Height', value: mergedHeight });
+  if (inceptionYear) extraFacts.push({ label: 'Established', value: inceptionYear });
+
+  // Weather derived formatting
+  const displayTemp = weather ? formatTemp(weather.temperatureC, weatherUnit, 1) : null;
+  const displayFeels = weather ? formatTemp(weather.apparentTempC, weatherUnit, 0) : null;
+  const displayWind = weather
+    ? formatWind(weather.windSpeedKmh, weather.windCompass, weatherUnit)
+    : null;
+  const hasHighLow =
+    weather?.dailyHighC !== undefined &&
+    weather.dailyHighC !== null &&
+    weather?.dailyLowC !== undefined &&
+    weather.dailyLowC !== null;
+  const weatherSunrise = formatLocalIsoTime(weather?.sunriseLocal);
+  const weatherSunset = formatLocalIsoTime(weather?.sunsetLocal);
+  const dailyForecast = weather?.dailyForecast?.slice(0, 3) ?? [];
+
+  // Nearby places (up to 5)
+  const nearbyPlaces = details?.nearby?.slice(0, 5) ?? [];
+
+  const markHeroFailed = (url: string) => {
+    setFailedHeroUrls((prev) => {
+      if (prev.has(url)) return prev;
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  };
+
+  const markThumbFailed = (url: string) => {
+    setFailedThumbUrls((prev) => {
+      if (prev.has(url)) return prev;
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  };
+
+  const markNearbyThumbFailed = (key: string) => {
+    setFailedNearbyKeys((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
+
+  const isHeroLoaded = activeHero !== null && loadedHeroUrl === activeHero.url;
+  const coordsText = `${formatCoordDD(inspection.lat, 'N', 'S', 2)}, ${formatCoordDD(inspection.lon, 'E', 'W', 2)}`;
+
+  const sunriseLabel = solarEphemeris
+    ? solarEphemeris.polarState === 'polar-day'
+      ? '24h Sun'
+      : solarEphemeris.polarState === 'polar-night'
+        ? 'No Sunrise'
+        : formatInstantInZone(solarEphemeris.sunriseUtcMs, effectiveTimeZone)
+    : '—';
+
+  const sunsetLabel = solarEphemeris
+    ? solarEphemeris.polarState === 'polar-day'
+      ? 'No Sunset'
+      : solarEphemeris.polarState === 'polar-night'
+        ? '24h Night'
+        : formatInstantInZone(solarEphemeris.sunsetUtcMs, effectiveTimeZone)
+    : '—';
+
+  return (
+    <div className="inspector-place-body">
+      {/* 1. 16:9 Hero Media with 3-Tier Resilient Fallback */}
+      <div
+        data-testid="place-hero-media"
+        className="place-hero-media"
+        aria-busy={detailsLoading && !activeHero}
+      >
+        {activeHero ? (
+          <button
+            type="button"
+            className="place-hero-trigger"
+            onClick={(e) => onOpenLightbox(photos, activeHero.photoIndex, e.currentTarget)}
+            aria-label={`Open ${placeTitle} photo gallery (${photos.length} ${photos.length === 1 ? 'photo' : 'photos'})`}
+          >
+            {!isHeroLoaded && <div className="place-shimmer" aria-hidden="true" />}
+            <img
+              key={activeHero.url}
+              ref={(img) => {
+                if (img && img.complete && img.naturalWidth > 0 && loadedHeroUrl !== activeHero.url) {
+                  setLoadedHeroUrl(activeHero.url);
+                }
+              }}
+              data-testid="place-hero-img"
+              src={activeHero.url}
+              alt={placeTitle}
+              className={`place-hero-img${isHeroLoaded ? ' is-loaded' : ''}`}
+              referrerPolicy="no-referrer"
+              loading="eager"
+              decoding="async"
+              onLoad={() => setLoadedHeroUrl(activeHero.url)}
+              onError={() => markHeroFailed(activeHero.url)}
+            />
+            <span className="place-hero-scrim" aria-hidden="true" />
+            <span className="place-hero-overlay">
+              <span className={`place-phase-chip is-${heroTheme}`}>
+                {inspection.daylightPhase}
+              </span>
+              {photos.length > 0 && (
+                <span className="place-photo-count mono">
+                  {photos.length} {photos.length === 1 ? 'photo' : 'photos'} ⤢
+                </span>
+              )}
+            </span>
+          </button>
+        ) : detailsLoading ? (
+          <div className={`place-hero-loading is-theme-${heroTheme}`}>
+            <div className="place-shimmer" aria-hidden="true" />
+            <span className="place-hero-loading-label mono">Loading visual feed…</span>
+          </div>
+        ) : (
+          <div
+            data-testid="place-hero-fallback"
+            className={`place-hero-fallback is-theme-${heroTheme}${inspection.isOcean ? ' is-ocean' : ''}`}
+          >
+            <svg
+              className="place-hero-orbital-arc"
+              viewBox="0 0 320 180"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle cx="160" cy="238" r="165" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1" />
+              <circle cx="160" cy="238" r="142" stroke="currentColor" strokeOpacity="0.12" strokeWidth="1" strokeDasharray="3 4" />
+              <line x1="160" y1="24" x2="160" y2="112" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1" />
+              <line x1="112" y1="68" x2="208" y2="68" stroke="currentColor" strokeOpacity="0.16" strokeWidth="1" />
+              <circle cx="160" cy="68" r="4" fill="currentColor" fillOpacity="0.55" />
+            </svg>
+            <div className="place-fallback-top">
+              <span className="place-fallback-badge mono">{formatCategoryBadge(inspection)}</span>
+              <span className={`place-phase-chip is-${heroTheme}`}>{inspection.daylightPhase}</span>
+            </div>
+            <div className="place-fallback-bottom">
+              <span className="place-fallback-coords mono">{coordsText}</span>
+              <span className="place-fallback-elev mono">
+                {inspection.isOcean ? 'Depth' : 'Elev'} {formatElevationM(effectiveElevationM)}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2. Horizontal Photo Gallery Thumbnail Strip */}
+      {visibleThumbs.length > 0 && (
+        <div
+          data-testid="place-gallery"
+          className="place-gallery"
+          role="region"
+          aria-label={`${placeTitle} photo gallery thumbnails`}
+        >
+          {visibleThumbs.map(({ photo, index }) => (
+            <button
+              key={`${photo.thumbUrl}-${index}`}
+              type="button"
+              data-testid="place-gallery-thumb"
+              className={`place-gallery-thumb${activeHero?.photoIndex === index ? ' is-active' : ''}`}
+              onClick={(e) => onOpenLightbox(photos, index, e.currentTarget)}
+              aria-label={`View photo ${index + 1} of ${photos.length}${photo.caption ? `: ${photo.caption}` : ''}`}
+            >
+              <img
+                src={photo.thumbUrl}
+                alt={photo.caption ?? placeTitle}
+                referrerPolicy="no-referrer"
+                loading="lazy"
+                decoding="async"
+                onError={() => markThumbFailed(photo.thumbUrl)}
+              />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 3. Primary Navigation / Measurement Actions (always accessible above the fold) */}
+      <div className="inspector-actions">
+        <button
+          id="inspector-zoom-btn"
+          type="button"
+          className="action-btn is-primary"
+          onClick={onZoomCloser}
+        >
+          Fly Closer
+        </button>
+        <button
+          id="inspector-measure-btn"
+          type="button"
+          className="action-btn"
+          onClick={onStartMeasure}
+        >
+          Measure
+        </button>
+        <button
+          id="inspector-clear-btn"
+          type="button"
+          className="action-btn"
+          onClick={onClear}
+        >
+          Clear
+        </button>
+      </div>
+
+      {/* 4. Live Local Wall-Clock Time & Daylight Phase */}
+      <div data-testid="place-local-time" className="place-local-time">
+        <div className="place-local-time-left">
+          <span className="place-section-kicker mono">Local Time</span>
+          <div className="place-local-time-row">
+            <span className="place-local-clock mono">{localClock.timeText}</span>
+            <span className="place-local-zone mono">{localClock.zoneLabel}</span>
+          </div>
+          <span className="place-local-date">{localClock.dateText}</span>
+        </div>
+        <div className="place-local-time-right">
+          <span className={`place-phase-chip is-${heroTheme}`}>{inspection.daylightPhase}</span>
+          <span className="place-solar-alt mono">
+            Sun {inspection.solarAltitudeDeg >= 0 ? '+' : ''}
+            {inspection.solarAltitudeDeg.toFixed(1)}°
+          </span>
+        </div>
+      </div>
+
+      {/* 5. Expandable Wikipedia / Curated Overview & Attribution */}
+      <div data-testid="place-summary" className="place-summary">
+        {details?.subtitle && <div className="place-subtitle">{details.subtitle}</div>}
+
+        {detailsLoading && !displaySummary ? (
+          <div className="place-summary-skeleton" aria-hidden="true">
+            <span className="place-skeleton-line" />
+            <span className="place-skeleton-line is-short" />
+          </div>
+        ) : (
+          displaySummary && (
+            <>
+              <p
+                className={`place-summary-text${canClampSummary && !summaryExpanded ? ' is-clamped' : ''}`}
+              >
+                {displaySummary}
+              </p>
+              {canClampSummary && (
+                <button
+                  type="button"
+                  className="place-summary-toggle"
+                  aria-expanded={summaryExpanded}
+                  onClick={() => setSummaryExpanded((v) => !v)}
+                >
+                  {summaryExpanded ? 'Show less' : 'Read more'}
+                </button>
+              )}
+            </>
+          )
+        )}
+
+        {matchedLocation?.highlights && matchedLocation.highlights.length > 0 && (
+          <div className="place-highlights" aria-label="Highlights">
+            {matchedLocation.highlights.map((chip) => (
+              <span key={chip} className="place-highlight-chip">
+                {chip}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {(isUnesco || wikiUrl || commonsUrl || officialWebsite) && (
+          <div className="place-attr-row">
+            {isUnesco && <span className="place-unesco-badge">UNESCO World Heritage</span>}
+            {wikiUrl && (
+              <a
+                href={wikiUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="place-attr-link"
+              >
+                Wikipedia ↗
+              </a>
+            )}
+            {commonsUrl && (
+              <a
+                href={commonsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="place-attr-link"
+              >
+                Commons ↗
+              </a>
+            )}
+            {officialWebsite && (
+              <a
+                href={officialWebsite}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="place-attr-link"
+              >
+                Official Site ↗
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 6. Core Coordinates, Elevation & Wikidata Quick Facts Grid */}
+      <div className="metric-grid">
+        <div className="metric-cell">
+          <span className="metric-label">Coordinates</span>
+          <span className="metric-value mono">{coordsText}</span>
+        </div>
+        <div className="metric-cell">
+          <span className="metric-label">
+            {inspection.isOcean && (effectiveElevationM ?? 0) <= 0 ? 'Bathymetry' : 'Elevation'}
+          </span>
+          <span className="metric-value mono">{formatElevationM(effectiveElevationM)}</span>
+        </div>
+        {extraFacts.map((fact) => (
+          <div key={fact.label} className="metric-cell">
+            <span className="metric-label">{fact.label}</span>
+            <span className="metric-value mono">{fact.value}</span>
+          </div>
+        ))}
+      </div>
+
+      {Math.abs(inspection.lat) >= 40 && inspection.auroraProbPct !== null && (
+        <div className="place-aurora-strip mono">
+          NOAA OVATION Aurora Chance: {inspection.auroraProbPct}%
+        </div>
+      )}
+
+      {/* 7. Offline Country Fact Card with FlagCDN SVG + Emoji Fallback */}
+      {countryProfile && (
+        <div data-testid="place-country-card" className="place-country-card">
+          <div className="place-country-head">
+            <div className="place-flag-wrap">
+              {flagSvgUrl && !flagFailed ? (
+                <img
+                  src={flagSvgUrl}
+                  alt={`${countryProfile.name} flag`}
+                  className="place-flag-img"
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => setFlagFailed(true)}
+                />
+              ) : (
+                <span className="place-flag-emoji" aria-hidden="true">
+                  {flagEmoji || countryProfile.code}
+                </span>
+              )}
+            </div>
+            <div className="place-country-titles">
+              <span className="place-country-name">{countryProfile.name}</span>
+              <span className="place-country-region">
+                {countryProfile.subregion && countryProfile.subregion !== countryProfile.region
+                  ? `${countryProfile.region} · ${countryProfile.subregion}`
+                  : countryProfile.region}
+              </span>
+            </div>
+            <span className="place-country-iso mono">{countryProfile.code}</span>
+          </div>
+
+          <div className="place-country-grid">
+            {countryProfile.capital && (
+              <div className="place-kv">
+                <span className="place-kv-label">Capital</span>
+                <span className="place-kv-value">{countryProfile.capital}</span>
+              </div>
+            )}
+            {countryProfile.population !== undefined && (
+              <div className="place-kv">
+                <span className="place-kv-label">Population</span>
+                <span className="place-kv-value mono">
+                  {formatCompactNumber(countryProfile.population)}
+                </span>
+              </div>
+            )}
+            {countryProfile.areaKm2 !== undefined && (
+              <div className="place-kv">
+                <span className="place-kv-label">Area</span>
+                <span className="place-kv-value mono">
+                  {formatAreaKm2(countryProfile.areaKm2)}
+                </span>
+              </div>
+            )}
+            {countryProfile.currency && (
+              <div className="place-kv">
+                <span className="place-kv-label">Currency</span>
+                <span className="place-kv-value">{countryProfile.currency}</span>
+              </div>
+            )}
+            {countryProfile.languages && countryProfile.languages.length > 0 && (
+              <div className="place-kv is-wide">
+                <span className="place-kv-label">Languages</span>
+                <span className="place-kv-value">
+                  {countryProfile.languages.slice(0, 4).join(', ')}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 8. Deterministic Solar Ephemeris, Climate Band & Antipode */}
+      <div data-testid="place-solar-ephemeris" className="place-ephemeris-card">
+        <div className="place-card-head">
+          <span className="place-section-kicker mono">Solar Ephemeris & Geography</span>
+          {climateBand && <span className="place-climate-pill mono">{climateBand}</span>}
+        </div>
+        <div className="place-ephemeris-grid">
+          <div className="place-kv">
+            <span className="place-kv-label">Sunrise</span>
+            <span className="place-kv-value mono">{sunriseLabel}</span>
+          </div>
+          <div className="place-kv">
+            <span className="place-kv-label">Sunset</span>
+            <span className="place-kv-value mono">{sunsetLabel}</span>
+          </div>
+          <div className="place-kv">
+            <span className="place-kv-label">Daylight</span>
+            <span className="place-kv-value mono">
+              {solarEphemeris
+                ? formatDaylightDuration(solarEphemeris.daylightMinutes, solarEphemeris.polarState)
+                : '—'}
+            </span>
+          </div>
+          <div className="place-kv">
+            <span className="place-kv-label">Solar Noon Max</span>
+            <span className="place-kv-value mono">
+              {solarEphemeris
+                ? `${solarEphemeris.solarNoonAltDeg >= 0 ? '+' : ''}${solarEphemeris.solarNoonAltDeg.toFixed(1)}°`
+                : '—'}
+            </span>
+          </div>
+          <div className="place-kv is-wide">
+            <span className="place-kv-label">Antipode</span>
+            <span className="place-kv-value mono">{formatAntipodeCoords(antipode)}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* 9. Upgraded Live Surface Weather & 3-Day Outlook */}
+      <div id="weather-strip" className="weather-strip">
+        <div className="weather-head">
+          <span className="metric-label">Live Surface Weather</span>
+          <button
+            id="weather-unit-toggle"
+            type="button"
+            className="unit-toggle mono"
+            onClick={onToggleWeatherUnit}
+            aria-label={`Switch temperature and wind units to ${weatherUnit === 'C' ? 'Fahrenheit and mph' : 'Celsius and km/h'}`}
+            aria-pressed={weatherUnit === 'F'}
+            title="Switch between Celsius/km·h and Fahrenheit/mph"
+          >
+            <span className={weatherUnit === 'C' ? 'is-active' : ''} aria-hidden="true">
+              °C
+            </span>
+            <span aria-hidden="true">|</span>
+            <span className={weatherUnit === 'F' ? 'is-active' : ''} aria-hidden="true">
+              °F
+            </span>
+          </button>
+        </div>
+
+        {weatherLoading && !weather ? (
+          <div className="weather-loading mono">Syncing live weather telemetry…</div>
+        ) : weather ? (
+          <>
+            <div className="weather-primary">
+              <span id="weather-temp" className="weather-temp mono">
+                {displayTemp}
+              </span>
+              <span className="weather-cond">{weather.conditionLabel}</span>
+              <span className="weather-feels mono">Feels {displayFeels}</span>
+            </div>
+            <div className="weather-meta mono">
+              <span>Wind {displayWind}</span>
+              <span>·</span>
+              <span>Clouds {Math.round(weather.cloudCoverPct)}%</span>
+              <span>·</span>
+              <span>{Math.round(weather.pressureHpa)} hPa</span>
+            </div>
+            {(hasHighLow || (weatherSunrise && weatherSunset)) && (
+              <div className="weather-submeta mono">
+                {hasHighLow && (
+                  <span>
+                    H {formatTemp(weather.dailyHighC as number, weatherUnit, 0)} · L{' '}
+                    {formatTemp(weather.dailyLowC as number, weatherUnit, 0)}
+                  </span>
+                )}
+                {weatherSunrise && weatherSunset && (
+                  <span>
+                    Rise {weatherSunrise} · Set {weatherSunset}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {dailyForecast.length > 0 && (
+              <div data-testid="weather-forecast" className="weather-forecast">
+                {dailyForecast.map((day, idx) => (
+                  <div key={day.date} className="weather-forecast-row">
+                    <span className="weather-fc-day mono">
+                      {formatForecastDayLabel(day.date, idx)}
+                    </span>
+                    <span className="weather-fc-cond">{day.condition}</span>
+                    <span className="weather-fc-extra mono">
+                      {day.precipProbMax !== null && day.precipProbMax > 0
+                        ? `${Math.round(day.precipProbMax)}%`
+                        : day.uvIndexMax !== null
+                          ? `UV ${Math.round(day.uvIndexMax)}`
+                          : ''}
+                    </span>
+                    <span className="weather-fc-temps mono">
+                      <span>{formatTemp(day.tempMaxC, weatherUnit, 0)}</span>
+                      <span className="weather-fc-low">
+                        {formatTemp(day.tempMinC, weatherUnit, 0)}
+                      </span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="weather-loading mono">Live weather temporarily unavailable</div>
+        )}
+      </div>
+
+      {/* 10. Clickable Nearby Notable Places */}
+      {nearbyPlaces.length > 0 && (
+        <div data-testid="place-nearby-list" className="place-nearby-section">
+          <div className="place-card-head">
+            <span className="place-section-kicker mono">Nearby Notable Places</span>
+            <span className="place-nearby-count mono">{nearbyPlaces.length}</span>
+          </div>
+          <div className="place-nearby-items">
+            {nearbyPlaces.map((nearby) => {
+              const key = `${nearby.wikiTitle}-${nearby.lat.toFixed(4)}-${nearby.lon.toFixed(4)}`;
+              const thumb = !failedNearbyKeys.has(key)
+                ? sanitizeImageUrl(nearby.thumbnailUrl)
+                : undefined;
+
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  data-testid="place-nearby-item"
+                  className="place-nearby-item"
+                  onClick={() => onSelectNearbyPlace(nearby)}
+                >
+                  <span className="place-nearby-thumb" aria-hidden="true">
+                    {thumb ? (
+                      <img
+                        src={thumb}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
+                        onError={() => markNearbyThumbFailed(key)}
+                      />
+                    ) : (
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                        <circle cx="12" cy="10" r="3" />
+                      </svg>
+                    )}
+                  </span>
+                  <span className="place-nearby-text">
+                    <span className="place-nearby-title">{nearby.title}</span>
+                    {nearby.description && (
+                      <span className="place-nearby-desc">{nearby.description}</span>
+                    )}
+                  </span>
+                  <span className="place-nearby-dist mono">
+                    {formatDistanceKm(nearby.distanceKm)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Nearest curated landmark readout for raw globe clicks */}
+      {!matchedLocation && (
+        <div className="inspector-sub mono">
+          Nearest: {inspection.nearestLocation.location.name} (
+          {Math.round(inspection.nearestLocation.distanceKm).toLocaleString('en-US')} km) ·{' '}
+          {inspection.latDMS}, {inspection.lonDMS}
+        </div>
+      )}
+    </div>
+  );
+}
