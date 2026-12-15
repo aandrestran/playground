@@ -7,6 +7,9 @@ It is intentionally **not** part of `npm run test` (Vitest stays fast/green).
 ## Run
 
 ```bash
+python3 -m pip install -r tests/e2e/requirements.txt
+python3 -m playwright install --only-shell chromium
+E2E_OFFLINE=1 tests/e2e/run.sh         # CI checks against bundled assets and test fixtures
 tests/e2e/run.sh                       # npm run build → npm run preview (free port) → all tiers
 E2E_TIER=tier2 tests/e2e/run.sh        # a single tier (selfcheck|tier1|tier2|tier3|tier4)
 tests/e2e/run.sh -k lightbox -x        # any pytest args are passed through
@@ -45,6 +48,7 @@ and the platform libraries for WebKit.
 | `E2E_SKIP_BUILD=1` | reuse last build in `artifacts/dist/` |
 | `E2E_PORT` | fixed preview port (default: random free port) |
 | `E2E_STRICT=1` | missing contract selectors fail instead of xfail |
+| `E2E_OFFLINE=1` | omit tests marked `live` and block browser requests for external assets and live APIs |
 | `E2E_TIER` | run one tier (pytest `-m`) |
 | `E2E_NET_TIMEOUT_MS` | wait budget for network-backed UI (default 20000) |
 | `E2E_APP_READY_TIMEOUT_MS` | loading-curtain wait (default 90000) |

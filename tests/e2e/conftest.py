@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections import defaultdict
 
@@ -13,6 +14,7 @@ import helpers as H
 TIERS = ("selfcheck", "tier1", "tier2", "tier3", "tier4")
 _TIER_ORDER = {t: i for i, t in enumerate(TIERS)}
 _VP_ORDER = {k: i for i, k in enumerate(H.VIEWPORTS)}
+OFFLINE = os.environ.get("E2E_OFFLINE") == "1"
 
 
 def pytest_configure(config):
@@ -38,7 +40,11 @@ def _viewport_sort_key(item) -> tuple[int, int]:
     return (tier_idx, len(_VP_ORDER))
 
 
-def pytest_collection_modifyitems(items):
+def pytest_collection_modifyitems(config, items):
+    if OFFLINE:
+        live = [item for item in items if item.get_closest_marker("live")]
+        config.hook.pytest_deselected(items=live)
+        items[:] = [item for item in items if not item.get_closest_marker("live")]
     items.sort(key=_viewport_sort_key)
 
 
@@ -92,6 +98,8 @@ class _PagePool:
             timezone_id="UTC",
             locale="en-US",
         )
+        if OFFLINE:
+            ctx.route("**/*", H.bundled_only)
         page = ctx.new_page()
         page.set_default_timeout(10000)
         page.console_errors = []

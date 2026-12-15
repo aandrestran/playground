@@ -40,6 +40,7 @@ class TestSearchCapsule:
         assert cap.locator("#brand-home-btn").count() == 1, "#brand-home-btn must live inside .search-capsule"
         assert cap.locator(H.SEARCH_INPUT).count() == 1, "#global-search-input must live inside .search-capsule"
 
+    @pytest.mark.live
     def test_typing_shows_results_with_thumbnails_and_flags(self, page):
         items = H.search(page, "Tokyo")
         H.wait_visible(page, H.SEARCH_LIST)
@@ -265,6 +266,7 @@ class TestInspector:
         H.open_place(page, "Tokyo")
         H.hero_ok(page)
 
+    @pytest.mark.live
     def test_hero_image_loads_for_tokyo(self, page):
         H.open_place(page, "Tokyo")
         kind = H.hero_ok(page)
@@ -286,6 +288,7 @@ class TestInspector:
         H.click(page, "#inspector-close-btn")
         H.wait_hidden(page, H.INSPECTOR)
 
+    @pytest.mark.live
     def test_gallery_thumbs(self, page):
         H.open_place(page, "Tokyo")
         H.need(page, '[data-testid="place-gallery"]', timeout=H.NET_TIMEOUT_MS, visible=True)
@@ -311,6 +314,7 @@ def _serve_photo(page, url):
 
 
 class TestLightbox:
+    @pytest.mark.live
     def test_landscape_photo_clears_caption_and_attribution(self, make_page):
         page = make_page(812, 375, mobile=True)
         _open_lightbox(page)
@@ -363,6 +367,7 @@ class TestLightbox:
         expect(image).to_have_attribute("src", fallback)
         expect(image).to_have_class(re.compile(r"is-loaded"))
 
+    @pytest.mark.live
     def test_open_from_gallery(self, page):
         _open_lightbox(page)
         H.need_all(page, ['[data-testid="lightbox-close-btn"]', '[data-testid="lightbox-prev-btn"]', '[data-testid="lightbox-next-btn"]'])
@@ -371,12 +376,14 @@ class TestLightbox:
         assert lb.get_attribute("aria-modal") == "true"
         assert H.wait_some_image_loaded(page, f"{H.LIGHTBOX} img") >= 1
 
+    @pytest.mark.live
     def test_escape_closes(self, page):
         _open_lightbox(page)
         page.keyboard.press("Escape")
         H.wait_hidden(page, H.LIGHTBOX)
         assert H.is_visible(page, H.INSPECTOR), "closing lightbox via Escape must keep inspector open"
 
+    @pytest.mark.live
     def test_arrow_keys_navigate(self, page):
         _open_lightbox(page)
         count = page.locator('[data-testid="place-gallery-thumb"]').count()
@@ -390,6 +397,7 @@ class TestLightbox:
         page.wait_for_timeout(200)
         assert _lightbox_img_src(page) == a, "ArrowLeft should go back"
 
+    @pytest.mark.live
     def test_buttons_navigate_and_close(self, page):
         _open_lightbox(page)
         count = page.locator('[data-testid="place-gallery-thumb"]').count()

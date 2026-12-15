@@ -43,6 +43,7 @@ def _wait_weather_settled(page) -> bool:
 
 # ------------------------------------------------------------------ workloads
 @pytest.mark.parametrize("slug,query,pattern", QUERIES, ids=[q[0] for q in QUERIES])
+@pytest.mark.live
 def test_search_returns_results_with_thumbnails(page, slug, query, pattern):
     _polite()
     items = H.search(page, query)
@@ -69,6 +70,7 @@ def test_search_returns_results_with_thumbnails(page, slug, query, pattern):
 
 
 @pytest.mark.parametrize("slug,query,pattern", QUERIES, ids=[q[0] for q in QUERIES])
+@pytest.mark.live
 def test_select_shows_rich_inspector(page, slug, query, pattern):
     _polite()
     if slug == "everest":
@@ -102,6 +104,7 @@ def test_select_shows_rich_inspector(page, slug, query, pattern):
         H.shot(page, f"t4_inspector_{slug}")
 
 
+@pytest.mark.live
 def test_journey_search_gallery_lightbox_nearby(page):
     H.open_place(page, "Paris")
     assert H.hero_ok(page) == "img", "expected real hero photo for Paris"
@@ -128,6 +131,7 @@ def test_journey_search_gallery_lightbox_nearby(page):
     assert not page.page_errors
 
 
+@pytest.mark.live
 def test_journey_mobile_search_to_sheet(make_page):
     page = make_page(390, 844, mobile=True)
     H.open_place(page, "Tokyo")
@@ -159,6 +163,7 @@ def _expect_json(resp, route):
 class TestPlaceSearchApi:
     route = "/api/place-search"
 
+    @pytest.mark.live
     def test_ok_schema(self, api):
         r = api.get(f"{self.route}?q=tokyo")
         assert r.status == 200
@@ -174,6 +179,7 @@ class TestPlaceSearchApi:
         assert any("tokyo" in x["name"].lower() for x in body["results"])
 
     @pytest.mark.parametrize("q", ["Paris", "Everest", "S%C3%A3o%20Paulo", "sao%20paulo"])
+    @pytest.mark.live
     def test_workload_queries(self, api, q):
         _polite()
         r = api.get(f"{self.route}?q={q}")  # follows 308 canonicalization
@@ -204,6 +210,7 @@ class TestPlaceSearchApi:
 class TestPlaceDetailsApi:
     route = "/api/place-details"
 
+    @pytest.mark.live
     def test_title_schema(self, api):
         r = api.get(f"{self.route}?title=Tokyo&lat=35.68&lon=139.69")
         assert r.status == 200
@@ -225,6 +232,7 @@ class TestPlaceDetailsApi:
         if site:
             assert site.startswith("https://")
 
+    @pytest.mark.live
     def test_reverse_geo_ocean_is_200_null_details(self, api):
         r = api.get(f"{self.route}?lat=0.00&lon=-140.00")
         assert r.status == 200
@@ -254,6 +262,7 @@ class TestPlaceDetailsApi:
 class TestWeatherApi:
     route = "/api/weather"
 
+    @pytest.mark.live
     def test_ok_schema(self, api):
         r = api.get(f"{self.route}?lat=35.7&lon=139.7")
         body = _expect_json(r, self.route)
@@ -267,6 +276,7 @@ class TestWeatherApi:
             assert k in body, f"missing {k}"
         assert isinstance(body["temperatureC"], (int, float))
 
+    @pytest.mark.live
     def test_extended_fields(self, api):
         r = api.get(f"{self.route}?lat=35.7&lon=139.7")
         body = _expect_json(r, self.route)

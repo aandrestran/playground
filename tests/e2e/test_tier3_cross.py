@@ -68,6 +68,7 @@ def test_canvas_click_dismisses_transient_popover(page, key):
     H.wait_hidden(page, TRANSIENT_OPENERS[key][1])
 
 
+@pytest.mark.live
 def test_escape_cascade_lightbox_then_inspector(page):
     H.open_place(page, "Tokyo")
     H.need(page, '[data-testid="place-gallery-thumb"]', timeout=H.NET_TIMEOUT_MS, visible=True)
@@ -174,6 +175,7 @@ def test_inspector_measure_button_shows_banner(page):
     H.wait_hidden(page, "#measure-banner")
 
 
+@pytest.mark.live
 def test_lightbox_modal_blocks_search_shortcut(page):
     """Regression (#26/#27 P1): '/' and Ctrl+K must not escape PhotoLightbox modal."""
     H.open_place(page, "Tokyo")
@@ -366,6 +368,7 @@ def test_weather_unit_persists_across_places(page):
         tog2.click()
 
 
+@pytest.mark.live
 def test_nearby_item_switches_place(page):
     H.open_place(page, "Paris")
     item = H.need(page, '[data-testid="place-nearby-item"]', timeout=H.NET_TIMEOUT_MS, visible=True)
