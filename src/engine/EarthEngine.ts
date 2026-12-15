@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { computeAstronomyState, computeSurfaceSolarInfo, type AstronomyState } from './AstronomySystem';
 import { AuroraLayer } from './AuroraLayer';
+import { captureViewState, resolveViewState, type CameraViewState } from './viewState';
 import { CameraController } from './CameraController';
 import { LandmarkLayer } from './LandmarkLayer';
 import {
@@ -8,7 +9,6 @@ import {
   EARTH_RADIUS_KM,
   formatCoordDMS,
   latLonToVector3,
-  vector3ToLatLon,
 } from './math/geo';
 import { intersectDisplacedEarth } from './math/terrainRaycast';
 import { MeasurementLayer } from './MeasurementLayer';
@@ -130,7 +130,7 @@ export class EarthEngine {
   private naturalEvents: LiveNaturalEvent[] = [];
   private eventsSyncStatus: LiveFeedStatus = 'syncing';
   private isMeasuring = false;
-  private pendingInitialView: { lat: number; lon: number; altKm?: number } | null = null;
+  private pendingInitialView: CameraViewState | null = null;
 
   private tleSyncStatus: LiveFeedStatus = 'syncing';
   private cloudSyncStatus: LiveFeedStatus = 'syncing';
@@ -510,17 +510,8 @@ export class EarthEngine {
     this.applyAstronomyFrame(astro);
 
     if (this.pendingInitialView) {
-      const { lat, lon, altKm } = this.pendingInitialView;
+      this.flyToView(this.pendingInitialView, true);
       this.pendingInitialView = null;
-      const worldDir = this.latLonToWorldDirection(lat, lon);
-      const dist = THREE.MathUtils.clamp(
-        1.0 + (altKm ?? 14900) / EARTH_RADIUS_KM,
-        1.22,
-        24.0,
-      );
-      this.camera.position.copy(worldDir).multiplyScalar(Math.min(dist + 0.65, 24.0));
-      this.camera.lookAt(0, 0, 0);
-      this.cameraController?.flyToDirection(worldDir, dist, new THREE.Vector3(0, 0, 0), 1.3);
       return;
     }
 
@@ -1539,42 +1530,35 @@ export class EarthEngine {
     this.emitTelemetryNow();
   }
 
-  public getCameraViewState(): { lat: number; lon: number; altKm: number } {
-    this.earthSpinGroup.updateMatrixWorld(true);
-    this.invEarthWorldMatrix.copy(this.earthSpinGroup.matrixWorld).invert();
-    this.tmpCamLocal.copy(this.camera.position).applyMatrix4(this.invEarthWorldMatrix);
-    const { lat, lon } = vector3ToLatLon(this.tmpCamLocal);
-    const altKm = Math.max(0, Math.round((this.camera.position.length() - 1.0) * EARTH_RADIUS_KM));
-    return {
-      lat: Math.round(lat * 10000) / 10000,
-      lon: Math.round(lon * 10000) / 10000,
-      altKm,
-    };
+  public getCameraViewState(): CameraViewState {
+    return captureViewState(
+      this.camera.position,
+      this.cameraController?.controls.target ?? new THREE.Vector3(),
+      this.earthSpinGroup.getWorldQuaternion(new THREE.Quaternion()),
+    );
   }
 
-  public restoreViewState(lat: number, lon: number, altKm?: number): void {
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-    const safeLat = THREE.MathUtils.clamp(lat, -89.5, 89.5);
-    const safeLon = ((((lon + 180) % 360) + 360) % 360) - 180;
-    const safeAlt =
-      altKm !== undefined && Number.isFinite(altKm)
-        ? THREE.MathUtils.clamp(altKm, 1400, 150000)
-        : undefined;
-
+  public restoreViewState(view: CameraViewState): void {
     if (!this.textures) {
-      this.pendingInitialView = { lat: safeLat, lon: safeLon, altKm: safeAlt };
+      this.pendingInitialView = view;
       return;
     }
+    this.flyToView(view, false);
+  }
 
+  private flyToView(view: CameraViewState, initial: boolean): void {
+    if (!this.cameraController) return;
     this.followingSatelliteId = null;
-    this.cameraController?.setFollowMode(false);
-    const worldDir = this.latLonToWorldDirection(safeLat, safeLon);
-    const dist = THREE.MathUtils.clamp(
-      1.0 + (safeAlt ?? 14900) / EARTH_RADIUS_KM,
-      1.22,
-      24.0,
+    this.cameraController.setFollowMode(false);
+    const { direction, distance, target } = resolveViewState(
+      view, this.earthSpinGroup.getWorldQuaternion(new THREE.Quaternion()),
     );
-    this.cameraController?.flyToDirection(worldDir, dist, new THREE.Vector3(0, 0, 0), 1.2);
+    if (initial) {
+      this.cameraController.controls.target.copy(target);
+      this.camera.position.copy(target).addScaledVector(direction, distance + 0.65);
+      this.camera.lookAt(target);
+    }
+    this.cameraController.flyToDirection(direction, distance, target, initial ? 1.3 : 1.2);
   }
 
   public captureCleanSnapshotDataUrl(): string {

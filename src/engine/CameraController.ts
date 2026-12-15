@@ -18,6 +18,11 @@ const DEFAULT_MIN_DISTANCE = 1.16;
 const CHASE_MIN_DISTANCE = 0.14;
 const MAX_CHASE_ACQUISITION_SEC = 2.4;
 
+/** A shared chase viewpoint stays close to its pivot without tracking a moving spacecraft. */
+function orbitMinimum(target: THREE.Vector3): number {
+  return target.lengthSq() < 1e-6 ? DEFAULT_MIN_DISTANCE : CHASE_MIN_DISTANCE;
+}
+
 function isFiniteVec3(v: THREE.Vector3): boolean {
   return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 }
@@ -285,7 +290,7 @@ export class CameraController {
     const startDir =
       startOffset.lengthSq() > 1e-12 ? startOffset.normalize() : worldDirection.clone().normalize();
     const endDir = worldDirection.clone().normalize();
-    const settledMinDist = target.lengthSq() < 1e-6 ? DEFAULT_MIN_DISTANCE : CHASE_MIN_DISTANCE;
+    const settledMinDist = orbitMinimum(target);
 
     this.transition = {
       startDir,
@@ -364,7 +369,7 @@ export class CameraController {
     }
 
     // Keep minDistance flexible during pivot-return transitions so exiting chase never jumps on Frame 1
-    this.controls.minDistance = this.transition ? CHASE_MIN_DISTANCE : DEFAULT_MIN_DISTANCE;
+    this.controls.minDistance = this.transition ? CHASE_MIN_DISTANCE : orbitMinimum(this.controls.target);
 
     if (this.transition) {
       this.transition.elapsed += safeDt;
@@ -386,7 +391,7 @@ export class CameraController {
       if (rawT >= 1) {
         this.controls.target.copy(this.transition.endTarget);
         this.transition = null;
-        this.controls.minDistance = DEFAULT_MIN_DISTANCE;
+        this.controls.minDistance = orbitMinimum(this.controls.target);
       }
     }
 

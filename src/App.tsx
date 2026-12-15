@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
+import { formatViewHash, parseViewHash } from '@/engine/viewState';
 import { fetchSurfaceWeather } from '@/services/weatherService';
 import type {
   CameraPresetId,
@@ -75,28 +76,6 @@ const INITIAL_PROGRESS: LoadProgress = {
   currentAsset: 'Initializing WebGL2 context',
   ready: false,
 };
-
-function parseViewHash(hash: string): { lat: number; lon: number; altKm?: number } | null {
-  if (!hash || hash.length < 2) return null;
-  const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-  const params = new URLSearchParams(raw);
-  const latRaw = params.get('lat');
-  const lonRaw = params.get('lon');
-  if (latRaw === null || lonRaw === null || latRaw.trim() === '' || lonRaw.trim() === '') {
-    return null;
-  }
-
-  const lat = Number(latRaw);
-  const lon = Number(lonRaw);
-  if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-    return null;
-  }
-
-  const altRaw = params.get('alt');
-  const altNum = altRaw !== null && altRaw.trim() !== '' ? Number(altRaw) : undefined;
-  const altKm = altNum !== undefined && Number.isFinite(altNum) ? altNum : undefined;
-  return { lat, lon, altKm };
-}
 
 function isTextEntryTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -186,7 +165,7 @@ export function App() {
     const initialHashView = parseViewHash(window.location.hash);
     if (initialHashView) {
       setActivePreset(null);
-      engine.restoreViewState(initialHashView.lat, initialHashView.lon, initialHashView.altKm);
+      engine.restoreViewState(initialHashView);
     }
 
     const onHashChange = () => {
@@ -198,7 +177,7 @@ export function App() {
       const parsed = parseViewHash(window.location.hash);
       if (parsed) {
         setActivePreset(null);
-        engine.restoreViewState(parsed.lat, parsed.lon, parsed.altKm);
+        engine.restoreViewState(parsed);
       }
     };
     window.addEventListener('hashchange', onHashChange);
@@ -496,7 +475,7 @@ export function App() {
   const handleShareView = useCallback(() => {
     const view = engineRef.current?.getCameraViewState();
     if (!view) return;
-    const hash = `#lat=${view.lat.toFixed(4)}&lon=${view.lon.toFixed(4)}&alt=${view.altKm}`;
+    const hash = formatViewHash(view);
     window.history.replaceState(null, '', hash);
     const fullUrl = window.location.href;
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
