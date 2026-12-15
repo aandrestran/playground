@@ -347,6 +347,20 @@ export function ControlDrawer({
               onToggle={() => toggle('terrainRelief')}
             />
 
+            <SwitchRow
+              id="toggle-country-borders"
+              label="Country borders"
+              hint="Approximate land borders from Natural Earth"
+              checked={layers.countryBorders}
+              onToggle={() => toggle('countryBorders')}
+            />
+            <SwitchRow
+              id="toggle-graticule"
+              label="Latitude & longitude"
+              hint="15° grid with a brighter equator and prime meridian"
+              checked={layers.graticule}
+              onToggle={() => toggle('graticule')}
+            />
             <span className="section-label">Live events</span>
             <SwitchRow
               id="toggle-earthquakes"
@@ -777,6 +791,7 @@ export function ControlDrawer({
 
             <span className="section-label">Scientific Data Sources</span>
             <div className="credits-block">
+              <span>Approximate land borders from Natural Earth, 1:110m. Simplified for global views.</span>
               <span>
                 EUMETSAT cloud cover updates every three hours. The bundled NASA maps use 2K, 4K or 8K imagery from Solar System Scope (CC BY 4.0).
               </span>

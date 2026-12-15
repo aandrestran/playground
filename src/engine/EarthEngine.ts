@@ -3,6 +3,7 @@ import { computeAstronomyState, computeSurfaceSolarInfo, type AstronomyState } f
 import { AuroraLayer } from './AuroraLayer';
 import { captureViewState, resolveViewState, type CameraViewState } from './viewState';
 import { CameraController, earthMoonFrame, orbitalDistance } from './CameraController';
+import type { CountryBorders } from './CountryBorders';
 import { LandmarkLayer } from './LandmarkLayer';
 import {
   EARTH_OBLIQUITY_RAD,
@@ -64,6 +65,8 @@ export const DEFAULT_LAYERS: LayerSettings = {
   liveAurora: true,
   terrainRelief: true,
   displacementScale: 0.018,
+  countryBorders: false,
+  graticule: false,
   landmarks: true,
   earthquakes: true,
   naturalEvents: true,
@@ -108,6 +111,9 @@ export class EarthEngine {
   private atmosphereMaterial: THREE.ShaderMaterial | null = null;
   private auroraLayer: AuroraLayer | null = null;
   private landmarkLayer: LandmarkLayer | null = null;
+  private countryBorders: CountryBorders | null = null;
+  private loadingBorders = false;
+  private readonly onBorderError?: () => void;
   private planetaryEventsLayer: PlanetaryEventsLayer | null = null;
   private measurementLayer: MeasurementLayer | null = null;
   private satelliteSystem: SatelliteSystem | null = null;
@@ -210,11 +216,13 @@ export class EarthEngine {
     callbacks: {
       onTelemetry: (snapshot: TelemetrySnapshot) => void;
       onProgress: (progress: LoadProgress) => void;
+      onBorderError?: () => void;
     },
   ) {
     this.container = container;
     this.onTelemetry = callbacks.onTelemetry;
     this.onProgress = callbacks.onProgress;
+    this.onBorderError = callbacks.onBorderError;
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
@@ -402,6 +410,7 @@ export class EarthEngine {
         uCloudShadowsEnabled: { value: 1 },
         uIsLiveClouds: { value: 0 },
         uCityLightsEnabled: { value: 1 },
+        uGrid: { value: 0 },
         uAtmosphereEnabled: { value: 1 },
         uTerrainRelief: { value: 1 },
         uDisplacementScale: { value: this.layers.displacementScale },
@@ -474,6 +483,7 @@ export class EarthEngine {
       textures.sampleShapedLandHeight,
     );
     this.earthSpinGroup.add(this.landmarkLayer.group);
+    this.syncCountryBorders();
 
     // 9. Live Planetary Events (USGS Earthquakes & NASA EONET natural events)
     this.planetaryEventsLayer = new PlanetaryEventsLayer();
@@ -757,6 +767,7 @@ export class EarthEngine {
       u.uCloudShadowsEnabled.value = this.layers.clouds && this.layers.cloudShadows ? 1 : 0;
       u.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
       u.uCityLightsEnabled.value = this.layers.cityLights ? 1 : 0;
+      u.uGrid.value = this.layers.graticule ? 1 : 0;
       u.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
       u.uTerrainRelief.value = this.layers.terrainRelief ? 1 : 0;
       u.uDisplacementScale.value = this.layers.displacementScale;
@@ -1218,6 +1229,30 @@ export class EarthEngine {
     }
   };
 
+  private syncCountryBorders(): void {
+    if (this.countryBorders) {
+      this.countryBorders.segments.visible = this.layers.countryBorders;
+      if (this.layers.countryBorders) {
+        this.countryBorders.setDisplacement(this.layers.terrainRelief ? this.layers.displacementScale : 0);
+      }
+    } else if (this.layers.countryBorders && !this.loadingBorders && this.textures) {
+      this.loadingBorders = true;
+      // Leave the atlas out of the startup bundle. Recheck the toggle after a slow import.
+      void import('./CountryBorders').then(({ CountryBorders }) => {
+        if (this.disposed || !this.layers.countryBorders || !this.textures) return;
+        this.countryBorders = new CountryBorders(this.textures.sampleShapedLandHeight);
+        this.earthSpinGroup.add(this.countryBorders.segments);
+        this.syncCountryBorders();
+      }).catch(() => {
+        if (this.disposed || !this.layers.countryBorders) return;
+        this.layers.countryBorders = false;
+        this.onBorderError?.();
+      }).finally(() => {
+        this.loadingBorders = false;
+      });
+    }
+  }
+
   // --- Public Imperative Controls called by React HUD ---
 
   public updateLayers(patch: Partial<LayerSettings>): void {
@@ -1251,6 +1286,7 @@ export class EarthEngine {
       (cleanPatch.displacementScale !== undefined &&
         cleanPatch.displacementScale !== this.layers.displacementScale);
     this.layers = { ...this.layers, ...cleanPatch };
+    if (cleanPatch.countryBorders !== undefined || reliefChanged) this.syncCountryBorders();
     if (cloudModeChanged) {
       this.applyActiveCloudTexture();
       if (this.layers.liveClouds && !this.liveCloudTexture && this.cloudSyncStatus !== 'syncing') {
@@ -1626,6 +1662,7 @@ export class EarthEngine {
         // Dramatic low-angle oblique view over Mount Everest & Tibetan Plateau
         if (!this.layers.terrainRelief) this.layers.terrainRelief = true;
         this.layers.displacementScale = Math.max(this.layers.displacementScale, 0.028);
+        this.syncCountryBorders();
         this.landmarkLayer?.syncTerrainRelief(
           this.layers.terrainRelief,
           this.layers.displacementScale,
@@ -1707,6 +1744,7 @@ export class EarthEngine {
     this.atmosphereMaterial?.dispose();
     this.auroraLayer?.dispose();
     this.landmarkLayer?.dispose();
+    this.countryBorders?.dispose();
     this.planetaryEventsLayer?.dispose();
     this.measurementLayer?.dispose();
     this.satelliteSystem?.dispose();

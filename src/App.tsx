@@ -159,6 +159,10 @@ export function App() {
     const engine = new EarthEngine(host, {
       onTelemetry: (snap) => setTelemetry(snap),
       onProgress: (p) => setProgress(p),
+      onBorderError: () => {
+        setLayers((previous) => ({ ...previous, countryBorders: false }));
+        showToast('Country borders unavailable');
+      },
     });
     engineRef.current = engine;
 
@@ -190,7 +194,7 @@ export function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, []);
+  }, [showToast]);
 
   // Hydrate live Open-Meteo surface weather whenever an inspected coordinate changes (0.1° quantized)
   const weatherLat = telemetry.inspection

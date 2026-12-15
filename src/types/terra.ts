@@ -281,6 +281,8 @@ export interface LayerSettings {
   liveAurora: boolean;
   terrainRelief: boolean;
   displacementScale: number;
+  countryBorders: boolean;
+  graticule: boolean;
   landmarks: boolean;
   earthquakes: boolean;
   naturalEvents: boolean;
