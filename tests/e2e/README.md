@@ -7,6 +7,9 @@ It is intentionally **not** part of `npm run test` (Vitest stays fast/green).
 ## Run
 
 ```bash
+python3 -m pip install -r tests/e2e/requirements.txt
+python3 -m playwright install --only-shell chromium
+E2E_OFFLINE=1 tests/e2e/run.sh         # CI checks against bundled assets and test fixtures
 tests/e2e/run.sh                       # npm run build → npm run preview (free port) → all tiers
 E2E_TIER=tier2 tests/e2e/run.sh        # a single tier (selfcheck|tier1|tier2|tier3|tier4)
 tests/e2e/run.sh -k lightbox -x        # any pytest args are passed through
@@ -34,8 +37,10 @@ python3 tests/e2e/benchmark.py --runs 3 --browser webkit
 Each sample uses a fresh context, a fixed sun position, bundled textures, and blocked
 live feeds. The script reports the time to submit the first frame, encoded texture
 bytes, and median draw calls and frame interval over the last ten of 36 frames.
-These are browser command timings. GPU completion, physical display latency and
-device memory usage need separate measurements on the target device. Chromium
+`map_allocations` counts WebGL2 `texStorage2D` requests for mipmapped 2:1 RGBA8 maps.
+`map_storage_bytes` sums the requested bytes for every allocated mip level. It
+excludes other textures, render targets and driver overhead. GPU completion, physical
+display latency and actual memory use require measurements on the device. Chromium
 uses SwiftShader. The WebKit run needs `python3 -m playwright install webkit`
 and the platform libraries for WebKit.
 
@@ -45,6 +50,7 @@ and the platform libraries for WebKit.
 | `E2E_SKIP_BUILD=1` | reuse last build in `artifacts/dist/` |
 | `E2E_PORT` | fixed preview port (default: random free port) |
 | `E2E_STRICT=1` | missing contract selectors fail instead of xfail |
+| `E2E_OFFLINE=1` | omit tests marked `live` and block browser requests for external assets and live APIs |
 | `E2E_TIER` | run one tier (pytest `-m`) |
 | `E2E_NET_TIMEOUT_MS` | wait budget for network-backed UI (default 20000) |
 | `E2E_APP_READY_TIMEOUT_MS` | loading-curtain wait (default 90000) |
