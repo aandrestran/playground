@@ -278,10 +278,26 @@ export class CameraController {
     }
   }
 
+  /** OrbitControls retains drag velocity across camera moves. Consume it without
+   * moving the starting pose, even when very few frames run during a flight. */
+  private clearDragMomentum(): void {
+    if (!this.controls.enableDamping) return;
+    this.tmpVecA.copy(this.camera.position);
+    this.tmpVecB.copy(this.controls.target);
+    this.tmpQuat.copy(this.camera.quaternion);
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = true;
+    this.camera.position.copy(this.tmpVecA);
+    this.controls.target.copy(this.tmpVecB);
+    this.camera.quaternion.copy(this.tmpQuat);
+  }
+
   public setFollowMode(active: boolean): void {
     const wasFollowing = this.isFollowing;
     this.isFollowing = active;
     if (active) {
+      this.clearDragMomentum();
       this.overview = null;
       this.transition = null;
       // Always acquire cleanly whenever entering follow mode or switching target spacecraft
@@ -344,6 +360,7 @@ export class CameraController {
       return;
     }
 
+    this.clearDragMomentum();
     this.isFollowing = false;
     this.isAcquiringFollow = false;
     this.acquireElapsedSec = 0;

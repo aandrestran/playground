@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
+  CameraController,
   computeChaseCameraPosition,
   framePlace,
   slerpUnitDirections,
@@ -37,6 +38,23 @@ describe('focused places on narrow screens', () => {
 });
 
 describe('camera chase acquisition, displaced terrain picking & landmark alignment', () => {
+  it('drops drag momentum when beginning a satellite chase and accepts subsequent gestures', () => {
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(0, 0, 3.5);
+    const element = Object.assign(new EventTarget(), { style: {}, ownerDocument: new EventTarget() });
+    const controller = new CameraController(camera, element as unknown as HTMLElement);
+    controller.controls.rotateLeft(0.9);
+    const satellite = new THREE.Vector3(1.07, 0, 0);
+    controller.setFollowMode(true);
+    for (let frame = 0; frame < 30; frame++) controller.update(0.12, satellite);
+    const expected = computeChaseCameraPosition(satellite);
+    expect(camera.position.distanceTo(expected)).toBeLessThan(1e-6);
+    controller.controls.rotateLeft(0.5);
+    controller.update(0.12, satellite);
+    expect(camera.position.distanceTo(expected)).toBeGreaterThan(0.001);
+    controller.dispose();
+  });
+
   it('completes antipodal chase-camera acquisition cleanly without ever entering Earth', () => {
     const pausedSatellite = new THREE.Vector3(1.07, 0, 0);
     const cameraPos = new THREE.Vector3(-3.35, 0, 0);
