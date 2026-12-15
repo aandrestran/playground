@@ -307,6 +307,7 @@ export function ControlDrawer({
 
       {!infoOpen && (
       <div
+        key={tab}
         id={`panel-${tab}`}
         className="drawer-body"
         role="tabpanel"

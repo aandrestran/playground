@@ -6,6 +6,7 @@ import {
   formatPlaceBadge,
   formatPlaceSubtitle,
   resolveLocationCountryCode,
+  searchResultKey,
   type SearchGroup,
   type SearchResult,
 } from '@/ui/search/searchModel';
@@ -298,14 +299,9 @@ export function SearchResults({
                   const optionIdx = runningIdx;
                   runningIdx += 1;
                   const isHighlighted = optionIdx === highlightIdx;
-                  const rowKey =
-                    res.kind === 'location'
-                      ? `${group.id}-loc-${res.item.id}-${optionIdx}`
-                      : `${group.id}-sat-${res.item.noradId}-${optionIdx}`;
-
                   return (
                     <button
-                      key={rowKey}
+                      key={searchResultKey(res)}
                       ref={(node) => {
                         if (node) optionRefs.current.set(optionIdx, node);
                         else optionRefs.current.delete(optionIdx);
@@ -317,7 +313,7 @@ export function SearchResults({
                       data-testid="search-result-item"
                       aria-selected={isHighlighted}
                       className={`search-rich-item${isHighlighted ? ' is-highlighted' : ''}`}
-                      onMouseEnter={() => onHighlight(optionIdx)}
+                      onMouseMove={() => onHighlight(optionIdx)}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onCommit(res)}
                     >
@@ -339,7 +335,6 @@ export function SearchResults({
         <div className="search-recents-footer">
           <button
             type="button"
-            tabIndex={-1}
             className="search-recents-clear"
             onMouseDown={(e) => e.preventDefault()}
             onClick={onClearRecents}

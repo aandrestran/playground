@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
 import { fetchSurfaceWeather } from '@/services/weatherService';
 import type {
@@ -286,18 +286,20 @@ export function App() {
     setOverlay((current) => toggleOverlay(current, target));
   }, []);
 
-  const handleSearchOpenChange = useCallback((open: boolean) => {
-    setSearchOpen(open);
-    if (open) {
-      setOverlay((current) => overlayAfterSearchOpened(current, window.innerWidth));
-    }
+  // Search and Layers can coexist on desktop, including before a window resize.
+  useLayoutEffect(() => {
+    if (searchOpen) setOverlay((current) => overlayAfterSearchOpened(current, viewportWidth));
+  }, [searchOpen, viewportWidth]);
+
+  // A drawer click can reselect the same object without changing the telemetry key.
+  const revealSelection = useCallback(() => {
+    setOverlay((current) => overlayAfterSelection(current, window.innerWidth));
   }, []);
 
-  // Narrow viewports: a fresh selection wins over the drawer / time popover.
+  // Selections can also originate in the 3D scene.
   useEffect(() => {
-    if (selectionKey === null) return;
-    setOverlay((current) => overlayAfterSelection(current, window.innerWidth));
-  }, [selectionKey]);
+    if (selectionKey !== null) revealSelection();
+  }, [selectionKey, revealSelection]);
 
   // Close the photo lightbox whenever the inspected surface place changes or clears.
   useEffect(() => {
@@ -443,12 +445,14 @@ export function App() {
   );
 
   const handleSelectSatellite = useCallback((noradId: number, follow = false) => {
+    revealSelection();
     setActivePreset(null);
     setLayers((prev) => (prev.satellites ? prev : { ...prev, satellites: true }));
     engineRef.current?.selectSatellite(noradId, follow);
-  }, []);
+  }, [revealSelection]);
 
   const handleSelectEvent = useCallback((selection: PlanetaryEventSelection) => {
+    revealSelection();
     setActivePreset(null);
     setLayers((prev) => {
       if (selection.kind === 'earthquake' && !prev.earthquakes) {
@@ -465,7 +469,7 @@ export function App() {
       return prev;
     });
     engineRef.current?.selectPlanetaryEvent(selection, true);
-  }, []);
+  }, [revealSelection]);
 
   const handleHome = useCallback(() => {
     setOverlay('none');
@@ -574,7 +578,7 @@ export function App() {
           hasMeasurement={hasMeasurement}
           searchOpen={searchOpen}
           disabled={hudInert}
-          onSearchOpenChange={handleSearchOpenChange}
+          onSearchOpenChange={setSearchOpen}
           onToggleOverlay={handleToggleOverlay}
           onCloseOverlay={() => closeOverlay(false)}
           onHome={handleHome}

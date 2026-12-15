@@ -2,6 +2,7 @@
 cascade (Lightbox → Zen → Search → Overlay → Measure → Selection),
 drawer↔inspector exclusion at ≤1024px."""
 import pytest
+from playwright.sync_api import expect
 
 import helpers as H
 
@@ -231,6 +232,97 @@ def test_search_closes_drawer_narrow(make_page, name, wh):
     assert not bad, f"[{name}] overlapping HUD surfaces after Drawer->Search: {bad}"
 
 
+def test_resize_to_mobile_keeps_search_and_dismisses_drawer(page):
+    _open(page, "layers")
+    H.search(page, "Tokyo")
+    H.wait_visible(page, H.DRAWER)
+    original = page.viewport_size
+    try:
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(page.locator(H.DRAWER)).to_be_hidden()
+        expect(page.locator(H.SEARCH_INPUT)).to_be_focused()
+        expect(page.locator(H.SEARCH_INPUT)).to_have_value("Tokyo")
+        expect(page.locator(H.SEARCH_LIST)).to_be_visible()
+        assert not H.overlaps(page)
+    finally:
+        page.set_viewport_size(original)
+
+
+@pytest.mark.parametrize("tab,item,title", [
+    ("satellites", "#sat-item-25544", "International Space Station"),
+    ("events", "#first-event-item", "Sample Storm"),
+], ids=["satellite", "event"])
+def test_mobile_reselect_reveals_inspector(make_page, tab, item, title):
+    page = make_page(390, 844, mobile=True, load=False)
+    page.route("**/api/planetary-events", lambda route: route.fulfill(json={
+        "earthquakes": [],
+        "naturalEvents": [{
+            "id": "sample-storm", "title": "Sample Storm", "category": "severeStorms",
+            "lat": 9, "lon": -120,
+        }],
+    }))
+    H.open_app(page)
+    for _ in range(2):
+        _open(page, "layers")
+        H.click(page, f"#tab-{tab}")
+        H.click(page, item)
+        expect(page.locator(H.DRAWER)).to_be_hidden()
+        expect(page.locator(f"{H.INSPECTOR} h2")).to_contain_text(title)
+
+
+def test_mobile_drawer_tab_starts_at_top(make_page):
+    page = make_page(375, 667, mobile=True)
+    _open(page, "layers")
+    H.click(page, "#layers-advanced-toggle")
+    page.locator("#toggle-ecliptic-tilt").scroll_into_view_if_needed()
+    assert page.locator("#panel-layers").evaluate("panel => panel.scrollTop") > 0
+    H.click(page, "#tab-satellites")
+    expect(page.locator("#panel-satellites")).to_have_js_property("scrollTop", 0)
+
+
+def test_keyboard_choice_survives_late_global_places(page):
+    # Hold the global tier until a local satellite is explicitly highlighted.
+    pattern = "**/api/place-search?q=nasa"
+    pending = []
+    page.route(pattern, lambda route: pending.append(route))
+    try:
+        field = page.locator(H.SEARCH_INPUT)
+        with page.expect_request(pattern):
+            field.fill("NASA")
+        field.press("ArrowDown")
+        field.press("ArrowDown")
+        selected = page.get_by_role("option", selected=True)
+        expect(selected).to_contain_text("Hubble")
+        # Insert enough rows to move the selected satellite out of view without scrolling.
+        places = [
+            {"id": f"nasa-{i}", "name": f"NASA Center {i}", "category": "landmark",
+             "lat": 29 + i, "lon": -90 + i, "country": "United States"}
+            for i in range(8)
+        ]
+        pending[0].fulfill(json={"query": "nasa", "results": places})
+        expect(page.get_by_role("option", name="NASA Center 7")).to_be_visible()
+        expect(selected).to_contain_text("Hubble")
+        expect(selected).to_be_in_viewport(ratio=1)
+        expect(field).to_have_attribute("aria-activedescendant", selected.get_attribute("id"))
+        field.press("Enter")
+        expect(page.locator(f"{H.INSPECTOR} h2")).to_contain_text("Hubble")
+    finally:
+        page.unroute(pattern)
+
+
+def test_keyboard_can_clear_recent_searches(page):
+    H.open_place(page, "Paris")
+    page.keyboard.press("/")
+    clear = page.get_by_role("button", name="Clear recent searches")
+    expect(clear).to_be_visible()
+    page.keyboard.press("Tab")
+    expect(clear).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(clear).to_have_count(0)
+    expect(page.locator(H.SEARCH_INPUT)).to_be_focused()
+    expect(page.get_by_role("option", selected=True)).to_be_in_viewport()
+
+
 def test_weather_unit_persists_across_places(page):
     H.open_place(page, "Tokyo")
     tog = H.need(page, "#weather-unit-toggle", timeout=H.NET_TIMEOUT_MS, visible=True)
@@ -276,12 +368,10 @@ def test_weather_unit_persists_across_places(page):
 
 def test_nearby_item_switches_place(page):
     H.open_place(page, "Paris")
-    H.need(page, '[data-testid="place-nearby-item"]', timeout=H.NET_TIMEOUT_MS, visible=True)
-    title_before = page.locator(H.INSPECTOR).inner_text()[:200]
-    page.locator('[data-testid="place-nearby-item"]').first.click()
-    page.wait_for_function(
-        "(t) => { const el = document.querySelector('#inspector-card'); return el && el.innerText.slice(0, 200) !== t; }",
-        arg=title_before,
-        timeout=H.NET_TIMEOUT_MS,
-    )
+    item = H.need(page, '[data-testid="place-nearby-item"]', timeout=H.NET_TIMEOUT_MS, visible=True)
+    title = item.locator(".place-nearby-title").inner_text()
+    item.click()
+    heading = page.locator(f"{H.INSPECTOR} h2")
+    expect(heading).to_have_text(title)
+    expect(heading).to_be_in_viewport(ratio=1)
     assert not page.page_errors

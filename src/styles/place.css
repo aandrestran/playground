@@ -881,6 +881,7 @@
   position: relative;
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-rows: minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   min-height: 0;
@@ -891,6 +892,7 @@
   position: relative;
   width: 100%;
   height: min(70dvh, 660px);
+  max-height: 100%;
   border-radius: var(--radius-lg);
   overflow: hidden;
   background: rgba(8, 13, 22, 0.92);
@@ -976,6 +978,7 @@
 
 .photo-lightbox-caption {
   margin: 0;
+  overflow-wrap: anywhere;
   font-size: 0.78rem;
   color: var(--text-secondary);
   line-height: 1.4;

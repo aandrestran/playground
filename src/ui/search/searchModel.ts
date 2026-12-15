@@ -9,6 +9,10 @@ export type SearchResult =
   | { kind: 'location'; item: GeoLocation }
   | { kind: 'satellite'; item: SatelliteDefinition };
 
+export function searchResultKey(result: SearchResult): string {
+  return result.kind === 'location' ? `loc:${result.item.id}` : `sat:${result.item.noradId}`;
+}
+
 export type SearchGroupId = 'coordinates' | 'recent' | 'featured' | 'global' | 'satellites';
 
 export interface SearchGroup {

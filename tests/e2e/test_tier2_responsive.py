@@ -1,6 +1,7 @@
 """Tier 2 — responsive layout invariants: zero HUD overlaps, viewport containment,
 zero horizontal overflow, touch targets, and no idle .altitude-chip at every contract viewport."""
 import pytest
+from playwright.sync_api import expect
 
 import helpers as H
 
@@ -63,6 +64,26 @@ def test_time_expanded_layout(make_page, name, wh):
     H.click(page, "#time-expand-btn")
     H.need(page, "#time-popover", visible=True)
     _assert_clean(page, f"time_{name}")
+
+
+def test_popovers_fit_short_landscape_while_measuring(make_page):
+    page = make_page(667, 320, mobile=True)
+    H.click(page, "#tools-menu-btn")
+    H.click(page, "#measure-tool-btn")
+    H.wait_visible(page, "#measure-banner")
+    for trigger, popover in [
+        ("#time-expand-btn", "#time-popover"),
+        ("#views-menu-btn", "#views-popover"),
+        ("#tools-menu-btn", "#tools-popover"),
+    ]:
+        H.click(page, trigger)
+        expect(page.locator(popover)).to_have_css("opacity", "1")
+        _assert_clean(page, f"landscape_measure_{popover}")
+        if popover == "#time-popover":
+            expect(page.locator("#speed-1")).to_be_in_viewport(ratio=1)
+            expect(page.locator(".time-popover-foot")).to_be_in_viewport(ratio=1)
+        page.keyboard.press("Escape")
+        H.wait_hidden(page, popover)
 
 
 @pytest.mark.parametrize("name,wh", VPS, ids=VP_IDS)

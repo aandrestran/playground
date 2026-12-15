@@ -508,6 +508,7 @@ export function InspectorCard({
 
   return (
     <section
+      key={placeSelectionKey ?? 'surface'}
       id="inspector-card"
       className="inspector-card is-place-inspector glass-panel hud-interactive"
       aria-label="Surface coordinate inspector"
@@ -531,7 +532,6 @@ export function InspectorCard({
       {placeBody && <div className="inspector-place-body">{placeBody}</div>}
 
       <PlaceDetailsPanel
-        key={placeSelectionKey ?? 'surface'}
         inspection={inspection}
         details={placeDetails}
         detailsLoading={placeDetailsLoading}

@@ -102,8 +102,8 @@ export function PlaceDetailsPanel({
 
   // Photos & 3-tier resilient hero pipeline
   const photos = useMemo(
-    () => buildPlacePhotos(details, matchedLocation?.thumbnailUrl),
-    [details, matchedLocation?.thumbnailUrl],
+    () => buildPlacePhotos(details, matchedLocation?.thumbnailUrl, failedHeroUrls),
+    [details, matchedLocation?.thumbnailUrl, failedHeroUrls],
   );
   const heroCandidates = useMemo(
     () => buildHeroCandidates(details, photos, matchedLocation?.thumbnailUrl),

@@ -3,7 +3,7 @@ import '@/styles/search.css';
 import type { CameraPresetId, GeoLocation } from '@/types/terra';
 import type { ActiveHudOverlay } from '@/ui/hudState';
 import { SearchResults } from '@/ui/search/SearchResults';
-import type { SearchResult } from '@/ui/search/searchModel';
+import { searchResultKey, type SearchResult } from '@/ui/search/searchModel';
 import { useHybridSearch } from '@/ui/search/useHybridSearch';
 
 export type { SearchResult };
@@ -162,9 +162,10 @@ export function TopBar({
   useResults,
 }: TopBarProps) {
   const [query, setQuery] = useState('');
-  const [highlightIdx, setHighlightIdx] = useState(0);
+  const [highlightKey, setHighlightKey] = useState<string | null>(null);
   const [scrollTick, setScrollTick] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const viewsRef = useRef<HTMLDivElement>(null);
   const toolsRef = useRef<HTMLDivElement>(null);
@@ -184,9 +185,28 @@ export function TopBar({
   const isSearchingRemote = overrideResults === null ? hybrid.isSearchingRemote : false;
   const remoteFailed = overrideResults === null ? hybrid.remoteFailed : false;
 
-  useEffect(() => {
-    setHighlightIdx(0);
-  }, [query]);
+  // The default follows the highest-ranked hit. An explicit choice follows its
+  // identity when debounced global results insert rows ahead of it.
+  const chosenIdx = highlightKey === null ? 0 : results.findIndex((r) => searchResultKey(r) === highlightKey);
+  const highlightIdx = results.length ? Math.max(0, chosenIdx) : -1;
+  const highlight = (idx: number, keyboard = false) => {
+    const hit = results[idx];
+    setHighlightKey(hit ? searchResultKey(hit) : null);
+    setScrollTick((tick) => keyboard ? tick + 1 : 0);
+  };
+
+  const updateQuery = (value: string) => {
+    setQuery(value);
+    setHighlightKey(null);
+    setScrollTick(0);
+    if (dropdownRef.current) dropdownRef.current.scrollTop = 0;
+  };
+
+  const clearRecents = () => {
+    hybrid.clearRecents();
+    updateQuery('');
+    inputRef.current?.focus();
+  };
 
   useEffect(() => {
     if (disabled && searchOpen) onSearchOpenChange(false);
@@ -194,9 +214,10 @@ export function TopBar({
 
   // When the search is closed externally (Escape cascade, overlay opened) drop focus too.
   useEffect(() => {
-    if (!searchOpen && document.activeElement === inputRef.current) {
-      inputRef.current?.blur();
-    }
+    if (searchOpen) return;
+    setHighlightKey(null);
+    setScrollTick(0);
+    if (document.activeElement === inputRef.current) inputRef.current?.blur();
   }, [searchOpen]);
 
   // Move focus into a popover when it opens so keyboard users land on the first item.
@@ -249,21 +270,18 @@ export function TopBar({
     } else {
       onSelectSatellite(res.item.noradId);
     }
-    setQuery('');
-    setHighlightIdx(0);
+    updateQuery('');
     onSearchOpenChange(false);
     inputRef.current?.blur();
   };
 
   const hasRawQuery = query.length > 0;
   const hasQuery = query.trim().length > 0;
-  const safeHighlightIdx =
-    results.length > 0 ? Math.min(Math.max(0, highlightIdx), results.length - 1) : -1;
   const showCustomEmpty = Boolean(renderSearchResults) && searchOpen && hasQuery && results.length === 0 && !isSearchingRemote;
   const dropdownOpen = searchOpen && (results.length > 0 || isSearchingRemote || hasQuery);
   const activeOptionId =
-    dropdownOpen && safeHighlightIdx >= 0 && results[safeHighlightIdx]
-      ? `search-option-${safeHighlightIdx}`
+    dropdownOpen && highlightIdx >= 0
+      ? `search-option-${highlightIdx}`
       : undefined;
 
   const runTool = (fn: () => void) => {
@@ -325,31 +343,19 @@ export function TopBar({
             spellCheck={false}
             onFocus={() => onSearchOpenChange(true)}
             onChange={(e) => {
-              setQuery(e.target.value);
+              updateQuery(e.target.value);
               onSearchOpenChange(true);
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === 'ArrowDown') {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault();
-                if (!searchOpen) {
-                  onSearchOpenChange(true);
-                  setHighlightIdx(0);
-                } else {
-                  setHighlightIdx((i) =>
-                    results.length === 0 ? 0 : Math.min(results.length - 1, Math.min(i, results.length - 1) + 1),
-                  );
-                }
-                setScrollTick((t) => t + 1);
-              } else if (e.key === 'ArrowUp') {
+                if (!searchOpen) onSearchOpenChange(true);
+                const next = searchOpen ? highlightIdx + (e.key === 'ArrowDown' ? 1 : -1) : 0;
+                highlight(Math.max(0, Math.min(next, results.length - 1)), true);
+              } else if (e.key === 'Enter' && dropdownOpen && highlightIdx >= 0) {
                 e.preventDefault();
-                setHighlightIdx((i) =>
-                  results.length === 0 ? 0 : Math.max(0, Math.min(i, results.length - 1) - 1),
-                );
-                setScrollTick((t) => t + 1);
-              } else if (e.key === 'Enter' && dropdownOpen && safeHighlightIdx >= 0 && results[safeHighlightIdx]) {
-                e.preventDefault();
-                commitResult(results[safeHighlightIdx]);
+                commitResult(results[highlightIdx]);
               } else if (e.key === 'Escape') {
                 e.stopPropagation();
                 onSearchOpenChange(false);
@@ -365,8 +371,7 @@ export function TopBar({
               aria-label="Clear search"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
-                setQuery('');
-                setHighlightIdx(0);
+                updateQuery('');
                 inputRef.current?.focus();
                 onSearchOpenChange(true);
               }}
@@ -382,6 +387,7 @@ export function TopBar({
 
         {dropdownOpen && (
           <div
+            ref={dropdownRef}
             id="search-results-list"
             className={`search-dropdown glass-panel${renderSearchResults ? '' : ' search-dropdown--rich'}`}
             tabIndex={-1}
@@ -396,8 +402,8 @@ export function TopBar({
                   {renderSearchResults({
                     query,
                     results,
-                    highlightIdx: Math.max(0, safeHighlightIdx),
-                    onHighlight: setHighlightIdx,
+                    highlightIdx: Math.max(0, highlightIdx),
+                    onHighlight: highlight,
                     onCommit: commitResult,
                   })}
                 </div>
@@ -407,13 +413,13 @@ export function TopBar({
                 query={query}
                 groups={displayGroups}
                 flatResults={results}
-                highlightIdx={safeHighlightIdx}
+                highlightIdx={highlightIdx}
                 scrollTick={scrollTick}
                 isSearchingRemote={isSearchingRemote}
                 remoteFailed={remoteFailed}
-                onHighlight={setHighlightIdx}
+                onHighlight={highlight}
                 onCommit={commitResult}
-                onClearRecents={overrideResults === null ? hybrid.clearRecents : undefined}
+                onClearRecents={overrideResults === null ? clearRecents : undefined}
               />
             )}
           </div>

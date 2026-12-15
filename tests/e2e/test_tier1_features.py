@@ -89,6 +89,29 @@ class TestSearchCapsule:
         page.wait_for_timeout(300)
         assert not H.is_visible(page, H.SEARCH_ITEM), "home should dismiss open results"
 
+    def test_new_query_starts_at_first_result_after_scrolling(self, page):
+        field = page.locator(H.SEARCH_INPUT)
+        field.focus()
+        results = page.locator(H.SEARCH_LIST)
+        results.evaluate("el => el.scrollTop = el.scrollHeight")
+        assert results.evaluate("el => el.scrollTop") > 0
+        field.fill("a")
+        expect(results).to_have_js_property("scrollTop", 0)
+        expect(page.get_by_role("option").first).to_have_attribute("aria-selected", "true")
+
+    def test_keyboard_moves_highlight_off_stationary_pointer(self, page):
+        field = page.locator(H.SEARCH_INPUT)
+        field.focus()
+        options = page.get_by_role("option")
+        hovered, following = options.nth(1), options.nth(2)
+        idle_background = options.nth(3).evaluate("el => getComputedStyle(el).backgroundColor")
+        hovered.hover()
+        expect(hovered).to_have_attribute("aria-selected", "true")
+        field.press("ArrowDown")
+        expect(following).to_have_attribute("aria-selected", "true")
+        expect(following).not_to_have_css("background-color", idle_background)
+        expect(hovered).to_have_css("background-color", idle_background)
+
 
 # ------------------------------------------------------------- action pill
 class TestActionPill:
@@ -283,7 +306,63 @@ def _lightbox_img_src(page):
     return page.locator(f"{H.LIGHTBOX} img").first.get_attribute("src")
 
 
+def _serve_photo(page, url):
+    page.route(url, lambda route: route.fulfill(path=H.E2E_DIR.parents[1] / "public/favicon.svg"))
+
+
 class TestLightbox:
+    def test_landscape_photo_clears_caption_and_attribution(self, make_page):
+        page = make_page(812, 375, mobile=True)
+        _open_lightbox(page)
+        H.wait_some_image_loaded(page, f"{H.LIGHTBOX} img")
+        surfaces = [".photo-lightbox-topbar", ".photo-lightbox-frame", ".photo-lightbox-footer"]
+        assert not H.overlaps(page, surfaces)
+        assert not H.out_of_viewport(page, surfaces)
+
+    def test_long_place_name_and_caption_fit_mobile(self, make_page):
+        page = make_page(320, 568, mobile=True, load=False)
+        name = "Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch"
+        photo = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Station.jpg"
+        page.route("**/api/place-search?q=llanfairpwll", lambda route: route.fulfill(json={"results": [{
+            "id": "llanfairpwll", "name": name, "category": "city", "lat": 53.22, "lon": -4.21,
+        }]}))
+        page.route("**/api/place-details?*", lambda route: route.fulfill(json={"details": {
+            "title": name, "photos": [{"thumbUrl": photo, "fullUrl": photo, "caption": f"{name} station"}],
+        }}))
+        _serve_photo(page, photo)
+        H.open_app(page)
+        page.locator(H.SEARCH_INPUT).fill("llanfairpwll")
+        page.get_by_role("option", name=re.compile(name)).click()
+        heading = page.locator(f"{H.INSPECTOR} h2")
+        expect(heading).to_have_text(name)
+        assert heading.evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.get_by_test_id("place-hero-img").click()
+        caption = page.locator(".photo-lightbox-caption")
+        expect(caption).to_have_text(f"{name} station")
+        expect(caption).to_be_in_viewport(ratio=1)
+        assert page.locator(".photo-lightbox-shell").evaluate("el => el.scrollWidth <= el.clientWidth")
+
+    def test_hero_opens_working_fallback_when_gallery_fails(self, make_page):
+        page = make_page(390, 844, mobile=True, load=False)
+        media = "https://upload.wikimedia.org/wikipedia/commons/a/ab/"
+        fallback = media + "Summary.jpg"
+        broken = media + "Missing.jpg"
+        page.route("**/api/place-details?*", lambda route: route.fulfill(json={"details": {
+            "title": "Paris", "heroImageUrl": broken, "thumbnailUrl": fallback,
+            "photos": [{"thumbUrl": broken, "fullUrl": broken}], "nearby": [],
+        }}))
+        page.route(broken, lambda route: route.abort())
+        _serve_photo(page, fallback)
+        H.open_app(page)
+        H.open_place(page, "Paris")
+        hero = page.get_by_test_id("place-hero-img")
+        expect(hero).to_have_attribute("src", fallback)
+        expect(hero).to_have_class(re.compile(r"is-loaded"))
+        hero.click()
+        image = page.locator(f"{H.LIGHTBOX} img")
+        expect(image).to_have_attribute("src", fallback)
+        expect(image).to_have_class(re.compile(r"is-loaded"))
+
     def test_open_from_gallery(self, page):
         _open_lightbox(page)
         H.need_all(page, ['[data-testid="lightbox-close-btn"]', '[data-testid="lightbox-prev-btn"]', '[data-testid="lightbox-next-btn"]'])

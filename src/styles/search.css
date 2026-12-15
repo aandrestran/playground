@@ -31,6 +31,7 @@
   );
   overflow-x: hidden;
   overflow-y: auto;
+  scroll-padding-block: 6px;
   padding: 6px;
   background: var(--surface-glass-strong);
   border-color: var(--border-strong);
@@ -112,7 +113,7 @@
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 
-.search-rich-item:hover,
+/* Pointer and keyboard share a single active option, even over a stationary cursor. */
 .search-rich-item.is-highlighted {
   background: rgba(56, 189, 248, 0.11);
   border-color: rgba(56, 189, 248, 0.24);

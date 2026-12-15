@@ -213,6 +213,29 @@ describe('3-tier resilient hero image selection & orbital fallback themes', () =
     expect(tier3).toBeNull();
   });
 
+  it('keeps the visible fallback addressable in the lightbox after gallery failures', () => {
+    const details: PlaceDetails = {
+      title: 'Tokyo',
+      heroImageUrl: SAMPLE_HERO,
+      thumbnailUrl: SAMPLE_THUMB_2,
+      photos: [{ thumbUrl: SAMPLE_THUMB_1, fullUrl: SAMPLE_HERO }],
+      nearby: [],
+      source: 'wikipedia',
+    };
+    const failed = new Set([SAMPLE_HERO]);
+    expect(buildPlacePhotos(details, SAMPLE_FULL_2, failed)).toEqual(details.photos);
+    failed.add(SAMPLE_THUMB_1);
+    for (const url of [SAMPLE_THUMB_2, SAMPLE_FULL_2]) {
+      const photos = buildPlacePhotos(details, SAMPLE_FULL_2, failed);
+      const hero = selectActiveHeroCandidate(buildHeroCandidates(details, photos, SAMPLE_FULL_2), failed);
+      expect(hero?.url).toBe(url);
+      expect(photos).toHaveLength(1);
+      expect(photos[hero!.photoIndex].fullUrl).toBe(url);
+      failed.add(url);
+    }
+    expect(buildPlacePhotos(details, SAMPLE_FULL_2, failed)).toEqual([]);
+  });
+
   it('drops non-allowlisted / insecure image URLs from gallery and hero candidates', () => {
     const details: PlaceDetails = {
       title: 'Malicious Test',

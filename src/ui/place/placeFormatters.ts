@@ -68,12 +68,14 @@ export { sanitizeImageUrl, sanitizeWikipediaUrl };
 export function buildPlacePhotos(
   details: PlaceDetails | null,
   fallbackThumbUrl?: string,
+  failedUrls?: ReadonlySet<string>,
 ): PlacePhoto[] {
   const photos: PlacePhoto[] = [];
   const seen = new Set<string>();
 
   const pushPhoto = (candidate: PlacePhoto) => {
     if (photos.length >= 6) return;
+    if (failedUrls?.has(candidate.fullUrl) && failedUrls.has(candidate.thumbUrl)) return;
     const key = candidate.fullUrl || candidate.thumbUrl;
     if (!key || seen.has(key)) return;
     seen.add(key);
@@ -118,7 +120,10 @@ export function buildPlacePhotos(
   }
 
   if (photos.length === 0) {
-    const fallbackUrl = summaryThumbUrl ?? sanitizeImageUrl(fallbackThumbUrl);
+    // Keep the actual fallback in the gallery so clicking it opens the same image.
+    const fallbackUrl = [summaryThumbUrl, sanitizeImageUrl(fallbackThumbUrl)].find(
+      (url) => url && !failedUrls?.has(url),
+    );
     if (fallbackUrl) {
       pushPhoto({
         thumbUrl: fallbackUrl,

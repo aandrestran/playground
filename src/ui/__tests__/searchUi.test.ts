@@ -698,7 +698,8 @@ describe('exact remote landmark ordering & SearchResults DOM contract', () => {
     const listboxSlice = html.slice(listboxStart, recentsFooterStart);
     expect(listboxSlice).not.toContain('role="status"');
     expect(listboxSlice).not.toContain('search-recents-clear');
-    expect(html).toContain('tabindex="-1" class="search-recents-clear"');
+    expect(listboxSlice).toContain('role="option" tabindex="-1"');
+    expect(html).toContain('<button type="button" class="search-recents-clear"');
 
     // Loading skeleton with 0 results must NOT render an empty role="listbox"
     const loadingOnlyHtml = renderToStaticMarkup(
