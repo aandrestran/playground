@@ -228,7 +228,8 @@ export interface SurfaceWeather {
   timezoneAbbreviation?: string | null;
   utcOffsetSeconds?: number | null;
   isDay?: boolean | null;
-  /** Today's high/low (location-local day). */
+  /** Original local date and extremes for today, even if the outlook skips a day. */
+  forecastDateLocal?: string | null;
   dailyHighC?: number | null;
   dailyLowC?: number | null;
   /** Location-local wall-clock ISO without offset, e.g. '2026-12-14T06:41'. */

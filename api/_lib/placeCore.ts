@@ -1147,7 +1147,8 @@ export async function aggregatePlaceDetails(
   const lat = params.lat as number;
   const lon = params.lon as number;
   const geoPayload = await fetchJson(buildGeosearchUrl(lat, lon, opts));
-  if (geoPayload === null) {
+  // MediaWiki reports some failures (including throttling) in an HTTP 200 response.
+  if (!isRecord(geoPayload) || 'error' in geoPayload || 'errors' in geoPayload) {
     return { response: { details: null, fetchedAtIso: fetchedAtIso() }, mode: 'reverse', failed: true };
   }
   const pages = parseGeosearchPages(geoPayload).sort(

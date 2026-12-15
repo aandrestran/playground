@@ -4,10 +4,9 @@ import {
   CURRENT_FIELDS,
   DAILY_FIELDS,
   describeWmoWeatherCode,
-  firstOf,
   localWallClock,
   normalizeUtcIso,
-  parseDailyForecast,
+  parseDailyOutlook,
   toFiniteNumber,
 } from '../../api/_lib/weatherCore.js';
 
@@ -53,6 +52,7 @@ function hydrateWeather(raw: Record<string, unknown>, lat: number, lon: number):
     timezoneAbbreviation: optionalString(raw.timezoneAbbreviation),
     utcOffsetSeconds,
     isDay: typeof raw.isDay === 'boolean' ? raw.isDay : null,
+    forecastDateLocal: optionalString(raw.forecastDateLocal),
     dailyHighC: toFiniteNumber(raw.dailyHighC),
     dailyLowC: toFiniteNumber(raw.dailyLowC),
     sunriseLocal: localWallClock(raw.sunriseLocal),
@@ -159,9 +159,6 @@ export async function fetchSurfaceWeather(
   if (!directJson || !current || typeof current !== 'object') return null;
 
   const utcOffsetSeconds = toFiniteNumber(directJson.utc_offset_seconds);
-  const dailyForecast = parseDailyForecast(directJson.daily);
-  const daily =
-    directJson.daily && typeof directJson.daily === 'object' ? (directJson.daily as Record<string, unknown>) : null;
   const isDayRaw = toFiniteNumber(current.is_day);
 
   return hydrateWeather(
@@ -179,11 +176,7 @@ export async function fetchSurfaceWeather(
       timezoneAbbreviation: directJson.timezone_abbreviation,
       utcOffsetSeconds,
       isDay: isDayRaw === null ? null : isDayRaw === 1,
-      dailyHighC: dailyForecast[0]?.tempMaxC ?? null,
-      dailyLowC: dailyForecast[0]?.tempMinC ?? null,
-      sunriseLocal: daily ? firstOf(daily.sunrise) : null,
-      sunsetLocal: daily ? firstOf(daily.sunset) : null,
-      dailyForecast,
+      ...parseDailyOutlook(directJson.daily),
     },
     lat,
     lon,

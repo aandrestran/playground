@@ -105,8 +105,25 @@ export function localWallClock(raw: unknown): string | null {
   return m ? `${m[1]}T${m[2]}` : null;
 }
 
-export function firstOf(val: unknown): unknown {
+function firstOf(val: unknown): unknown {
   return Array.isArray(val) ? val[0] : undefined;
+}
+
+/** Open-Meteo starts at the location's calendar day. Keep that date even if its data is incomplete. */
+export function parseDailyOutlook(daily: unknown) {
+  const raw = daily && typeof daily === 'object' ? daily as Record<string, unknown> : {};
+  const date = firstOf(raw.time);
+  const forecastDateLocal = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+  const dailyForecast = parseDailyForecast(raw);
+  const today = dailyForecast.find((day) => day.date === forecastDateLocal);
+  return {
+    forecastDateLocal,
+    dailyHighC: today?.tempMaxC ?? null,
+    dailyLowC: today?.tempMinC ?? null,
+    sunriseLocal: localWallClock(firstOf(raw.sunrise)),
+    sunsetLocal: localWallClock(firstOf(raw.sunset)),
+    dailyForecast,
+  };
 }
 
 /** Parses Open-Meteo `daily` arrays into ≤3 days; days missing a code or temps are skipped. */

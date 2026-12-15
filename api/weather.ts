@@ -2,10 +2,8 @@ import { metric } from '@vercel/functions';
 import {
   CURRENT_FIELDS,
   DAILY_FIELDS,
-  firstOf,
-  localWallClock,
   normalizeUtcIso,
-  parseDailyForecast,
+  parseDailyOutlook,
   toFiniteNumber,
 } from './_lib/weatherCore.js';
 
@@ -88,9 +86,6 @@ export async function GET(request: Request): Promise<Response> {
 
     const utcOffsetSeconds = toFiniteNumber(data.utc_offset_seconds);
     const isDayRaw = toFiniteNumber(current.is_day);
-    const dailyForecast = parseDailyForecast(data.daily);
-    const today = dailyForecast[0];
-    const dailyRaw = data.daily && typeof data.daily === 'object' ? (data.daily as Record<string, unknown>) : null;
 
     return Response.json(
       {
@@ -110,11 +105,7 @@ export async function GET(request: Request): Promise<Response> {
           typeof data.timezone_abbreviation === 'string' && data.timezone_abbreviation ? data.timezone_abbreviation : null,
         utcOffsetSeconds,
         isDay: isDayRaw === null ? null : isDayRaw === 1,
-        dailyHighC: today ? today.tempMaxC : null,
-        dailyLowC: today ? today.tempMinC : null,
-        sunriseLocal: localWallClock(dailyRaw ? firstOf(dailyRaw.sunrise) : null),
-        sunsetLocal: localWallClock(dailyRaw ? firstOf(dailyRaw.sunset) : null),
-        dailyForecast,
+        ...parseDailyOutlook(data.daily),
       },
       {
         headers: {

@@ -330,10 +330,11 @@ describe('weather C/F conversion, wind & 3-day forecast helpers', () => {
   });
 
   it('formats forecast day labels deterministically in UTC', () => {
-    expect(formatForecastDayLabel('2026-12-15', 0)).toBe('Today');
+    expect(formatForecastDayLabel('2026-12-15', '2026-12-15')).toBe('Today');
     // 2026-12-16 is Wednesday, 2026-12-17 is Thursday
-    expect(formatForecastDayLabel('2026-12-16', 1)).toBe('Wed');
-    expect(formatForecastDayLabel('2026-12-17', 2)).toBe('Thu');
+    expect(formatForecastDayLabel('2026-12-16', '2026-12-15')).toBe('Wed');
+    expect(formatForecastDayLabel('2026-12-17', '2026-12-15')).toBe('Thu');
+    expect(formatForecastDayLabel('2026-12-17', null)).toBe('Thu');
   });
 
   it('detects when Wikipedia summaries should be line-clamped', () => {

@@ -695,10 +695,10 @@ export function PlaceDetailsPanel({
 
             {dailyForecast.length > 0 && (
               <div data-testid="weather-forecast" className="weather-forecast">
-                {dailyForecast.map((day, idx) => (
+                {dailyForecast.map((day) => (
                   <div key={day.date} className="weather-forecast-row">
                     <span className="weather-fc-day mono">
-                      {formatForecastDayLabel(day.date, idx)}
+                      {formatForecastDayLabel(day.date, weather.forecastDateLocal)}
                     </span>
                     <span className="weather-fc-cond">{day.condition}</span>
                     <span className="weather-fc-extra mono">

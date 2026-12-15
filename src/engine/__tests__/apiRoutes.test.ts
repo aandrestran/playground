@@ -417,6 +417,38 @@ describe('M1 place & weather API routes', () => {
     vi.mocked(metric).mockClear();
   });
 
+  it('never assigns a later forecast to today when the local first day is incomplete', async () => {
+    const data = {
+      utc_offset_seconds: 32400,
+      current: { time: '2026-12-15T00:15', temperature_2m: 7, wind_speed_10m: 4 },
+      daily: {
+        time: ['2026-12-15', '2026-12-16', '2026-12-17'],
+        weather_code: [null, 3, 0],
+        temperature_2m_max: [10, 14, 18],
+        temperature_2m_min: [6, 8, 12],
+      },
+    };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => json(data));
+    const proxy = await getWeather(new Request('https://terra.local/api/weather?lat=35.7&lon=139.7'));
+    fetchMock.mockRejectedValueOnce(new TypeError('proxy offline'));
+    const fallback = await fetchSurfaceWeather(35.7, 139.7);
+    for (const weather of [await proxy.json(), fallback]) {
+      expect(weather).toMatchObject({
+        dailyHighC: null, dailyLowC: null, forecastDateLocal: '2026-12-15',
+        observedTimeUtc: '2026-12-14T15:15:00.000Z',
+      });
+      expect(weather.dailyForecast[0].date).toBe('2026-12-16');
+      expect(weather.dailyForecast).toHaveLength(2);
+    }
+  });
+
+  it('does not cache a failed reverse lookup as open ocean', async () => {
+    mockFetchRoutes([[/generator=geosearch/, () => json({ error: { code: 'ratelimited' } })]]);
+    const response = await getPlaceDetails(new Request('https://terra.local/api/place-details?lat=48.86&lon=2.29'));
+    expect(response.status).toBe(502);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+  });
+
   it('/api/weather adds timezone, is_day, today high/low, sunrise/sunset and a 3-day outlook (UTC via utc_offset_seconds)', async () => {
     const fetchMock = mockFetchRoutes([
       [

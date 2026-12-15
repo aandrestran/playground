@@ -396,9 +396,9 @@ export function formatWind(speedKmh: number, compass: string, unit: 'C' | 'F'): 
     : `${Math.round(speedKmh * 0.621371)} mph ${compass}`;
 }
 
-/** Converts 'YYYY-MM-DD' to 'Today' (index 0) or short weekday ('Tue', 'Wed') in UTC. */
-export function formatForecastDayLabel(dateIso: string, index: number): string {
-  if (index === 0) return 'Today';
+/** Only call a forecast "Today" when it matches the original local forecast date. */
+export function formatForecastDayLabel(dateIso: string, todayLocal?: string | null): string {
+  if (todayLocal && dateIso === todayLocal) return 'Today';
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso.trim());
   if (!match) return dateIso;
   const utcMidday = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0);
