@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLOBAL_LOCATIONS } from '@/data/locations';
 import { latLonToVector3 } from './math/geo';
-import type { GeoLocation, LocationCategory } from '@/types/terra';
+import type { LocationCategory } from '@/types/terra';
 
 const CATEGORY_COLORS: Record<LocationCategory, THREE.Color> = {
   city: new THREE.Color('#e2e8f0'),
@@ -20,9 +20,14 @@ type LandHeightSampler = (latDeg: number, lonDeg: number) => number;
 
 export class LandmarkLayer {
   public readonly group = new THREE.Group();
-  public readonly markerMeshes: THREE.Mesh[] = [];
-  private readonly markerByMesh = new Map<THREE.Object3D, GeoLocation>();
-  private readonly markerEntries: { mesh: THREE.Mesh; loc: GeoLocation }[] = [];
+  public readonly markers = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.0046, 10, 10),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85 }),
+    GLOBAL_LOCATIONS.length,
+  );
+  private readonly positions = GLOBAL_LOCATIONS.map(() => new THREE.Vector3());
+  private readonly markerMatrix = new THREE.Matrix4();
+  private dotScale = 1;
 
   // Precision animated target reticle for inspected/selected coordinates
   private readonly pinGroup = new THREE.Group();
@@ -37,35 +42,15 @@ export class LandmarkLayer {
   private displacementScale = 0.018;
   private sampleShapedLandHeight: LandHeightSampler = () => 0;
 
-  private readonly sharedDotGeo: THREE.SphereGeometry;
-  private readonly sharedMats: THREE.MeshBasicMaterial[] = [];
   private readonly tmpOutward = new THREE.Vector3();
 
   constructor() {
     this.group.name = 'LandmarkLayer';
 
-    this.sharedDotGeo = new THREE.SphereGeometry(0.0046, 10, 10);
-    const matCache = new Map<LocationCategory, THREE.MeshBasicMaterial>();
-    for (const [cat, col] of Object.entries(CATEGORY_COLORS) as [LocationCategory, THREE.Color][]) {
-      const m = new THREE.MeshBasicMaterial({
-        color: col,
-        transparent: true,
-        opacity: 0.85,
-      });
-      matCache.set(cat, m);
-      this.sharedMats.push(m);
-    }
-
-    for (const loc of GLOBAL_LOCATIONS) {
-      const mat = matCache.get(loc.category)!;
-      const mesh = new THREE.Mesh(this.sharedDotGeo, mat);
-      latLonToVector3(loc.lat, loc.lon, 1.0 + MARKER_SURFACE_CLEARANCE, mesh.position);
-      mesh.userData = { locationId: loc.id };
-      this.markerByMesh.set(mesh, loc);
-      this.markerMeshes.push(mesh);
-      this.markerEntries.push({ mesh, loc });
-      this.group.add(mesh);
-    }
+    // A single instanced draw preserves per-category colors and a stable picking index.
+    GLOBAL_LOCATIONS.forEach((loc, index) => this.markers.setColorAt(index, CATEGORY_COLORS[loc.category]));
+    this.markers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.group.add(this.markers);
 
     // Build precision animated inspection reticle pin (local +Z points radially outward from Earth)
     const outerGeo = new THREE.RingGeometry(0.011, 0.0145, 40);
@@ -107,6 +92,7 @@ export class LandmarkLayer {
     this.pinGroup.visible = false;
     this.pinGroup.renderOrder = 12;
     this.group.add(this.pinGroup);
+    this.syncTerrainRelief(this.terrainRelief, this.displacementScale);
   }
 
   private getSurfaceRadius(latDeg: number, lonDeg: number): number {
@@ -138,20 +124,28 @@ export class LandmarkLayer {
       this.sampleShapedLandHeight = sampleShapedLandHeight;
     }
 
-    for (const { mesh, loc } of this.markerEntries) {
+    GLOBAL_LOCATIONS.forEach((loc, index) => {
       const r = this.getSurfaceRadius(loc.lat, loc.lon) + MARKER_SURFACE_CLEARANCE;
-      latLonToVector3(loc.lat, loc.lon, r, mesh.position);
-    }
+      latLonToVector3(loc.lat, loc.lon, r, this.positions[index]);
+    });
+    this.updateMarkerMatrices();
 
     if (this.pinVisible && this.pinCoords) {
       this.positionPinAt(this.pinCoords.lat, this.pinCoords.lon);
     }
   }
 
+  private updateMarkerMatrices(): void {
+    this.markerMatrix.makeScale(this.dotScale, this.dotScale, this.dotScale);
+    this.positions.forEach((position, index) => {
+      this.markers.setMatrixAt(index, this.markerMatrix.setPosition(position));
+    });
+    this.markers.instanceMatrix.needsUpdate = true;
+    this.markers.boundingSphere = null;
+  }
+
   public setLandmarksVisible(visible: boolean): void {
-    for (const m of this.markerMeshes) {
-      m.visible = visible;
-    }
+    this.markers.visible = visible;
   }
 
   public setPin(latDeg: number, lonDeg: number): void {
@@ -167,20 +161,25 @@ export class LandmarkLayer {
     this.pinCoords = null;
   }
 
-  public getVisibleMarkerMeshes(): THREE.Mesh[] {
-    if (!this.group.visible) return [];
-    return this.markerMeshes.filter((m) => m.visible);
-  }
-
-  public getLocationFromObject(obj: THREE.Object3D): GeoLocation | undefined {
-    return this.markerByMesh.get(obj);
+  public pick(raycaster: THREE.Raycaster, localCamera: THREE.Vector3, earthHitDist: number) {
+    if (!this.group.visible || !this.markers.visible) return null;
+    for (const hit of raycaster.intersectObject(this.markers, false)) {
+      if (hit.distance > earthHitDist + 0.015) break;
+      if (hit.instanceId === undefined) continue;
+      const position = this.positions[hit.instanceId];
+      // Ignore the far hemisphere even when a ray just grazes the globe.
+      const normal = this.tmpOutward.copy(position).normalize();
+      if (normal.dot(localCamera) - position.length() > -0.02) return GLOBAL_LOCATIONS[hit.instanceId];
+    }
+    return null;
   }
 
   public update(elapsedSec: number, cameraDistance: number): void {
     // Keep landmark beacons crisp and unobtrusive across orbital zoom scales
     const dotScale = THREE.MathUtils.clamp((cameraDistance - 1.0) * 0.42, 0.35, 1.35);
-    for (const m of this.markerMeshes) {
-      m.scale.setScalar(dotScale);
+    if (this.markers.visible && Math.abs(dotScale - this.dotScale) > 1e-5) {
+      this.dotScale = dotScale;
+      this.updateMarkerMatrices();
     }
 
     if (this.pinVisible) {
@@ -195,8 +194,9 @@ export class LandmarkLayer {
   }
 
   public dispose(): void {
-    this.sharedDotGeo.dispose();
-    for (const m of this.sharedMats) m.dispose();
+    this.markers.dispose();
+    this.markers.geometry.dispose();
+    this.markers.material.dispose();
     this.outerRing.geometry.dispose();
     (this.outerRing.material as THREE.Material).dispose();
     this.pulseRing.geometry.dispose();

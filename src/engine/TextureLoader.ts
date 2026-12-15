@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { textureUrl } from './textureQuality';
 import type { LoadProgress } from '@/types/terra';
 
 export interface PlanetaryTextures {
@@ -31,9 +32,9 @@ interface TextureSpec {
 const IMAGE_LOAD_TIMEOUT_MS = 30_000;
 
 const TEXTURE_SPECS: TextureSpec[] = [
-  { key: 'day', url: '/textures/earth_day_8k.webp', label: '8K Earth Blue Marble Albedo', srgb: true, wrapX: true, critical: true, fallbackRgba: [18, 45, 92, 255] },
-  { key: 'night', url: '/textures/earth_night_8k.webp', label: '8K Earth Black Marble City Lights', srgb: true, wrapX: true, fallbackRgba: [0, 0, 0, 255] },
-  { key: 'clouds', url: '/textures/earth_clouds_8k.webp', label: '8K Global Cloud Deck', srgb: false, wrapX: true, fallbackRgba: [0, 0, 0, 255] },
+  { key: 'day', url: '/textures/earth_day_8k.webp', label: 'Earth Blue Marble Albedo', srgb: true, wrapX: true, critical: true, fallbackRgba: [18, 45, 92, 255] },
+  { key: 'night', url: '/textures/earth_night_8k.webp', label: 'Earth Black Marble City Lights', srgb: true, wrapX: true, fallbackRgba: [0, 0, 0, 255] },
+  { key: 'clouds', url: '/textures/earth_clouds_8k.webp', label: 'Global Cloud Deck', srgb: false, wrapX: true, fallbackRgba: [0, 0, 0, 255] },
   { key: 'normal', url: '/textures/earth_normal_4k.webp', label: '4K Topographic Normal Map', srgb: false, wrapX: true, fallbackRgba: [128, 128, 255, 255] },
   { key: 'specular', url: '/textures/earth_specular_4k.webp', label: '4K Ocean Specular Mask', srgb: false, wrapX: true, fallbackRgba: [0, 0, 0, 255] },
   { key: 'elevation', url: '/textures/earth_elevation_4k.webp', label: '4K GEBCO Elevation DEM', srgb: false, wrapX: true, fallbackRgba: [143, 143, 143, 255] },
@@ -248,7 +249,11 @@ export async function loadPlanetaryTextures(
   await Promise.all(
     TEXTURE_SPECS.map(async (spec) => {
       try {
-        const img = await loadImage(spec.url);
+        const url = textureUrl(spec.url, maxTextureSize);
+        // Keep the original fallback for a variant missing during a deployment.
+        const img = url === spec.url
+          ? await loadImage(url)
+          : await loadImage(url).catch(() => loadImage(spec.url));
         images.set(spec.key, img);
       } catch (err) {
         if (spec.critical) throw err;

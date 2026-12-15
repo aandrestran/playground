@@ -12,6 +12,33 @@ interface FlyTransition {
   duration: number;
 }
 
+type Overview = (aspect: number) => { direction: THREE.Vector3; distance: number; target?: THREE.Vector3 };
+
+/** Keep the same fraction of the short edge occupied by the projected sphere. */
+export function orbitalDistance(aspect: number): number {
+  const wideDistance = 3.35;
+  if (aspect >= 1) return wideDistance;
+  // Screen-space radius at distance d is proportional to 1 / sqrt(d² - 1).
+  return Math.sqrt(1 + (wideDistance ** 2 - 1) / Math.max(0.01, aspect) ** 2);
+}
+
+/** The visual lunar orbit is 9.5 Earth radii. Use the long axis of the screen for the pair. */
+export function earthMoonFrame(moon: THREE.Vector3, sun: THREE.Vector3, aspect: number) {
+  const target = moon.clone().multiplyScalar(4.4);
+  const up = new THREE.Vector3(0, 1, 0);
+  const side = new THREE.Vector3().crossVectors(up, moon).normalize();
+  if (side.dot(sun) < 0) side.negate();
+  if (aspect < 1) {
+    // Looking from above the orbital plane places the two bodies one above the other.
+    // Leave a small horizontal component so OrbitControls never hits its polar limit.
+    const direction = up.multiplyScalar(moon.y < 0 ? -1 : 1)
+      .addScaledVector(moon, -Math.abs(moon.y) - 0.25).addScaledVector(side, 0.035).normalize();
+    return { direction, distance: 20.5, target };
+  }
+  const direction = side.multiplyScalar(0.94).addScaledVector(up, 0.14).addScaledVector(moon, -0.22).normalize();
+  return { direction, distance: Math.max(12.8, 17.5 / aspect), target };
+}
+
 const MIN_EARTH_CLEARANCE_RADIUS = 1.18;
 const HARD_EARTH_CLEARANCE_RADIUS = 1.12;
 const DEFAULT_MIN_DISTANCE = 1.16;
@@ -175,6 +202,7 @@ export class CameraController {
   public readonly controls: OrbitControls;
   private readonly camera: THREE.PerspectiveCamera;
   private transition: FlyTransition | null = null;
+  private overview: Overview | null = null;
   private isFollowing = false;
   private isAcquiringFollow = false;
   private acquireElapsedSec = 0;
@@ -202,6 +230,7 @@ export class CameraController {
 
     // Cancel active fly-to when user grabs the globe manually without stranding controls.target
     this.controls.addEventListener('start', () => {
+      this.overview = null;
       if (this.transition) {
         this.controls.target.copy(this.transition.endTarget);
         this.transition = null;
@@ -236,6 +265,7 @@ export class CameraController {
     const wasFollowing = this.isFollowing;
     this.isFollowing = active;
     if (active) {
+      this.overview = null;
       this.transition = null;
       // Always acquire cleanly whenever entering follow mode or switching target spacecraft
       this.isAcquiringFollow = true;
@@ -259,6 +289,25 @@ export class CameraController {
         this.flyToDirection(curDir, curDist, new THREE.Vector3(0, 0, 0), 0.9);
       }
     }
+  }
+
+  public flyToOverview(frame: Overview, initial = false): void {
+    const { direction, distance, target = new THREE.Vector3() } = frame(this.camera.aspect);
+    if (initial) {
+      this.camera.position.copy(target).addScaledVector(direction, distance + 0.7);
+      this.camera.lookAt(target);
+    }
+    this.flyToDirection(direction, distance, target, 1.5);
+    this.overview = frame;
+  }
+
+  /** Refit only untouched presets. Shared links, manual zoom and inspections keep their framing. */
+  public refitOverview(): void {
+    const frame = this.overview;
+    if (!frame) return;
+    const { direction, distance, target } = frame(this.camera.aspect);
+    this.flyToDirection(direction, distance, target, 0.45);
+    this.overview = frame;
   }
 
   public flyToDirection(
@@ -285,6 +334,7 @@ export class CameraController {
     this.hasLatestFollowTarget = false;
     this.chaseTangentHint.set(0, 0, 0);
 
+    this.overview = null;
     const startOffset = this.camera.position.clone().sub(this.controls.target);
     const startDist = Math.max(startOffset.length(), 0.01);
     const startDir =

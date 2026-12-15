@@ -5,6 +5,7 @@ import {
   slerpUnitDirections,
   stepCollisionSafeChaseAcquisition,
 } from '@/engine/CameraController';
+import { GLOBAL_LOCATIONS } from '@/data/locations';
 import { LandmarkLayer } from '@/engine/LandmarkLayer';
 import { latLonToVector3 } from '@/engine/math/geo';
 import { intersectDisplacedEarth } from '@/engine/math/terrainRaycast';
@@ -162,14 +163,25 @@ describe('camera chase acquisition, displaced terrain picking & landmark alignme
     const highSampler = () => computeShapedLandHeight(1.0);
     layer.syncTerrainRelief(true, 0.028, highSampler);
 
-    const everestMesh = layer.markerMeshes.find((m) => m.userData.locationId === 'everest');
-    expect(everestMesh).toBeDefined();
+    const index = GLOBAL_LOCATIONS.findIndex((loc) => loc.id === 'everest');
+    expect(index).toBeGreaterThanOrEqual(0);
+    const matrix = new THREE.Matrix4();
+    layer.markers.getMatrixAt(index, matrix);
     // Must sit strictly above the displaced peak (1.0 + 0.028 = 1.028)
-    expect(everestMesh!.position.length()).toBeGreaterThan(1.031);
+    expect(new THREE.Vector3().setFromMatrixPosition(matrix).length()).toBeGreaterThan(1.031);
 
-    // Disabling terrain relief brings beacon back to unit-sphere clearance
     layer.syncTerrainRelief(false, 0.028, highSampler);
-    expect(everestMesh!.position.length()).toBeCloseTo(1.0048, 4);
+    layer.update(1, 3.35);
+    layer.markers.getMatrixAt(index, matrix);
+    const local = new THREE.Vector3().setFromMatrixPosition(matrix);
+    expect(local.length()).toBeCloseTo(1.0048, 4);
+    const world = local.clone().applyMatrix4(layer.group.matrixWorld).normalize();
+    const ray = new THREE.Raycaster(world.clone().multiplyScalar(3), world.clone().negate());
+    const camera = local.clone().setLength(3);
+    expect(layer.pick(ray, camera, 2)?.id).toBe('everest');
+    expect(layer.pick(ray, camera, 1)).toBeNull();
+    layer.setLandmarksVisible(false);
+    expect(layer.pick(ray, camera, 2)).toBeNull();
 
     // Inspection pin local +Z axis must align exactly with local outward radial normal
     // even under arbitrary parent sidereal rotation and axial tilt — including exact -Z (0°, 90°E)

@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import { textureVariants } from './scripts/textureVariants.ts';
 import { GET as getSpaceWeather } from './api/space-weather.ts';
 import { GET as getPlanetaryEvents } from './api/planetary-events.ts';
 import { GET as getWeather } from './api/weather.ts';
@@ -165,7 +166,7 @@ function terraLocalApiPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), terraLocalApiPlugin()],
+  plugins: [react(), textureVariants(), terraLocalApiPlugin()],
   resolve: {
     alias: {
       '@': decodeURIComponent(new URL('./src', import.meta.url).pathname),

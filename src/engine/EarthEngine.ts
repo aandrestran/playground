@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { computeAstronomyState, computeSurfaceSolarInfo, type AstronomyState } from './AstronomySystem';
 import { AuroraLayer } from './AuroraLayer';
 import { captureViewState, resolveViewState, type CameraViewState } from './viewState';
-import { CameraController } from './CameraController';
+import { CameraController, earthMoonFrame, orbitalDistance } from './CameraController';
 import { LandmarkLayer } from './LandmarkLayer';
 import {
   EARTH_OBLIQUITY_RAD,
@@ -18,6 +18,7 @@ import { PostProcessingPipeline } from './PostProcessing';
 import { SatelliteSystem } from './SatelliteSystem';
 import { Starfield } from './Starfield';
 import { SunSystem } from './SunSystem';
+import { textureOptions } from './textureQuality';
 import { loadPlanetaryTextures, type PlanetaryTextures } from './TextureLoader';
 
 import earthVert from './shaders/earth.vert.glsl?raw';
@@ -177,7 +178,6 @@ export class EarthEngine {
   private readonly tmpSunWorld = new THREE.Vector3();
   private readonly tmpSunLocal = new THREE.Vector3();
   private readonly tmpSatWorld = new THREE.Vector3();
-  private readonly tmpWorldDir = new THREE.Vector3();
   private readonly tmpRayOriginLocal = new THREE.Vector3();
   private readonly tmpRayDirLocal = new THREE.Vector3();
   private readonly tmpCamLocal = new THREE.Vector3();
@@ -319,9 +319,7 @@ export class EarthEngine {
         (p) => {
           if (!this.disposed) this.onProgress(p);
         },
-        this.isSoftwareRenderer
-          ? { maxUploadSize: 2048, anisotropyCap: 1 }
-          : { anisotropyCap: 8 },
+        textureOptions(this.isSoftwareRenderer, window.matchMedia('(pointer: coarse)').matches),
       );
       if (this.disposed) {
         this.disposeTextures(textures);
@@ -523,9 +521,7 @@ export class EarthEngine {
     const worldDir = this.latLonToWorldDirection(viewLat, viewLon);
 
     // Start slightly wider and glide smoothly in for a refined entrance
-    this.camera.position.copy(worldDir).multiplyScalar(4.05);
-    this.camera.lookAt(0, 0, 0);
-    this.cameraController?.flyToDirection(worldDir, 3.35, new THREE.Vector3(0, 0, 0), 1.5);
+    this.cameraController?.flyToOverview((aspect) => ({ direction: worldDir, distance: orbitalDistance(aspect) }), true);
   }
 
   private reconcileSelectedEvent(): void {
@@ -640,9 +636,7 @@ export class EarthEngine {
     try {
       const asset = await fetchLiveSatelliteClouds(
         this.renderer,
-        this.isSoftwareRenderer
-          ? { maxUploadSize: 2048, anisotropyCap: 1 }
-          : { anisotropyCap: 8 },
+        textureOptions(this.isSoftwareRenderer, window.matchMedia('(pointer: coarse)').matches),
       );
       if (this.disposed || gen !== this.cloudSyncGen) {
         asset?.texture.dispose();
@@ -1027,8 +1021,10 @@ export class EarthEngine {
     const height = Math.max(this.container.clientHeight, 1);
     const pr = this.isSoftwareRenderer ? 0.75 : Math.min(window.devicePixelRatio || 1, 2);
 
+    const previousAspect = this.camera.aspect;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    if (this.camera.aspect !== previousAspect) this.cameraController?.refitOverview();
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(width, height);
     this.postProcessing.resize(width, height, pr);
@@ -1109,18 +1105,8 @@ export class EarthEngine {
 
   private pickVisibleLandmark(earthHitDist: number): GeoLocation | null {
     if (!this.layers.landmarks || !this.landmarkLayer) return null;
-    const visibleMarkers = this.landmarkLayer.getVisibleMarkerMeshes();
-    if (visibleMarkers.length === 0) return null;
     this.tmpCamLocal.copy(this.camera.position).applyMatrix4(this.invEarthWorldMatrix);
-    const lmHits = this.raycaster.intersectObjects(visibleMarkers, false);
-    const visibleLmHit = lmHits.find((h) => {
-      if (h.distance > earthHitDist + 0.015) return false;
-      this.tmpMarkerNormal.copy(h.object.position).normalize();
-      this.tmpToCam.subVectors(this.tmpCamLocal, h.object.position);
-      return this.tmpMarkerNormal.dot(this.tmpToCam) > -0.02;
-    });
-    if (!visibleLmHit) return null;
-    return this.landmarkLayer.getLocationFromObject(visibleLmHit.object) ?? null;
+    return this.landmarkLayer.pick(this.raycaster, this.tmpCamLocal, earthHitDist);
   }
 
   private handlePointerUp = (e: PointerEvent): void => {
@@ -1589,7 +1575,7 @@ export class EarthEngine {
           THREE.MathUtils.clamp(astro.subsolarLat * 0.55 + 16, -32, 36),
           astro.subsolarLon + 42,
         );
-        this.cameraController?.flyToDirection(dir, 3.35);
+        this.cameraController?.flyToOverview((aspect) => ({ direction: dir, distance: orbitalDistance(aspect) }));
         break;
       }
       case 'terminator': {
@@ -1666,24 +1652,8 @@ export class EarthEngine {
           .clone()
           .applyQuaternion(this.eclipticTiltGroup.quaternion)
           .normalize();
-        const up = new THREE.Vector3(0, 1, 0);
-        const side = new THREE.Vector3().crossVectors(up, moonWorld);
-        if (side.lengthSq() < 0.01) side.set(1, 0, 0);
-        side.normalize();
-        // Prefer the sunlit hemisphere so both Earth and Moon show crisp illuminated phases
-        if (side.dot(this.tmpSunWorld) < 0) side.negate();
-        this.tmpWorldDir
-          .copy(side)
-          .multiplyScalar(0.94)
-          .addScaledVector(up, 0.14)
-          .addScaledVector(moonWorld, -0.22)
-          .normalize();
-        this.cameraController?.flyToDirection(
-          this.tmpWorldDir,
-          12.8,
-          moonWorld.clone().multiplyScalar(4.4),
-          1.5,
-        );
+        const sunWorld = this.tmpSunWorld.clone();
+        this.cameraController?.flyToOverview((aspect) => earthMoonFrame(moonWorld, sunWorld, aspect));
         break;
       }
     }
