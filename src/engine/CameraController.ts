@@ -14,6 +14,23 @@ interface FlyTransition {
 
 type Overview = (aspect: number) => { direction: THREE.Vector3; distance: number; target?: THREE.Vector3 };
 
+/** Shift the projection, leaving the orbit target, zoom, and shared viewpoint intact. */
+export function framePlace(
+  camera: THREE.PerspectiveCamera,
+  width: number,
+  height: number,
+  cardWidth: number,
+  cardHeight: number,
+): void {
+  if (!cardWidth || !cardHeight || !width || !height) {
+    camera.clearViewOffset();
+    return;
+  }
+  // The bottom sheet spans the screen. A side card occupies at most 56% of it.
+  const bottom = cardWidth > width * 0.75;
+  camera.setViewOffset(width, height, bottom ? 0 : -cardWidth / 2, bottom ? cardHeight / 2 : 0, width, height);
+}
+
 /** Keep the same fraction of the short edge occupied by the projected sphere. */
 export function orbitalDistance(aspect: number): number {
   const wideDistance = 3.35;

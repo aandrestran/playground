@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   computeChaseCameraPosition,
+  framePlace,
   slerpUnitDirections,
   stepCollisionSafeChaseAcquisition,
 } from '@/engine/CameraController';
@@ -10,6 +11,30 @@ import { LandmarkLayer } from '@/engine/LandmarkLayer';
 import { latLonToVector3 } from '@/engine/math/geo';
 import { intersectDisplacedEarth } from '@/engine/math/terrainRaycast';
 import { computeShapedLandHeight } from '@/engine/TextureLoader';
+
+describe('focused places on narrow screens', () => {
+  it.each([
+    { width: 375, height: 667, cardWidth: 351, cardHeight: 374, x: 187.5, y: 146.5 },
+    { width: 667, height: 320, cardWidth: 336, cardHeight: 190, x: 501.5, y: 160 },
+    { width: 800, height: 600, cardWidth: 372, cardHeight: 454, x: 586, y: 300 },
+  ])('keeps the pin visible and pickable at $width × $height', ({ width, height, cardWidth, cardHeight, x, y }) => {
+    const camera = new THREE.PerspectiveCamera(42, width / height);
+    camera.position.set(0, 0, 1.72);
+    camera.updateMatrixWorld();
+    const original = camera.projectionMatrix.clone();
+    const pin = new THREE.Vector3(0, 0, 1);
+    framePlace(camera, width, height, cardWidth, cardHeight);
+    const ndc = pin.clone().project(camera);
+    expect((ndc.x + 1) * width / 2).toBeCloseTo(x);
+    expect((1 - ndc.y) * height / 2).toBeCloseTo(y);
+    const picker = new THREE.Raycaster();
+    picker.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
+    expect(picker.ray.distanceToPoint(pin)).toBeCloseTo(0);
+    framePlace(camera, width, height, 0, 0);
+    expect(camera.projectionMatrix.equals(original)).toBe(true);
+    expect(camera.position.toArray()).toEqual([0, 0, 1.72]);
+  });
+});
 
 describe('camera chase acquisition, displaced terrain picking & landmark alignment', () => {
   it('completes antipodal chase-camera acquisition cleanly without ever entering Earth', () => {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { computeAstronomyState, computeSurfaceSolarInfo, type AstronomyState } from './AstronomySystem';
 import { AuroraLayer } from './AuroraLayer';
 import { captureViewState, resolveViewState, type CameraViewState } from './viewState';
-import { CameraController, earthMoonFrame, orbitalDistance } from './CameraController';
+import { CameraController, earthMoonFrame, framePlace, orbitalDistance } from './CameraController';
 import type { CountryBorders } from './CountryBorders';
 import { LandmarkLayer } from './LandmarkLayer';
 import {
@@ -1502,6 +1502,10 @@ export class EarthEngine {
     this.cameraController?.flyToDirection(dir, loc.cameraDistance ?? 1.72);
   }
 
+  public setPlaceCardSize(width: number, height: number): void {
+    framePlace(this.camera, this.container.clientWidth, this.container.clientHeight, width, height);
+  }
+
   public zoomCloserToInspection(): void {
     const coords = this.inspectedCoords ?? (this.selectedEvent ? this.selectedEvent.event : null);
     if (!coords) return;
@@ -1595,8 +1599,18 @@ export class EarthEngine {
     this.applyAstronomyFrame(astro);
     this.syncSceneUniforms(simDate, astro, shaderTime);
     this.sunSystem?.update(astro.sunDirectionEq, this.camera, shaderTime);
-    this.postProcessing.render();
-    return this.renderer.domElement.toDataURL('image/png');
+    // Clean exports have no inspector, so center the original view for this frame.
+    const view = this.camera.view;
+    const shifted = view?.enabled;
+    if (shifted) this.camera.clearViewOffset();
+    try {
+      this.postProcessing.render();
+      return this.renderer.domElement.toDataURL('image/png');
+    } finally {
+      if (view && shifted) {
+        this.camera.setViewOffset(view.fullWidth, view.fullHeight, view.offsetX, view.offsetY, view.width, view.height);
+      }
+    }
   }
 
   public applyCameraPreset(preset: CameraPresetId): void {

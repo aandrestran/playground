@@ -14,6 +14,14 @@ A real-time WebGL2 3D interactive Earth explorer and orbital satellite tracker b
 - **Measurement and sharing** — Use `Shift + Click` or Tools to measure a great-circle route, copy a viewpoint link, or export a clean PNG. Links include `#lat=&lon=&alt=` and an optional Earth-fixed `target` for off-center views. They capture camera framing while simulation time and spacecraft continue to move.
 - **Live SGP4 Satellites**: Real-time propagation for ISS, Tiangong, Hubble, Terra, Aqua, NOAA-20, Sentinel-2A, and GOES-16 with live NORAD TLE sync and collision-safe spacecraft chase-cam.
 
+## Explore Earth
+
+Open **Layers → Explore** and choose **Ring of Fire**, **From ice to rainforest**, or **Routes to space**. Each three-stop journey flies to a place and gives you something to look for. Use **Next stop** and **Back** at your own pace. Finishing leaves the final place open. Selecting another place ends the guide.
+
+Use the bookmark in a place card to save a search result, journey stop or point on the globe. Return to **Layers → Explore** to revisit or remove it. Up to 100 places are kept in this browser, separately from recent searches. If browser storage is unavailable, changes last only in the current tab.
+
+In **Layers**, turn on **Latitude & longitude** for a 15° grid with a brighter equator and prime meridian. **Country borders** loads approximate shared land boundaries from Natural Earth at 1:110 million scale. These simplified lines are intended for global orientation. Both layers start off.
+
 ## Development
 
 ```bash

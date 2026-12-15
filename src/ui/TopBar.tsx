@@ -448,7 +448,7 @@ export function TopBar({
             className={`action-pill-btn${overlay === 'layers' ? ' is-active' : ''}`}
             aria-expanded={overlay === 'layers'}
             aria-controls="control-drawer"
-            title="Layers, events & satellites"
+            title="Layers, saved places, journeys, events & satellites"
             onClick={() => onToggleOverlay('layers')}
           >
             {Icon.layers}

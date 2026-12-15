@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { JourneyPosition } from '@/data/journeys';
 import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
 import { formatViewHash, parseViewHash } from '@/engine/viewState';
 import { fetchSurfaceWeather } from '@/services/weatherService';
@@ -15,11 +16,14 @@ import type {
   TelemetrySnapshot,
 } from '@/types/terra';
 import { ControlDrawer } from '@/ui/ControlDrawer';
+import { JourneyGuide } from '@/ui/explore/ExplorePanel';
+import { loadSavedPlaces, placeForInspection, samePlace, SAVED_PLACES_KEY, updateSavedPlaces } from '@/ui/explore/savedPlaces';
 import { InspectorCard } from '@/ui/InspectorCard';
 import { LoadingCurtain } from '@/ui/LoadingCurtain';
 import { PhotoLightbox } from '@/ui/PhotoLightbox';
 import {
   dismissOnOutsidePointer,
+  isNarrowViewport,
   isTransientOverlay,
   OVERLAY_ROOTS,
   OVERLAY_TRIGGER_IDS,
@@ -129,6 +133,8 @@ export function App() {
   );
   const [zenMode, setZenMode] = useState(false);
   const [activePreset, setActivePreset] = useState<CameraPresetId | null>('orbital');
+  const [savedPlaces, setSavedPlaces] = useState(() => loadSavedPlaces());
+  const [journeyPosition, setJourney] = useState<JourneyPosition | null>(null);
   const [weatherState, setWeatherState] = useState<KeyedWeatherState>({
     key: null,
     data: null,
@@ -139,6 +145,12 @@ export function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const placeDetailsState = usePlaceDetails(telemetry.inspection);
+  const inspectedPlace = telemetry.inspection
+    ? placeForInspection(telemetry.inspection, placeDetailsState.data?.title)
+    : null;
+  const isSaved = inspectedPlace !== null && savedPlaces.some((place) => samePlace(place, inspectedPlace));
+  const currentStop = journeyPosition?.journey.stops[journeyPosition.index].place.id;
+  const selectedPlaceId = telemetry.inspection?.matchedLocation?.id;
   const lightboxOpen = lightbox !== null;
 
   const showToast = useCallback((msg: string) => {
@@ -151,6 +163,25 @@ export function App() {
       setToastMessage(null);
     }, 2400);
   }, []);
+
+  const handleSave = (place: GeoLocation, save: boolean) => {
+    const result = updateSavedPlaces(savedPlaces, place, save);
+    setSavedPlaces(result.places);
+    showToast(result.message);
+  };
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SAVED_PLACES_KEY || event.key === null) setSavedPlaces(loadSavedPlaces());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  // A globe click, event, satellite, or dismissed inspection ends the current journey.
+  useEffect(() => {
+    if (currentStop && selectedPlaceId !== currentStop) setJourney(null);
+  }, [currentStop, selectedPlaceId]);
 
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -173,6 +204,7 @@ export function App() {
     }
 
     const onHashChange = () => {
+      setJourney(null);
       if (!window.location.hash) {
         setActivePreset('orbital');
         engine.applyCameraPreset('orbital');
@@ -246,6 +278,26 @@ export function App() {
         : null;
   const hasSelection = selectionKey !== null;
   const showInspector = shouldShowInspector({ overlay, viewportWidth, searchOpen });
+
+  // Frame a focused place in the visible part of a narrow screen. Use layout
+  // dimensions so the card's entrance animation never moves the camera.
+  const frameSelection = showInspector && !hudDisabled && !activePreset && isNarrowViewport(viewportWidth);
+  useLayoutEffect(() => {
+    if (!frameSelection || !selectedPlaceId) return;
+    const engine = engineRef.current;
+    const host = canvasHostRef.current;
+    const card = document.getElementById('inspector-card');
+    if (!engine || !host || !card) return;
+    const update = () => engine.setPlaceCardSize(card.offsetWidth, card.offsetHeight);
+    const observer = new ResizeObserver(update);
+    observer.observe(card);
+    observer.observe(host);
+    update();
+    return () => {
+      observer.disconnect();
+      engine.setPlaceCardSize(0, 0);
+    };
+  }, [frameSelection, selectedPlaceId, placeDetailsState.key]);
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -366,6 +418,7 @@ export function App() {
   }, []);
 
   const handleSelectPreset = useCallback((preset: CameraPresetId) => {
+    setJourney(null);
     setActivePreset(preset);
     if (preset === 'himalayas') {
       setLayers((prev) => ({
@@ -384,9 +437,28 @@ export function App() {
   }, []);
 
   const handleSelectLocation = useCallback((loc: GeoLocation) => {
+    setJourney(null);
     setActivePreset(null);
     engineRef.current?.focusLocation(loc);
   }, []);
+
+  const visitSavedPlace = (place: GeoLocation) => {
+    setSearchOpen(false);
+    revealSelection();
+    handleSelectLocation(place);
+  };
+
+  const handleJourney = (position: JourneyPosition | null) => {
+    setJourney(position);
+    if (!position) {
+      document.getElementById('bookmark-place-btn')?.focus();
+      return;
+    }
+    setActivePreset(null);
+    setSearchOpen(false);
+    setOverlay('none');
+    engineRef.current?.focusLocation(position.journey.stops[position.index].place);
+  };
 
   const handleOpenLightbox = useCallback(
     (photos: PlacePhoto[], index: number, openerEl: HTMLElement | null) => {
@@ -578,6 +650,12 @@ export function App() {
           <ControlDrawer
             layers={layers}
             telemetry={telemetry}
+            explore={{
+              saved: savedPlaces,
+              onVisit: visitSavedPlace,
+              onRemove: (place) => handleSave(place, false),
+              onJourney: handleJourney,
+            }}
             onUpdateLayers={handleUpdateLayers}
             onSelectSatellite={handleSelectSatellite}
             onSelectEvent={handleSelectEvent}
@@ -606,6 +684,13 @@ export function App() {
             onZoomCloser={() => engineRef.current?.zoomCloserToInspection()}
             onToggleFollowSatellite={(id) => engineRef.current?.toggleFollowSatellite(id)}
             placeSelectionKey={placeDetailsState.key}
+            bookmark={inspectedPlace ? {
+              saved: isSaved,
+              onToggle: () => handleSave(inspectedPlace, !isSaved),
+            } : undefined}
+            placeBody={journeyPosition && selectedPlaceId === currentStop
+              ? <JourneyGuide position={journeyPosition} onJourney={handleJourney} />
+              : null}
             placeDetails={placeDetailsState.data}
             placeDetailsLoading={placeDetailsState.loading}
             simulationDateMs={telemetry.simulationDateMs}
