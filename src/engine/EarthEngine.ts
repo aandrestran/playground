@@ -135,7 +135,7 @@ export class EarthEngine {
 
   private tleSyncStatus: LiveFeedStatus = 'syncing';
   private cloudSyncStatus: LiveFeedStatus = 'syncing';
-  private cloudSourceLabel = 'NASA 8K Mosaic';
+  private cloudSourceLabel = 'NASA mosaic';
   private liveCloudSourceLabel = 'EUMETSAT (3h)';
   private auroraSyncStatus: LiveFeedStatus = 'syncing';
   private ovationGrid: ParsedOvationGrid | null = null;
@@ -624,7 +624,7 @@ export class EarthEngine {
     this.earthMaterial.uniforms.uIsLiveClouds.value = useLive ? 1 : 0;
     this.cloudMaterial.uniforms.uCloudsMap.value = activeTex;
     this.cloudMaterial.uniforms.uIsLiveClouds.value = useLive ? 1 : 0;
-    this.cloudSourceLabel = useLive ? this.liveCloudSourceLabel : 'NASA 8K Mosaic';
+    this.cloudSourceLabel = useLive ? this.liveCloudSourceLabel : 'NASA mosaic';
   }
 
   private async syncLiveClouds(): Promise<void> {

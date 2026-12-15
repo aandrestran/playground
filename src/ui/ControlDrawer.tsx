@@ -123,12 +123,12 @@ export function ControlDrawer({
   const hasCachedEvents = telemetry.earthquakes.length > 0 || telemetry.naturalEvents.length > 0;
 
   const cloudBadge = !layers.liveClouds
-    ? { text: '8K NASA', isLive: false }
+    ? { text: 'NASA', isLive: false }
     : telemetry.cloudSyncStatus === 'live'
       ? { text: 'LIVE', isLive: true }
       : telemetry.cloudSyncStatus === 'syncing'
         ? { text: 'SYNCING', isLive: false }
-        : { text: '8K FALLBACK', isLive: false };
+        : { text: 'FALLBACK', isLive: false };
 
   const auroraBadge = !layers.liveAurora
     ? { text: 'PROCEDURAL', isLive: false }
@@ -155,7 +155,7 @@ export function ControlDrawer({
   const liveCloudSub =
     layers.liveClouds && telemetry.cloudSyncStatus === 'live'
       ? `${telemetry.cloudSourceLabel} · real-time weather`
-      : 'EUMETSAT 3h global feed vs 8K NASA mosaic';
+      : 'EUMETSAT every 3h · NASA mosaic offline';
 
   const { nonFireNatural, wildfireEvents, stormAndIceEvents, volcanoEvents } = useMemo(() => {
     const nonFire = telemetry.naturalEvents.filter((e) => e.category !== 'wildfires');
@@ -319,7 +319,7 @@ export function ControlDrawer({
             <SwitchRow
               id="toggle-clouds"
               label="Clouds"
-              hint={layers.liveClouds && telemetry.cloudSyncStatus === 'live' ? 'Live EUMETSAT weather satellite imagery' : '8K drifting weather systems'}
+              hint={layers.liveClouds && telemetry.cloudSyncStatus === 'live' ? 'Live EUMETSAT weather satellite imagery' : 'Animated NASA cloud mosaic'}
               checked={layers.clouds}
               onToggle={() => toggle('clouds')}
               badge={layers.clouds ? cloudBadge : undefined}
@@ -778,7 +778,7 @@ export function ControlDrawer({
             <span className="section-label">Scientific Data Sources</span>
             <div className="credits-block">
               <span>
-                Live global cloud cover from EUMETSAT near-real-time satellite composites (3h refresh); fallback 8K NASA Blue &amp; Black Marble (Solar System Scope, CC BY 4.0).
+                EUMETSAT cloud cover updates every three hours. The bundled NASA maps use 2K, 4K or 8K imagery from Solar System Scope (CC BY 4.0).
               </span>
               <span>
                 Live space-weather auroral ovals &amp; Planetary Kp index from NOAA Space Weather Prediction Center (OVATION Prime).

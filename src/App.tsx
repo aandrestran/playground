@@ -61,7 +61,7 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   isMeasuring: false,
   tleSyncStatus: 'syncing',
   cloudSyncStatus: 'syncing',
-  cloudSourceLabel: 'NASA 8K Mosaic',
+  cloudSourceLabel: 'NASA mosaic',
   auroraSyncStatus: 'syncing',
   kpIndex: null,
   geomagneticScale: 'Syncing',
