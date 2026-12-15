@@ -37,8 +37,10 @@ python3 tests/e2e/benchmark.py --runs 3 --browser webkit
 Each sample uses a fresh context, a fixed sun position, bundled textures, and blocked
 live feeds. The script reports the time to submit the first frame, encoded texture
 bytes, and median draw calls and frame interval over the last ten of 36 frames.
-These are browser command timings. GPU completion, physical display latency and
-device memory usage need separate measurements on the target device. Chromium
+`map_allocations` counts WebGL2 `texStorage2D` requests for mipmapped 2:1 RGBA8 maps.
+`map_storage_bytes` sums the requested bytes for every allocated mip level. It
+excludes other textures, render targets and driver overhead. GPU completion, physical
+display latency and actual memory use require measurements on the device. Chromium
 uses SwiftShader. The WebKit run needs `python3 -m playwright install webkit`
 and the platform libraries for WebKit.
 
