@@ -1,0 +1,461 @@
+"""Tier 1 — feature coverage, one block per selector-contract area (PROJECT.md §3)."""
+import re
+
+import pytest
+from playwright.sync_api import expect
+
+import helpers as H
+
+pytestmark = pytest.mark.tier1
+
+
+# ---------------------------------------------------------------- idle chrome
+class TestIdleChrome:
+    def test_three_anchors_present(self, page):
+        H.need_all(page, [H.SEARCH_CAPSULE, H.ACTION_PILL, H.TIME_PILL])
+        for s in (H.SEARCH_CAPSULE, H.ACTION_PILL, H.TIME_PILL):
+            expect(page.locator(s).first).to_be_visible()
+
+    def test_single_utc_clock(self, page):
+        H.need(page, "#utc-clock", visible=True)
+        assert page.locator("#utc-clock").count() == 1
+        expect(page.locator("#utc-clock")).to_have_text(re.compile(r"\d{1,2}:\d{2}"))
+
+    def test_popovers_closed_by_default(self, make_page):
+        page = make_page(1440, 900, fresh=True)
+        H.need_all(page, [H.ACTION_PILL, H.TIME_PILL])
+        for s in ("#views-popover", "#tools-popover", "#time-popover", H.DRAWER, H.INSPECTOR, H.LIGHTBOX):
+            assert not H.is_visible(page, s), f"{s} should be closed at idle"
+
+
+def test_no_idle_altitude_chip(page):
+    assert not H.is_visible(page, ".altitude-chip"), ".altitude-chip must not render in idle state"
+
+
+# ------------------------------------------------------------ search capsule
+class TestSearchCapsule:
+    def test_capsule_has_brand_and_input(self, page):
+        H.need_all(page, [H.SEARCH_CAPSULE, "#brand-home-btn", H.SEARCH_INPUT])
+        cap = page.locator(H.SEARCH_CAPSULE).first
+        assert cap.locator("#brand-home-btn").count() == 1, "#brand-home-btn must live inside .search-capsule"
+        assert cap.locator(H.SEARCH_INPUT).count() == 1, "#global-search-input must live inside .search-capsule"
+
+    def test_typing_shows_results_with_thumbnails_and_flags(self, page):
+        items = H.search(page, "Tokyo")
+        H.wait_visible(page, H.SEARCH_LIST)
+        assert items.count() > 0
+        assert "tokyo" in items.first.inner_text().lower()
+
+        # Wait briefly for debounced remote hybrid results to enrich thumbnails/global places
+        page.wait_for_timeout(900)
+        imgs = page.locator(f"{H.SEARCH_ITEM} img")
+        assert imgs.count() > 0, "expected thumbnails/flags in search results"
+        for i in range(min(imgs.count(), 8)):
+            rp = imgs.nth(i).get_attribute("referrerpolicy")
+            assert rp == "no-referrer", f"result img #{i} missing referrerPolicy=no-referrer"
+            src = imgs.nth(i).get_attribute("src") or ""
+            err = H.image_url_compliant(src)
+            assert err is None, f"non-compliant search img #{i}: {err}"
+
+        # Verify at least one real flag or thumbnail image loads cleanly
+        loaded = H.wait_some_image_loaded(page, f"{H.SEARCH_ITEM} img")
+        assert loaded >= 1, "expected at least one search result thumbnail/flag to load"
+        srcs = page.eval_on_selector_all(f"{H.SEARCH_ITEM} img", "els => els.map(e => e.src)")
+        assert any("flagcdn.com/" in s for s in srcs), f"expected country flag image in results, got {srcs[:6]}"
+        assert not H.broken_visible_images(page, H.SEARCH_LIST), "broken <img> inside search dropdown"
+
+    def test_clear_button_clears_and_restores_focus(self, page):
+        H.search(page, "Paris")
+        btn = H.need(page, "#search-clear-btn", visible=True)
+        btn.click()
+        expect(page.locator(H.SEARCH_INPUT)).to_have_value("")
+        focused_id = page.evaluate("() => document.activeElement?.id || ''")
+        assert focused_id == "global-search-input", f"clear button should restore input focus, got {focused_id!r}"
+
+    def test_empty_state_for_nonsense(self, page):
+        H.search(page, "xyzzzqqq99999")
+        expect(page.locator(H.SEARCH_EMPTY).first).to_be_visible(timeout=H.NET_TIMEOUT_MS)
+        assert page.locator(H.SEARCH_ITEM).count() == 0
+
+    def test_keyboard_select_opens_inspector(self, page):
+        H.search(page, "Paris")
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("Enter")
+        H.need(page, H.INSPECTOR, timeout=8000, visible=True)
+
+    def test_brand_home_closes_results(self, page):
+        H.search(page, "Tokyo")
+        H.click(page, "#brand-home-btn")
+        page.wait_for_timeout(300)
+        assert not H.is_visible(page, H.SEARCH_ITEM), "home should dismiss open results"
+
+    def test_new_query_starts_at_first_result_after_scrolling(self, page):
+        field = page.locator(H.SEARCH_INPUT)
+        field.focus()
+        results = page.locator(H.SEARCH_LIST)
+        results.evaluate("el => el.scrollTop = el.scrollHeight")
+        assert results.evaluate("el => el.scrollTop") > 0
+        field.fill("a")
+        expect(results).to_have_js_property("scrollTop", 0)
+        expect(page.get_by_role("option").first).to_have_attribute("aria-selected", "true")
+
+    def test_keyboard_moves_highlight_off_stationary_pointer(self, page):
+        field = page.locator(H.SEARCH_INPUT)
+        field.focus()
+        options = page.get_by_role("option")
+        hovered, following = options.nth(1), options.nth(2)
+        idle_background = options.nth(3).evaluate("el => getComputedStyle(el).backgroundColor")
+        hovered.hover()
+        expect(hovered).to_have_attribute("aria-selected", "true")
+        field.press("ArrowDown")
+        expect(following).to_have_attribute("aria-selected", "true")
+        expect(following).not_to_have_css("background-color", idle_background)
+        expect(hovered).to_have_css("background-color", idle_background)
+
+
+# ------------------------------------------------------------- action pill
+class TestActionPill:
+    def test_pill_contains_buttons(self, page):
+        H.need_all(page, [H.ACTION_PILL, "#views-menu-btn", "#toggle-controls-btn", "#tools-menu-btn"])
+        pill = page.locator(H.ACTION_PILL).first
+        for s in ("#views-menu-btn", "#toggle-controls-btn", "#tools-menu-btn"):
+            assert pill.locator(s).count() == 1, f"{s} must be inside .hud-action-pill"
+
+    def test_views_popover_has_six_presets(self, page):
+        H.click(page, "#views-menu-btn")
+        H.need(page, "#views-popover", visible=True)
+        for p in H.PRESETS:
+            expect(page.locator(p)).to_be_visible()
+        H.shot(page, "t1_views_popover")
+
+    def test_views_button_aria_expanded(self, page):
+        btn = H.click(page, "#views-menu-btn")
+        H.need(page, "#views-popover", visible=True)
+        assert btn.get_attribute("aria-expanded") == "true"
+        btn.click()
+        H.wait_hidden(page, "#views-popover")
+        assert btn.get_attribute("aria-expanded") in ("false", None)
+
+    def test_preset_click_applies_without_error(self, page):
+        H.click(page, "#views-menu-btn")
+        H.need(page, "#views-popover", visible=True)
+        page.locator("#preset-terminator").click()
+        page.wait_for_timeout(500)
+        assert not page.page_errors
+
+    def test_tools_popover_has_tools(self, page):
+        H.click(page, "#tools-menu-btn")
+        H.need(page, "#tools-popover", visible=True)
+        for t in H.TOOLS:
+            expect(page.locator(t)).to_be_visible()
+        H.shot(page, "t1_tools_popover")
+
+    def test_layers_button_opens_drawer(self, page):
+        H.click(page, "#toggle-controls-btn")
+        H.need(page, H.DRAWER, visible=True)
+
+
+# ------------------------------------------------------------ control drawer
+def _open_drawer(page):
+    H.click(page, "#toggle-controls-btn")
+    H.need(page, H.DRAWER, visible=True)
+
+
+class TestControlDrawer:
+    def test_three_tabs_and_header(self, page):
+        _open_drawer(page)
+        H.need_all(page, ["#tab-layers", "#tab-events", "#tab-satellites", "#drawer-close-btn", "#drawer-info-btn"])
+        # Verify Info panel toggle opens and returns cleanly
+        info_btn = page.locator("#drawer-info-btn")
+        info_btn.click()
+        expect(info_btn).to_have_attribute("aria-expanded", "true")
+        info_btn.click()
+        expect(info_btn).to_have_attribute("aria-expanded", "false")
+
+    def test_tabs_switch(self, page):
+        _open_drawer(page)
+        H.need_all(page, ["#tab-layers", "#tab-events", "#tab-satellites"])
+        for tab in ("#tab-events", "#tab-satellites", "#tab-layers"):
+            page.locator(tab).click()
+            expect(page.locator(tab)).to_have_attribute("aria-selected", "true")
+
+    def test_core_toggles_visible_advanced_collapsed(self, page):
+        _open_drawer(page)
+        H.need(page, "#layers-advanced-toggle", visible=True)
+        page.locator("#tab-layers").click()
+        for t in H.CORE_LAYER_TOGGLES:
+            expect(page.locator(t)).to_be_visible()
+        assert page.locator("#layers-advanced-toggle").get_attribute("aria-expanded") in ("false", None)
+        for adv in ("#toggle-atmosphere", "#toggle-ecliptic-tilt", "#toggle-true-moon", "#slider-displacement"):
+            assert not H.is_visible(page, adv), f"Advanced control {adv} should start collapsed"
+
+    def test_advanced_accordion_reveals_specialist_controls(self, page):
+        _open_drawer(page)
+        page.locator("#tab-layers").click()
+        H.click(page, "#layers-advanced-toggle")
+        expect(page.locator("#layers-advanced-toggle")).to_have_attribute("aria-expanded", "true")
+        for t in H.ADVANCED_TOGGLES:
+            expect(page.locator(t)).to_be_attached()
+        H.shot(page, "t1_drawer_advanced")
+
+    def test_toggle_flips_state(self, page):
+        _open_drawer(page)
+        page.locator("#tab-layers").click()
+        tog = H.need(page, "#toggle-clouds", visible=True)
+        before = tog.is_checked()
+        tog.click()
+        assert tog.is_checked() != before
+        # Restore original layer state so shared page stays clean
+        tog.click()
+        assert tog.is_checked() == before
+
+    def test_close_button(self, page):
+        _open_drawer(page)
+        H.click(page, "#drawer-close-btn")
+        H.wait_hidden(page, H.DRAWER)
+
+
+# ----------------------------------------------------------------- time pill
+class TestTimePill:
+    def test_pill_controls(self, page):
+        H.need_all(page, [H.TIME_PILL, "#time-play-pause-btn", "#utc-clock", "#time-live-btn", "#time-expand-btn"])
+        pill = page.locator(H.TIME_PILL).first
+        assert pill.locator("#utc-clock").count() == 1
+
+    def test_play_pause_toggles(self, page):
+        btn = H.click(page, "#time-play-pause-btn")
+        state1 = (btn.get_attribute("aria-pressed"), btn.get_attribute("aria-label"), btn.inner_text())
+        btn.click()
+        state2 = (btn.get_attribute("aria-pressed"), btn.get_attribute("aria-label"), btn.inner_text())
+        assert state1 != state2, "play/pause button state should change"
+
+    def test_expand_shows_popover(self, page):
+        H.click(page, "#time-expand-btn")
+        H.need(page, "#time-popover", visible=True)
+        for s in H.SPEEDS + ["#scrub-time-of-day", "#scrub-day-of-year"]:
+            expect(page.locator(s)).to_be_visible()
+        H.shot(page, "t1_time_popover")
+
+    def test_speed_selection(self, page):
+        H.click(page, "#time-expand-btn")
+        H.need(page, "#time-popover", visible=True)
+        page.locator("#speed-1000").click()
+        sel = page.locator("#speed-1000")
+        assert sel.get_attribute("aria-pressed") == "true" or "active" in (sel.get_attribute("class") or "")
+
+    def test_scrub_changes_clock_and_live_resets(self, page):
+        H.click(page, "#time-expand-btn")
+        H.need(page, "#time-popover", visible=True)
+        before = page.locator("#utc-clock").inner_text()
+        page.locator("#scrub-time-of-day").evaluate(
+            """el => { const v = (Number(el.value) + (Number(el.max) - Number(el.min)) / 2) % Number(el.max);
+                      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                      set.call(el, String(v)); el.dispatchEvent(new Event('input', {bubbles: true}));
+                      el.dispatchEvent(new Event('change', {bubbles: true})); }"""
+        )
+        page.wait_for_timeout(300)
+        assert page.locator("#utc-clock").inner_text() != before, "scrubbing time of day should move the clock"
+        page.locator("#time-live-btn").click()
+        expect(page.locator("#time-live-btn")).to_have_attribute("aria-pressed", "true")
+
+
+# --------------------------------------------------------------- inspector
+class TestInspector:
+    def test_select_place_opens_inspector(self, page):
+        H.open_place(page, "Tokyo")
+        H.hero_ok(page)
+
+    def test_hero_image_loads_for_tokyo(self, page):
+        H.open_place(page, "Tokyo")
+        kind = H.hero_ok(page)
+        assert kind == "img", "expected real Wikimedia hero photo to load for Tokyo"
+        assert not H.broken_visible_images(page, H.INSPECTOR), "broken <img> visible in inspector"
+
+    def test_hero_fallback_for_open_ocean(self, page):
+        H.open_place(page, "0, -140")
+        kind = H.hero_ok(page)
+        assert kind == "fallback", f"expected Tier-3 orbital fallback for open ocean (0, -140), got {kind!r}"
+        expect(page.locator('[data-testid="place-hero-fallback"]')).to_be_visible()
+        assert not H.broken_visible_images(page, H.INSPECTOR)
+        H.shot(page, "t1_inspector_open_ocean")
+
+    def test_summary_and_close(self, page):
+        H.open_place(page, "Paris")
+        H.need(page, '[data-testid="place-summary"]', timeout=H.NET_TIMEOUT_MS, visible=True)
+        H.need(page, '[data-testid="place-solar-ephemeris"]', timeout=H.NET_TIMEOUT_MS, visible=True)
+        H.click(page, "#inspector-close-btn")
+        H.wait_hidden(page, H.INSPECTOR)
+
+    def test_gallery_thumbs(self, page):
+        H.open_place(page, "Tokyo")
+        H.need(page, '[data-testid="place-gallery"]', timeout=H.NET_TIMEOUT_MS, visible=True)
+        thumbs = page.locator('[data-testid="place-gallery-thumb"]')
+        assert 1 <= thumbs.count() <= 6, f"expected 1..6 gallery thumbs, got {thumbs.count()}"
+        loaded = H.wait_some_image_loaded(page, '[data-testid="place-gallery-thumb"] img')
+        assert loaded >= 1, "expected gallery thumbnail images to load"
+
+
+def _open_lightbox(page):
+    H.open_place(page, "Tokyo")
+    H.need(page, '[data-testid="place-gallery-thumb"]', timeout=H.NET_TIMEOUT_MS, visible=True)
+    page.locator('[data-testid="place-gallery-thumb"]').first.click()
+    H.need(page, H.LIGHTBOX, visible=True)
+
+
+def _lightbox_img_src(page):
+    return page.locator(f"{H.LIGHTBOX} img").first.get_attribute("src")
+
+
+def _serve_photo(page, url):
+    page.route(url, lambda route: route.fulfill(path=H.E2E_DIR.parents[1] / "public/favicon.svg"))
+
+
+class TestLightbox:
+    def test_landscape_photo_clears_caption_and_attribution(self, make_page):
+        page = make_page(812, 375, mobile=True)
+        _open_lightbox(page)
+        H.wait_some_image_loaded(page, f"{H.LIGHTBOX} img")
+        surfaces = [".photo-lightbox-topbar", ".photo-lightbox-frame", ".photo-lightbox-footer"]
+        assert not H.overlaps(page, surfaces)
+        assert not H.out_of_viewport(page, surfaces)
+
+    def test_long_place_name_and_caption_fit_mobile(self, make_page):
+        page = make_page(320, 568, mobile=True, load=False)
+        name = "Llanfairpwllgwyngyllgogerychwyrndrobwllllantysiliogogogoch"
+        photo = "https://upload.wikimedia.org/wikipedia/commons/a/ab/Station.jpg"
+        page.route("**/api/place-search?q=llanfairpwll", lambda route: route.fulfill(json={"results": [{
+            "id": "llanfairpwll", "name": name, "category": "city", "lat": 53.22, "lon": -4.21,
+        }]}))
+        page.route("**/api/place-details?*", lambda route: route.fulfill(json={"details": {
+            "title": name, "photos": [{"thumbUrl": photo, "fullUrl": photo, "caption": f"{name} station"}],
+        }}))
+        _serve_photo(page, photo)
+        H.open_app(page)
+        page.locator(H.SEARCH_INPUT).fill("llanfairpwll")
+        page.get_by_role("option", name=re.compile(name)).click()
+        heading = page.locator(f"{H.INSPECTOR} h2")
+        expect(heading).to_have_text(name)
+        assert heading.evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.get_by_test_id("place-hero-img").click()
+        caption = page.locator(".photo-lightbox-caption")
+        expect(caption).to_have_text(f"{name} station")
+        expect(caption).to_be_in_viewport(ratio=1)
+        assert page.locator(".photo-lightbox-shell").evaluate("el => el.scrollWidth <= el.clientWidth")
+
+    def test_hero_opens_working_fallback_when_gallery_fails(self, make_page):
+        page = make_page(390, 844, mobile=True, load=False)
+        media = "https://upload.wikimedia.org/wikipedia/commons/a/ab/"
+        fallback = media + "Summary.jpg"
+        broken = media + "Missing.jpg"
+        page.route("**/api/place-details?*", lambda route: route.fulfill(json={"details": {
+            "title": "Paris", "heroImageUrl": broken, "thumbnailUrl": fallback,
+            "photos": [{"thumbUrl": broken, "fullUrl": broken}], "nearby": [],
+        }}))
+        page.route(broken, lambda route: route.abort())
+        _serve_photo(page, fallback)
+        H.open_app(page)
+        H.open_place(page, "Paris")
+        hero = page.get_by_test_id("place-hero-img")
+        expect(hero).to_have_attribute("src", fallback)
+        expect(hero).to_have_class(re.compile(r"is-loaded"))
+        hero.click()
+        image = page.locator(f"{H.LIGHTBOX} img")
+        expect(image).to_have_attribute("src", fallback)
+        expect(image).to_have_class(re.compile(r"is-loaded"))
+
+    def test_open_from_gallery(self, page):
+        _open_lightbox(page)
+        H.need_all(page, ['[data-testid="lightbox-close-btn"]', '[data-testid="lightbox-prev-btn"]', '[data-testid="lightbox-next-btn"]'])
+        lb = page.locator(H.LIGHTBOX)
+        assert lb.get_attribute("role") == "dialog"
+        assert lb.get_attribute("aria-modal") == "true"
+        assert H.wait_some_image_loaded(page, f"{H.LIGHTBOX} img") >= 1
+
+    def test_escape_closes(self, page):
+        _open_lightbox(page)
+        page.keyboard.press("Escape")
+        H.wait_hidden(page, H.LIGHTBOX)
+        assert H.is_visible(page, H.INSPECTOR), "closing lightbox via Escape must keep inspector open"
+
+    def test_arrow_keys_navigate(self, page):
+        _open_lightbox(page)
+        count = page.locator('[data-testid="place-gallery-thumb"]').count()
+        assert count >= 2, f"expected >=2 Tokyo gallery photos to test arrow navigation, got {count}"
+        a = _lightbox_img_src(page)
+        page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(200)
+        b = _lightbox_img_src(page)
+        assert a != b, "ArrowRight should advance the photo"
+        page.keyboard.press("ArrowLeft")
+        page.wait_for_timeout(200)
+        assert _lightbox_img_src(page) == a, "ArrowLeft should go back"
+
+    def test_buttons_navigate_and_close(self, page):
+        _open_lightbox(page)
+        count = page.locator('[data-testid="place-gallery-thumb"]').count()
+        assert count >= 2, f"expected >=2 Tokyo gallery photos to test button navigation, got {count}"
+        a = _lightbox_img_src(page)
+        page.locator('[data-testid="lightbox-next-btn"]').click()
+        page.wait_for_timeout(200)
+        assert _lightbox_img_src(page) != a
+        page.locator('[data-testid="lightbox-prev-btn"]').click()
+        page.wait_for_timeout(200)
+        assert _lightbox_img_src(page) == a
+        H.click(page, '[data-testid="lightbox-close-btn"]')
+        H.wait_hidden(page, H.LIGHTBOX)
+
+
+# ------------------------------------------------------------ measure banner
+def _start_measure(page):
+    H.click(page, "#tools-menu-btn")
+    H.need(page, "#tools-popover", visible=True)
+    page.locator("#measure-tool-btn").click()
+
+
+class TestMeasureBanner:
+    def test_banner_appears(self, page):
+        _start_measure(page)
+        H.need(page, "#measure-banner", visible=True)
+        H.shot(page, "t1_measure_banner")
+
+    def test_cancel_hides_banner(self, page):
+        _start_measure(page)
+        H.need(page, "#measure-banner", visible=True)
+        H.click(page, "#measure-banner-cancel-btn")
+        H.wait_hidden(page, "#measure-banner")
+
+    def test_banner_on_mobile(self, make_page):
+        page = make_page(390, 844, mobile=True)
+        _start_measure(page)
+        H.need(page, "#measure-banner", visible=True)
+        assert not H.out_of_viewport(page, ["#measure-banner"])
+        H.shot(page, "t1_measure_banner_390x844")
+
+
+# ------------------------------------------------------------------ zen mode
+def _enter_zen(page):
+    H.click(page, "#tools-menu-btn")
+    H.need(page, "#tools-popover", visible=True)
+    page.locator("#zen-mode-btn").click()
+    H.need(page, "#exit-zen-btn", visible=True)
+
+
+class TestZenMode:
+    def test_zen_hides_hud(self, page):
+        _enter_zen(page)
+        for s in (H.SEARCH_CAPSULE, H.ACTION_PILL, H.TIME_PILL):
+            assert not H.is_visible(page, s), f"{s} should hide in zen mode"
+        H.shot(page, "t1_zen")
+
+    def test_exit_button_restores(self, page):
+        _enter_zen(page)
+        page.locator("#exit-zen-btn").click()
+        H.wait_visible(page, H.ACTION_PILL)
+        assert not H.is_visible(page, "#exit-zen-btn")
+
+    def test_h_key_toggles(self, page):
+        page.locator("#terra-canvas-host").click(position={"x": 700, "y": 450})
+        page.keyboard.press("h")
+        H.need(page, "#exit-zen-btn", visible=True)
+        page.keyboard.press("h")
+        H.wait_visible(page, H.ACTION_PILL)

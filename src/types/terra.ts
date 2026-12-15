@@ -1,0 +1,345 @@
+export type LocationCategory = 'city' | 'landmark' | 'spaceport' | 'natural' | 'region' | 'country';
+
+export interface GeoLocation {
+  id: string;
+  name: string;
+  country: string;
+  /** ISO-3166-1 alpha-2 uppercase, e.g. 'JP', 'PE'. */
+  countryCode?: string;
+  region: string;
+  /** State / prefecture / province. */
+  admin1?: string;
+  category: LocationCategory;
+  lat: number;
+  lon: number;
+  /** Null-safe; EarthEngine falls back to the GEBCO-sampled elevation. */
+  elevationM: number | null;
+  summary: string;
+  cameraDistance?: number;
+  /** Canonical en.wikipedia title. */
+  wikiTitle?: string;
+  /** Optional Wikidata QID, e.g. 'Q1490'. */
+  wikidataId?: string;
+  /** Allowlisted https://upload.wikimedia.org thumbnail at a Wikimedia standard width step. */
+  thumbnailUrl?: string;
+  population?: number;
+  /** IANA timezone, e.g. 'Asia/Tokyo'. */
+  timezone?: string;
+  aliases?: string[];
+  highlights?: string[];
+  source?: 'curated' | 'remote' | 'coordinates';
+}
+
+export interface PlacePhoto {
+  /** 500px Wikimedia standard-step URL. */
+  thumbUrl: string;
+  /** 1280px (or 960/500px) Wikimedia standard-step URL. */
+  fullUrl: string;
+  caption?: string;
+  /** Commons file title, e.g. 'File:Tokyo_Tower.jpg'. */
+  title?: string;
+  /** https://commons.wikimedia.org/wiki/File:... */
+  commonsUrl?: string;
+}
+
+export interface NearbyPlace {
+  title: string;
+  description?: string;
+  lat: number;
+  lon: number;
+  distanceKm: number;
+  thumbnailUrl?: string;
+  wikiTitle: string;
+  countryCode?: string;
+}
+
+export interface PlaceQuickFacts {
+  population?: number;
+  elevationM?: number;
+  areaKm2?: number;
+  heightM?: number;
+  /** Regex-extracted year, e.g. '1450', '447 BCE'. */
+  inceptionYear?: string;
+  isUnescoHeritage?: boolean;
+  /** Strictly https: validated. */
+  officialWebsite?: string;
+}
+
+export interface PlaceDetails {
+  title: string;
+  subtitle?: string;
+  extract?: string;
+  heroImageUrl?: string;
+  thumbnailUrl?: string;
+  /** Max 6 filtered photos (no SVGs/maps/flags/logos). */
+  photos: PlacePhoto[];
+  /** Max 5 nearby clickable landmarks. */
+  nearby: NearbyPlace[];
+  facts?: PlaceQuickFacts;
+  countryCode?: string;
+  /** Strictly https://en.wikipedia.org/... */
+  wikipediaUrl?: string;
+  wikiTitle?: string;
+  wikidataId?: string;
+  resolvedLat?: number;
+  resolvedLon?: number;
+  source: 'wikipedia' | 'curated';
+}
+
+export interface DailyWeatherDay {
+  /** YYYY-MM-DD (location-local date). */
+  date: string;
+  weatherCode: number;
+  condition: string;
+  tempMaxC: number;
+  tempMinC: number;
+  uvIndexMax: number | null;
+  precipProbMax: number | null;
+}
+
+export interface SolarRiseSetInfo {
+  sunriseUtcMs: number | null;
+  sunsetUtcMs: number | null;
+  daylightMinutes: number | null;
+  solarNoonAltDeg: number;
+  polarState: 'normal' | 'polar-day' | 'polar-night';
+}
+
+export interface CountryProfile {
+  /** ISO-3166-1 alpha-2 uppercase. */
+  code: string;
+  name: string;
+  capital?: string;
+  region: string;
+  subregion?: string;
+  population?: number;
+  areaKm2?: number;
+  currency?: string;
+  languages?: string[];
+}
+
+export type DaylightPhase =
+  | 'Daylight'
+  | 'Golden Hour'
+  | 'Civil Twilight'
+  | 'Nautical Twilight'
+  | 'Astronomical Twilight'
+  | 'Night';
+
+export interface SurfaceInspection {
+  lat: number;
+  lon: number;
+  latDMS: string;
+  lonDMS: string;
+  elevationM: number | null;
+  isOcean: boolean;
+  solarAltitudeDeg: number;
+  solarAzimuthDeg: number;
+  localSolarTime: string;
+  daylightPhase: DaylightPhase;
+  nearestLocation: {
+    location: GeoLocation;
+    distanceKm: number;
+  };
+  matchedLocation?: GeoLocation;
+  auroraProbPct: number | null;
+}
+
+export interface SatelliteDefinition {
+  noradId: number;
+  name: string;
+  shortName: string;
+  agency: string;
+  regime: 'LEO' | 'SSO' | 'GEO';
+  color: string;
+  description: string;
+  modelType: 'station' | 'telescope' | 'observatory';
+  fallbackTle: {
+    line1: string;
+    line2: string;
+    epochIso: string;
+  };
+}
+
+export interface SatelliteTelemetry {
+  noradId: number;
+  name: string;
+  shortName: string;
+  agency: string;
+  regime: 'LEO' | 'SSO' | 'GEO';
+  color: string;
+  description: string;
+  lat: number;
+  lon: number;
+  altitudeKm: number;
+  velocityKms: number;
+  periodMin: number;
+  inclinationDeg: number;
+  inSunlight: boolean;
+  tleSource: 'live' | 'cached';
+  tleEpochIso: string;
+}
+
+export type NaturalEventCategory = 'volcanoes' | 'severeStorms' | 'wildfires' | 'seaLakeIce';
+
+export interface LiveEarthquake {
+  id: string;
+  mag: number;
+  depthKm: number;
+  lat: number;
+  lon: number;
+  place: string;
+  timeMs: number;
+  tsunami: boolean;
+  url: string;
+}
+
+export interface LiveNaturalEvent {
+  id: string;
+  category: NaturalEventCategory;
+  title: string;
+  lat: number;
+  lon: number;
+  dateIso: string;
+  sourceUrl: string;
+}
+
+export type PlanetaryEventSelection =
+  | { kind: 'earthquake'; event: LiveEarthquake }
+  | { kind: 'natural'; event: LiveNaturalEvent };
+
+export interface SurfaceWeather {
+  lat: number;
+  lon: number;
+  temperatureC: number;
+  apparentTempC: number;
+  humidityPct: number;
+  weatherCode: number;
+  conditionLabel: string;
+  cloudCoverPct: number;
+  pressureHpa: number;
+  windSpeedKmh: number;
+  windDirectionDeg: number;
+  windCompass: string;
+  observedTimeUtc: string;
+  // Backward-compatible optional extensions (timezone=auto + 3-day daily outlook)
+  /** IANA timezone resolved by Open-Meteo, e.g. 'Asia/Tokyo'. */
+  timezone?: string | null;
+  timezoneAbbreviation?: string | null;
+  utcOffsetSeconds?: number | null;
+  isDay?: boolean | null;
+  /** Original local date and extremes for today, even if the outlook skips a day. */
+  forecastDateLocal?: string | null;
+  dailyHighC?: number | null;
+  dailyLowC?: number | null;
+  /** Location-local wall-clock ISO without offset, e.g. '2026-12-14T06:41'. */
+  sunriseLocal?: string | null;
+  sunsetLocal?: string | null;
+  dailyForecast?: DailyWeatherDay[];
+}
+
+/** `GET /api/place-search?q=` 200 body. */
+export interface PlaceSearchResponse {
+  query: string;
+  results: GeoLocation[];
+  fetchedAtIso: string;
+  partial?: boolean;
+}
+
+/** `GET /api/place-details?...` 200 body. `details: null` = nothing notable nearby. */
+export interface PlaceDetailsResponse {
+  details: PlaceDetails | null;
+  fetchedAtIso: string;
+  partial?: boolean;
+}
+
+export interface MeasurementEndpoint {
+  lat: number;
+  lon: number;
+  label?: string;
+}
+
+export interface MeasurementTelemetry {
+  start: MeasurementEndpoint;
+  end: MeasurementEndpoint | null;
+  distanceKm: number | null;
+  distanceMi: number | null;
+  distanceNm: number | null;
+  initialBearingDeg: number | null;
+  bearingCompass: string | null;
+  jetFlightHours: number | null;
+  issTransitMin: number | null;
+}
+
+export interface LayerSettings {
+  atmosphere: boolean;
+  clouds: boolean;
+  liveClouds: boolean;
+  cloudShadows: boolean;
+  cityLights: boolean;
+  auroras: boolean;
+  liveAurora: boolean;
+  terrainRelief: boolean;
+  displacementScale: number;
+  landmarks: boolean;
+  earthquakes: boolean;
+  naturalEvents: boolean;
+  wildfires: boolean;
+  satellites: boolean;
+  moon: boolean;
+  trueMoonScale: boolean;
+  eclipticTilt: boolean;
+}
+
+export type CameraPresetId =
+  | 'orbital'
+  | 'terminator'
+  | 'iss'
+  | 'aurora'
+  | 'himalayas'
+  | 'earth-moon';
+
+export type LiveFeedStatus = 'syncing' | 'live' | 'cached';
+
+export interface TelemetrySnapshot {
+  simulationDateMs: number;
+  isLiveUtc: boolean;
+  isPlaying: boolean;
+  timeScale: number;
+  subsolarLat: number;
+  subsolarLon: number;
+  sunDeclinationDeg: number;
+  moonPhaseFraction: number;
+  moonPhaseName: string;
+  moonDistanceKm: number;
+  cameraAltitudeKm: number;
+  fps: number;
+  maxTextureSize: number;
+  satellites: SatelliteTelemetry[];
+  selectedSatelliteId: number | null;
+  followingSatelliteId: number | null;
+  inspection: SurfaceInspection | null;
+  selectedEvent: PlanetaryEventSelection | null;
+  earthquakes: LiveEarthquake[];
+  naturalEvents: LiveNaturalEvent[];
+  eventsSyncStatus: LiveFeedStatus;
+  measurement: MeasurementTelemetry | null;
+  isMeasuring: boolean;
+  tleSyncStatus: LiveFeedStatus;
+  cloudSyncStatus: LiveFeedStatus;
+  cloudSourceLabel: string;
+  auroraSyncStatus: LiveFeedStatus;
+  kpIndex: number | null;
+  geomagneticScale: string;
+  auroraMaxProb: number | null;
+  auroraObservationIso: string | null;
+}
+
+export interface LoadProgress {
+  loaded: number;
+  total: number;
+  percent: number;
+  currentAsset: string;
+  ready: boolean;
+  error?: string;
+}

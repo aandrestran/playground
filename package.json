@@ -1,0 +1,32 @@
+{
+  "name": "terra-3d-earth",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "fetch-textures": "python3 scripts/fetch-textures.py"
+  },
+  "dependencies": {
+    "@vercel/functions": "^4.0.0",
+    "astronomy-engine": "^2.1.19",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "satellite.js": "^7.2.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "sharp": "^0.35.6",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}
