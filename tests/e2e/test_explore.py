@@ -192,6 +192,46 @@ def test_mobile_journey_survives_saving_and_ends_on_new_selection(make_page):
     assert not page.page_errors
 
 
+def test_rotating_to_short_landscape_keeps_journey_actions_visible(make_page):
+    page = _open_local_app(make_page, 320, 568)
+    _open_explore(page)
+    page.locator("#journey-pacific").tap()
+    next_stop = page.get_by_role("button", name="Next stop")
+    expect(next_stop).to_be_focused()
+    # Leave room for the browser toolbar in landscape. Rotating does not
+    # refocus the button, so an overflowing guide will clip its last row.
+    page.set_viewport_size({"width": 568, "height": 264})
+    expect(next_stop).to_be_in_viewport(ratio=1)
+    expect(page.locator("#bookmark-place-btn")).to_be_in_viewport(ratio=1)
+    next_stop.tap()
+    expect(page.locator("#inspector-place-title")).to_contain_text("Mariana Trench")
+    expect(page.get_by_role("button", name="Back")).to_be_in_viewport(ratio=1)
+    assert not H.overlaps(page)
+
+
+def test_landscape_views_respects_safe_areas_beside_the_inspector(make_page):
+    page = _open_local_app(make_page, 360, 780)
+    _open_explore(page)
+    page.locator("#journey-pacific").tap()
+    expect(page.locator("#inspector-place-title")).to_have_text("Mount Fuji")
+    page.set_viewport_size({"width": 780, "height": 360})
+    # Headless browsers report zero safe-area insets, even with touch enabled.
+    page.add_style_tag(content=""":root {
+        --hud-safe-left: 50px;
+        --hud-safe-right: 50px;
+        --hud-safe-bottom: 21px;
+    }""")
+    page.locator("#views-menu-btn").tap()
+    views = page.locator("#views-popover")
+    expect(views).to_have_css("opacity", "1")
+    expect(page.locator("#inspector-close-btn")).to_be_visible()
+    assert not H.overlaps(page)
+    assert not H.out_of_viewport(page)
+    assert views.evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.locator("#inspector-close-btn").tap()
+    expect(page.locator(H.INSPECTOR)).to_be_hidden()
+
+
 def test_geographic_layers_are_optional_and_load_the_atlas_once(make_page):
     page = _open_local_app(make_page)
     page.locator("#toggle-controls-btn").click()

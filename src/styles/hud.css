@@ -376,6 +376,16 @@ kbd {
   animation: popoverEnter 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* A landscape phone can fit both panels only after accounting for the notch. */
+@media (min-width: 769px) {
+  .terra-shell:has(.inspector-card) .action-anchor .hud-popover {
+    max-width: calc(
+      100vw - var(--hud-safe-left) - var(--hud-safe-right) - 2 * var(--hud-inset)
+      - var(--place-dock-width) - var(--hud-gap)
+    );
+  }
+}
+
 .views-popover {
   width: 300px;
   display: grid;
