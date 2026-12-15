@@ -130,7 +130,7 @@ export class EarthEngine {
 
   private selectedSatelliteId: number | null = null;
   private followingSatelliteId: number | null = null;
-  private inspectedCoords: { lat: number; lon: number; matchedLocation?: GeoLocation } | null = null;
+  private inspectedCoords: Pick<SurfaceInspection, 'lat' | 'lon' | 'matchedLocation' | 'isFlightDestination'> | null = null;
   private currentInspection: SurfaceInspection | null = null;
   private selectedEvent: PlanetaryEventSelection | null = null;
   private earthquakes: LiveEarthquake[] = [];
@@ -975,6 +975,7 @@ export class EarthEngine {
       daylightPhase: solar.daylightPhase,
       nearestLocation,
       matchedLocation,
+      isFlightDestination: this.inspectedCoords.isFlightDestination,
       auroraProbPct: sampleOvationProbability(this.ovationGrid, lat, lon),
     };
     this.currentInspection = inspection;
@@ -1395,7 +1396,7 @@ export class EarthEngine {
     this.measurementLayer?.clear();
     this.satelliteSystem?.setSelected(null);
 
-    this.inspectedCoords = { lat: safeLat, lon: safeLon, matchedLocation };
+    this.inspectedCoords = { lat: safeLat, lon: safeLon, matchedLocation, isFlightDestination: !!matchedLocation };
     this.landmarkLayer?.setPin(safeLat, safeLon);
     this.emitTelemetryNow();
   }
@@ -1509,6 +1510,10 @@ export class EarthEngine {
   public zoomCloserToInspection(): void {
     const coords = this.inspectedCoords ?? (this.selectedEvent ? this.selectedEvent.event : null);
     if (!coords) return;
+    if (this.inspectedCoords && !this.inspectedCoords.isFlightDestination) {
+      this.inspectedCoords.isFlightDestination = true;
+      this.emitTelemetryNow();
+    }
     const dir = this.latLonToWorldDirection(coords.lat, coords.lon);
     this.cameraController?.flyToDirection(dir, 1.32, new THREE.Vector3(0, 0, 0), 1.0);
   }
@@ -1574,6 +1579,7 @@ export class EarthEngine {
 
   private flyToView(view: CameraViewState, initial: boolean): void {
     if (!this.cameraController) return;
+    if (this.inspectedCoords) this.inspectedCoords.isFlightDestination = false;
     this.followingSatelliteId = null;
     this.cameraController.setFollowMode(false);
     const { direction, distance, target } = resolveViewState(
@@ -1614,6 +1620,7 @@ export class EarthEngine {
   }
 
   public applyCameraPreset(preset: CameraPresetId): void {
+    if (this.inspectedCoords) this.inspectedCoords.isFlightDestination = false;
     const astro = computeAstronomyState(new Date(this.simulationDateMs));
     this.applyAstronomyFrame(astro);
 

@@ -17,7 +17,7 @@ def _open_explore(page):
     assert not H.out_of_viewport(page)
 
 
-def _open_local_app(make_page, width=1280, height=800, *, blocked_storage=False):
+def _open_local_app(make_page, width=1280, height=800, *, blocked_storage=False, path="/"):
     page = make_page(width, height, mobile=width < 768, load=False)
     if blocked_storage:
         page.add_init_script("""Object.defineProperty(window, 'localStorage', {
@@ -26,8 +26,26 @@ def _open_local_app(make_page, width=1280, height=800, *, blocked_storage=False)
     # Keep live data changes out of the navigation and layout checks.
     page.route("**/api/*", lambda route: route.abort())
     page.route("https://**/*", lambda route: route.abort() if not route.request.url.startswith(H.BASE_URL) else route.fallback())
-    H.open_app(page)
+    H.open_app(page, path)
     return page
+
+
+def test_mobile_fly_closer_keeps_an_unnamed_point_pickable_above_the_card(make_page):
+    page = _open_local_app(make_page, 375, 667, path="/#lat=0&lon=-140&alt=6000")
+    canvas = page.locator("#terra-canvas-host canvas").first
+    canvas.tap(position={"x": 187, "y": 333})
+    coords = page.locator(".place-fallback-coords")
+    near_target = re.compile(r"^0\.\d+° [NS], 1(?:39|40)\.\d+° W$")
+    expect(coords).to_have_text(near_target)
+    original = coords.inner_text()
+    page.locator("#inspector-zoom-btn").tap()
+    # Tap a few pixels beside the pin. The longitude should change slightly.
+    # A camera still centered behind the card picks a different latitude here.
+    y = page.locator(H.INSPECTOR).evaluate("el => (innerHeight - el.offsetHeight) / 2")
+    canvas.tap(position={"x": 194, "y": y})
+    expect(coords).not_to_have_text(original)
+    expect(coords).to_have_text(near_target)
+    assert not page.page_errors
 
 
 def test_global_bookmark_reopens_when_search_is_unavailable(make_page):

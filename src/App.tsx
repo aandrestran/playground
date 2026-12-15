@@ -281,9 +281,13 @@ export function App() {
 
   // Frame a focused place in the visible part of a narrow screen. Use layout
   // dimensions so the card's entrance animation never moves the camera.
-  const frameSelection = showInspector && !hudDisabled && !activePreset && isNarrowViewport(viewportWidth);
+  const isFlightDestination = telemetry.inspection?.isFlightDestination;
+  useEffect(() => {
+    if (isFlightDestination) setActivePreset(null);
+  }, [isFlightDestination]);
+  const frameSelection = isFlightDestination && showInspector && !hudDisabled && isNarrowViewport(viewportWidth);
   useLayoutEffect(() => {
-    if (!frameSelection || !selectedPlaceId) return;
+    if (!frameSelection) return;
     const engine = engineRef.current;
     const host = canvasHostRef.current;
     const card = document.getElementById('inspector-card');
@@ -297,7 +301,7 @@ export function App() {
       observer.disconnect();
       engine.setPlaceCardSize(0, 0);
     };
-  }, [frameSelection, selectedPlaceId, placeDetailsState.key]);
+  }, [frameSelection, placeDetailsState.key]);
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);

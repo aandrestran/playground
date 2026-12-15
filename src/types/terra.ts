@@ -142,6 +142,8 @@ export interface SurfaceInspection {
     distanceKm: number;
   };
   matchedLocation?: GeoLocation;
+  /** A flight has targeted this point, so its pin should clear the place card. */
+  isFlightDestination: boolean;
   auroraProbPct: number | null;
 }
 
