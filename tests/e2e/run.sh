@@ -8,6 +8,7 @@
 #   E2E_SKIP_BUILD=1  reuse the last build in tests/e2e/artifacts/dist
 #   E2E_PORT       preview port (default: random free port)
 #   E2E_STRICT=1   strict verification (default: 1; set 0 to allow pending xfails)
+#   E2E_OFFLINE=1  deselect live-provider checks and block browser requests for remote data
 #   E2E_TIER       selfcheck|tier1|tier2|tier3|tier4 (shortcut for -m <tier>)
 #
 # Examples:

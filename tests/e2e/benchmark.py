@@ -16,6 +16,17 @@ INSTRUMENT_WEBGL = """
   Date.now = () => Date.UTC(2026, 2, 20, 12);
   const gl = WebGL2RenderingContext.prototype;
   const frames = window.terraBenchmarkFrames = [];
+  // Count the requested storage for mipmapped equirectangular RGBA8 maps.
+  // Transfer bytes can shrink even on GPUs that already downsampled at upload.
+  const maps = window.terraBenchmarkMaps = [];
+  const storage = gl.texStorage2D;
+  gl.texStorage2D = function(target, levels, format, width, height) {
+    const result = storage.call(this, target, levels, format, width, height);
+    if (target === this.TEXTURE_2D && format === this.RGBA8 && levels > 1 && width === 2 * height) {
+      maps.push([width, height, levels]);
+    }
+    return result;
+  };
   let draws = 0, screen = true;
   const bind = gl.bindFramebuffer;
   gl.bindFramebuffer = function(target, fb) {
@@ -38,14 +49,6 @@ INSTRUMENT_WEBGL = """
 """
 
 
-def bundled_only(route):
-    url = route.request.url
-    if url.startswith(H.BASE_URL + "/") and "/api/" not in url:
-        route.continue_()
-    else:
-        route.abort()
-
-
 def sample(browser, width, height, touch):
     context = browser.new_context(
         viewport={"width": width, "height": height},
@@ -54,11 +57,14 @@ def sample(browser, width, height, touch):
     )
     try:
         page = context.new_page()
-        page.route("**/*", bundled_only)
+        page.route("**/*", H.bundled_only)
         page.add_init_script(INSTRUMENT_WEBGL)
         page.goto(H.BASE_URL, wait_until="domcontentloaded")
         page.wait_for_function("() => window.terraBenchmarkFrames.length >= 36", timeout=H.APP_READY_TIMEOUT_MS)
         frames = page.evaluate("window.terraBenchmarkFrames.slice(0, 36)")
+        maps = page.evaluate("window.terraBenchmarkMaps")
+        if not maps:
+            raise RuntimeError("No mipmapped 2:1 RGBA8 map allocations recorded")
         sizes = page.evaluate("""() => performance.getEntriesByType('resource')
             .filter(e => e.name.includes('/textures/')).map(e => e.encodedBodySize)""")
         if not sizes or any(size == 0 for size in sizes):
@@ -66,6 +72,11 @@ def sample(browser, width, height, touch):
         return {
             "first_submission_ms": round(frames[0]["ms"]),
             "texture_bytes": sum(sizes),
+            "map_allocations": len(maps),
+            "map_storage_bytes": sum(
+                4 * max(1, w >> level) * max(1, h >> level)
+                for w, h, levels in maps for level in range(levels)
+            ),
             "draws_per_frame": statistics.median(frame["draws"] for frame in frames[-10:]),
             "frame_interval_ms": round(statistics.median(
                 b["ms"] - a["ms"] for a, b in zip(frames[-11:-1], frames[-10:])

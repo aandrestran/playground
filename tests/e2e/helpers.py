@@ -146,6 +146,16 @@ def click(page: Page, selector: str, timeout: int = 5000) -> Locator:
 
 
 # App lifecycle ----------------------------------------------------------------
+def bundled_only(route):
+    # Also block same-origin functions that would reach out to a live service.
+    # Per-test page routes take precedence, so fixtures can supply known responses.
+    url = route.request.url
+    if url.startswith(BASE_URL + "/") and "/api/" not in url:
+        route.continue_()
+    else:
+        route.abort()
+
+
 def open_app(page: Page, path: str = "/") -> None:
     page.goto(BASE_URL + path, wait_until="domcontentloaded", timeout=30000)
     page.locator("#terra-canvas-host").wait_for(state="attached", timeout=30000)
