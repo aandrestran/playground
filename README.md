@@ -10,13 +10,14 @@ A real-time WebGL2 3D interactive Earth explorer and orbital satellite tracker b
 - **Night-Side City Lights & Live NOAA Space-Weather Auroras**: 8K NASA Black Marble urban illumination with selective HDR bloom (attenuated by overhead cloud cover) and live NOAA SWPC OVATION volumetric polar auroras + real-time Planetary Kp geomagnetic telemetry (with procedural dipole fallback).
 - **Astronomical Accuracy**: Live UTC subsolar illumination, 23.44° axial obliquity, seasonal day-of-year scrubber, NASA LRO/LOLA Moon with Lommel-Seeliger regolith shading, and 4K Milky Way + spectral B-V starfield.
 - **Live Planetary Events 3D Layer**: Real-time USGS M2.5+ 24h earthquakes (magnitude-scaled seismic pulse rings) and NASA EONET v3 active volcanoes, severe storms, sea/lake ice, and opt-in wildfires, backed by edge-cached Vercel Functions.
-- **Geospatial Explorer, Live Weather & 3D Measurement**: Instant search across 67 global cities, peaks, and spaceports; click-anywhere geodetic lat/lon, elevation, solar horizon, and live Open-Meteo surface weather (`°C / °F`); interactive 3D great-circle distance & flight/ISS transit arc (`Shift + Click`); shareable `#lat=&lon=&alt=` viewpoint links; and clean HUD-free PNG snapshots.
+- **Place explorer** — Search the local catalog, global results, or coordinates. Select a place to see photos, nearby landmarks, local time, an Open-Meteo forecast, solar conditions, and terrain elevation.
+- **Measurement and sharing** — Use `Shift + Click` or Tools to measure a great-circle route, copy a viewpoint link, or export a clean PNG. Links include `#lat=&lon=&alt=` and an optional Earth-fixed `target` for off-center views. They capture camera framing while simulation time and spacecraft continue to move.
 - **Live SGP4 Satellites**: Real-time propagation for ISS, Tiangong, Hubble, Terra, Aqua, NOAA-20, Sentinel-2A, and GOES-16 with live NORAD TLE sync and collision-safe spacecraft chase-cam.
 
 ## Development
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -28,9 +29,15 @@ npm run build
 npm run preview
 ```
 
+Use Node.js 24 for development. The [browser test guide](./tests/e2e/README.md) covers the Playwright suite and the services it exercises.
+
+On a touch screen, drag to rotate and pinch to zoom. The Orbital and Earth–Moon presets fit the screen on rotation until you take control. Tap TERRA to reset the view.
+
 ## Planetary Texture Pipeline
 
-Textures live locally in `public/textures/*.webp`. To regenerate them from upstream NASA / Solar System Scope sources:
+Textures live in `public/textures/*.webp`. The build generates 2K and 4K variants of the 8K day, night, and cloud maps with Sharp. The dev server generates these on demand. Software renderers request 2K, devices with a coarse primary pointer request up to 4K, and desktop GPUs can request 8K. The renderer also respects the GPU texture limit. All tiers use the same source elevation and ocean mask for picking.
+
+Regenerate the original maps from the NASA and Solar System Scope sources with the following command.
 
 ```bash
 npm run fetch-textures

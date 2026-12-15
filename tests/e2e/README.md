@@ -18,9 +18,26 @@ Requirements: `python3`, `pytest`, `playwright` (Python) with Chromium, Node/npm
 network for live workloads (Wikipedia/Wikimedia, Open-Meteo). Chromium is launched with
 `--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist` for WebGL2.
 
-If `npm run build` fails (e.g. type errors from concurrent work), the runner retries with
-`npx vite build` and finally falls back to the last good build, printing a warning. Builds go to
-`tests/e2e/artifacts/dist/` (never the shared `dist/`).
+The runner stops if `npm run build` fails. It builds into `tests/e2e/artifacts/dist/`
+to leave the shared `dist/` alone.
+
+## Rendering benchmark
+
+Start `npm run preview` after a production build. Use the same computer, browser version
+and preview port for both revisions. Set `E2E_BASE_URL` if the port differs from 4173.
+
+```bash
+python3 tests/e2e/benchmark.py --runs 3
+python3 tests/e2e/benchmark.py --runs 3 --browser webkit
+```
+
+Each sample uses a fresh context, a fixed sun position, bundled textures, and blocked
+live feeds. The script reports the time to submit the first frame, encoded texture
+bytes, and median draw calls and frame interval over the last ten of 36 frames.
+These are browser command timings. GPU completion, physical display latency and
+device memory usage need separate measurements on the target device. Chromium
+uses SwiftShader. The WebKit run needs `python3 -m playwright install webkit`
+and the platform libraries for WebKit.
 
 | Env var | Meaning |
 |---|---|
