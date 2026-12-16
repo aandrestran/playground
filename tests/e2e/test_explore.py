@@ -120,6 +120,25 @@ def test_bookmark_storage_failure_preserves_the_place_in_this_tab(make_page):
     assert not page.page_errors
 
 
+SAVED_GOLD = "rgb(245, 158, 11)"
+
+
+def test_a_saved_place_stays_gold_under_the_pointer(make_page):
+    """iPhone Safari keeps hover after a tap, so the saved color must win over hover."""
+    page = _open_local_app(make_page)
+    H.open_place(page, "Tokyo")
+    bookmark = page.locator("#bookmark-place-btn")
+    bookmark.click()
+    expect(bookmark).to_have_attribute("aria-pressed", "true")
+    expect(bookmark).to_have_css("color", SAVED_GOLD)
+    page.locator("#inspector-close-btn").click()
+    _open_explore(page)
+    remove = page.get_by_role("button", name="Remove Tokyo from saved places")
+    remove.hover()
+    expect(remove).to_have_css("color", SAVED_GOLD)
+    assert not page.page_errors
+
+
 def test_mobile_bookmarks_survive_a_reload_and_reopen_the_place(make_page):
     page = _open_local_app(make_page, 390, 844)
     H.open_place(page, "Tokyo")
