@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CameraController,
   computeChaseCameraPosition,
-  framePlace,
+  PlaceFraming,
   slerpUnitDirections,
   stepCollisionSafeChaseAcquisition,
 } from '@/engine/CameraController';
@@ -14,26 +14,119 @@ import { intersectDisplacedEarth } from '@/engine/math/terrainRaycast';
 import { computeShapedLandHeight } from '@/engine/TextureLoader';
 
 describe('focused places on narrow screens', () => {
+  const FRAME_SEC = 1 / 60;
+
+  function phoneCamera(width: number, height: number) {
+    const camera = new THREE.PerspectiveCamera(42, width / height);
+    camera.position.set(0, 0, 1.72);
+    camera.updateMatrixWorld();
+    return camera;
+  }
+
+  /** The pin's position in screen pixels. */
+  function pinOnScreen(camera: THREE.PerspectiveCamera, width: number, height: number) {
+    const ndc = new THREE.Vector3(0, 0, 1).project(camera);
+    return { x: (ndc.x + 1) * width / 2, y: (1 - ndc.y) * height / 2 };
+  }
+
   it.each([
     { width: 375, height: 667, cardWidth: 351, cardHeight: 374, x: 187.5, y: 146.5 },
     { width: 667, height: 320, cardWidth: 336, cardHeight: 190, x: 501.5, y: 160 },
     { width: 800, height: 600, cardWidth: 372, cardHeight: 454, x: 586, y: 300 },
   ])('keeps the pin visible and pickable at $width × $height', ({ width, height, cardWidth, cardHeight, x, y }) => {
-    const camera = new THREE.PerspectiveCamera(42, width / height);
-    camera.position.set(0, 0, 1.72);
-    camera.updateMatrixWorld();
+    const camera = phoneCamera(width, height);
     const original = camera.projectionMatrix.clone();
     const pin = new THREE.Vector3(0, 0, 1);
-    framePlace(camera, width, height, cardWidth, cardHeight);
+    const framing = new PlaceFraming(camera);
+    framing.setCard(width, height, cardWidth, cardHeight, { instant: true });
     const ndc = pin.clone().project(camera);
     expect((ndc.x + 1) * width / 2).toBeCloseTo(x);
     expect((1 - ndc.y) * height / 2).toBeCloseTo(y);
+    expect(camera.aspect).toBe(width / height);
     const picker = new THREE.Raycaster();
     picker.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
     expect(picker.ray.distanceToPoint(pin)).toBeCloseTo(0);
-    framePlace(camera, width, height, 0, 0);
+    framing.setCard(width, height, 0, 0, { instant: true });
     expect(camera.projectionMatrix.equals(original)).toBe(true);
     expect(camera.position.toArray()).toEqual([0, 0, 1.72]);
+  });
+
+  it('glides the pin above the bottom sheet a little each frame', () => {
+    const camera = phoneCamera(390, 844);
+    const framing = new PlaceFraming(camera);
+    framing.setCard(390, 844, 366, 540);
+    expect(pinOnScreen(camera, 390, 844).y).toBeCloseTo(422);
+
+    const steps: number[] = [];
+    let previous = 422;
+    for (let elapsed = 0; elapsed < 0.25 - 1e-9; elapsed += FRAME_SEC) {
+      framing.update(FRAME_SEC);
+      const { y } = pinOnScreen(camera, 390, 844);
+      steps.push(previous - y);
+      previous = y;
+    }
+    expect(steps.length).toBeGreaterThan(10);
+    for (const step of steps) {
+      expect(step).toBeGreaterThanOrEqual(0);
+      expect(step).toBeLessThan(270 * 0.25);
+    }
+    expect(previous).toBeCloseTo(152);
+    framing.update(FRAME_SEC);
+    expect(pinOnScreen(camera, 390, 844).y).toBeCloseTo(152);
+    expect(camera.aspect).toBe(390 / 844);
+  });
+
+  it('turns back from where it is when the card hides mid-glide', () => {
+    const camera = phoneCamera(390, 844);
+    const original = camera.projectionMatrix.clone();
+    const framing = new PlaceFraming(camera);
+    framing.setCard(390, 844, 366, 540);
+    for (let frame = 0; frame < 6; frame++) framing.update(FRAME_SEC);
+    const turnedAt = pinOnScreen(camera, 390, 844).y;
+    expect(turnedAt).toBeLessThan(422);
+    expect(turnedAt).toBeGreaterThan(152);
+
+    framing.setCard(390, 844, 0, 0);
+    expect(pinOnScreen(camera, 390, 844).y).toBeCloseTo(turnedAt);
+    framing.update(FRAME_SEC);
+    const firstStep = pinOnScreen(camera, 390, 844).y - turnedAt;
+    expect(firstStep).toBeGreaterThan(0);
+    expect(firstStep).toBeLessThan((422 - turnedAt) * 0.25);
+
+    for (let frame = 0; frame < 15; frame++) framing.update(FRAME_SEC);
+    expect(camera.view?.enabled).toBe(false);
+    expect(camera.projectionMatrix.equals(original)).toBe(true);
+  });
+
+  it('keeps its share of the frame when the screen resizes mid-glide', () => {
+    const camera = phoneCamera(390, 844);
+    const framing = new PlaceFraming(camera);
+    framing.setCard(390, 844, 366, 540);
+    for (let frame = 0; frame < 6; frame++) framing.update(FRAME_SEC);
+    const share = pinOnScreen(camera, 390, 844).y / 844;
+
+    // As the engine's resize handler does.
+    camera.aspect = 844 / 390;
+    camera.updateProjectionMatrix();
+    expect(pinOnScreen(camera, 844, 390).y / 390).toBeCloseTo(share);
+
+    framing.update(FRAME_SEC);
+    expect(camera.aspect).toBe(844 / 390);
+    expect(pinOnScreen(camera, 844, 390).y / 390).toBeLessThan(share);
+  });
+
+  it('arrives on time however slowly frames come', () => {
+    const camera = phoneCamera(390, 844);
+    const framing = new PlaceFraming(camera);
+    framing.setCard(390, 844, 366, 540);
+    framing.update(0.2);
+    expect(pinOnScreen(camera, 390, 844).y).toBeGreaterThan(152.5);
+    framing.update(0.2);
+    expect(pinOnScreen(camera, 390, 844).y).toBeCloseTo(152);
+
+    framing.setCard(390, 844, 0, 0);
+    framing.update(30);
+    expect(camera.view?.enabled).toBe(false);
   });
 });
 

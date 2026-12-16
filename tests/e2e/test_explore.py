@@ -43,14 +43,18 @@ def _tap_coords(canvas, coords, x, y):
     return float(lat) * (1 if ns == "N" else -1), float(lon) * (1 if ew == "E" else -1)
 
 
-def test_mobile_fly_closer_keeps_an_unnamed_point_pickable_above_the_card(make_page):
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_mobile_fly_closer_keeps_an_unnamed_point_pickable_above_the_card(make_page, motion):
     page = _open_local_app(make_page, 375, 667, path="/#lat=0&lon=-140&alt=6000")
+    page.emulate_media(reduced_motion=motion)
     canvas = page.locator("#terra-canvas-host canvas").first
     canvas.tap(position={"x": 187, "y": 333})
     coords = page.locator(".place-fallback-coords")
     expect(coords).to_have_text(NEAR_TARGET)
     original = coords.inner_text()
     page.locator("#inspector-zoom-btn").tap()
+    if motion == "no-preference":
+        page.wait_for_timeout(900)  # The globe glides clear of the card.
     # Tap a few pixels beside the pin. The longitude should change slightly.
     # A camera still centered behind the card picks a different latitude here.
     y = page.locator(H.INSPECTOR).evaluate("el => (innerHeight - el.offsetHeight) / 2")

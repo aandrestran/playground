@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { computeAstronomyState, computeSurfaceSolarInfo, type AstronomyState } from './AstronomySystem';
 import { AuroraLayer } from './AuroraLayer';
 import { captureViewState, resolveViewState, type CameraViewState } from './viewState';
-import { CameraController, earthMoonFrame, framePlace, orbitalDistance } from './CameraController';
+import { CameraController, earthMoonFrame, orbitalDistance, PlaceFraming } from './CameraController';
 import type { CountryBorders } from './CountryBorders';
 import { LandmarkLayer } from './LandmarkLayer';
 import {
@@ -94,6 +94,8 @@ export class EarthEngine {
   private renderer: THREE.WebGLRenderer | null = null;
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly placeFraming: PlaceFraming;
+  private readonly reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   private cameraController: CameraController | null = null;
   private postProcessing: PostProcessingPipeline | null = null;
 
@@ -230,6 +232,7 @@ export class EarthEngine {
     this.scene.background = new THREE.Color('#020408');
     this.camera = new THREE.PerspectiveCamera(40, width / height, 0.015, 420);
     this.camera.position.set(0, 0.65, 3.15);
+    this.placeFraming = new PlaceFraming(this.camera);
 
     // Unified celestial hierarchy: Ecliptic root -> 23.44° tilted EQJ inertial -> Earth sidereal spin
     this.eclipticTiltGroup.rotation.x = -EARTH_OBLIQUITY_RAD;
@@ -902,6 +905,7 @@ export class EarthEngine {
         }
 
         this.cameraController.update(dtSec, followPos);
+        this.placeFraming.update(rawDtMs / 1000);
 
         // Update Sun billboard + Earth occlusion after camera updates
         this.sunSystem?.update(astro.sunDirectionEq, this.camera, shaderTime);
@@ -1506,7 +1510,9 @@ export class EarthEngine {
   }
 
   public setPlaceCardSize(width: number, height: number): void {
-    framePlace(this.camera, this.container.clientWidth, this.container.clientHeight, width, height);
+    this.placeFraming.setCard(this.container.clientWidth, this.container.clientHeight, width, height, {
+      instant: this.reducedMotion?.matches === true,
+    });
   }
 
   public zoomCloserToInspection(): void {
@@ -1608,16 +1614,12 @@ export class EarthEngine {
     this.syncSceneUniforms(simDate, astro, shaderTime);
     this.sunSystem?.update(astro.sunDirectionEq, this.camera, shaderTime);
     // Clean exports have no inspector, so center the original view for this frame.
-    const view = this.camera.view;
-    const shifted = view?.enabled;
-    if (shifted) this.camera.clearViewOffset();
+    this.camera.clearViewOffset();
     try {
       this.postProcessing.render();
       return this.renderer.domElement.toDataURL('image/png');
     } finally {
-      if (view && shifted) {
-        this.camera.setViewOffset(view.fullWidth, view.fullHeight, view.offsetX, view.offsetY, view.width, view.height);
-      }
+      this.placeFraming.apply();
     }
   }
 
