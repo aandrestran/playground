@@ -25,16 +25,19 @@
   border-radius: var(--radius-sm);
 }
 
-.bookmark-btn:hover,
-.explore-journey:hover,
-.saved-places li:hover,
-.journey-actions button:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text-primary);
+/* Touch screens keep :hover on a tapped element until the next tap, so hover
+   styles apply only where a pointer can hover. */
+@media (hover: hover) {
+  .bookmark-btn:hover,
+  .explore-journey:hover,
+  .saved-places li:hover,
+  .journey-actions button:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
 }
 
-/* After the hover rule, so a saved place stays gold under the pointer and after a
-   tap on a phone, where hover sticks until the next tap. */
+/* After the hover rule, so a saved place stays gold under the pointer. */
 .bookmark-btn[aria-pressed="true"],
 .bookmark-btn.is-saved {
   color: var(--accent-solar);
