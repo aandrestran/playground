@@ -71,7 +71,7 @@ function makeInspection(overrides: Partial<SurfaceInspection> = {}): SurfaceInsp
     daylightPhase: 'Daylight',
     nearestLocation: { location: SAMPLE_TOKYO, distanceKm: 0 },
     matchedLocation: SAMPLE_TOKYO,
-    isFlightDestination: true,
+    keepClearOfCard: true,
     auroraProbPct: null,
     ...overrides,
   };

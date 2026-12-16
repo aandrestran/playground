@@ -281,11 +281,11 @@ export function App() {
 
   // Frame a focused place in the visible part of a narrow screen. Use layout
   // dimensions so the card's entrance animation never moves the camera.
-  const isFlightDestination = telemetry.inspection?.isFlightDestination;
+  const keepClearOfCard = telemetry.inspection?.keepClearOfCard;
   useEffect(() => {
-    if (isFlightDestination) setActivePreset(null);
-  }, [isFlightDestination]);
-  const frameSelection = isFlightDestination && showInspector && !hudDisabled && isNarrowViewport(viewportWidth);
+    if (keepClearOfCard) setActivePreset(null);
+  }, [keepClearOfCard]);
+  const frameSelection = keepClearOfCard && showInspector && !hudDisabled && isNarrowViewport(viewportWidth);
   useLayoutEffect(() => {
     if (!frameSelection) return;
     const engine = engineRef.current;

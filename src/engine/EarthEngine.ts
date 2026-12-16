@@ -130,7 +130,7 @@ export class EarthEngine {
 
   private selectedSatelliteId: number | null = null;
   private followingSatelliteId: number | null = null;
-  private inspectedCoords: Pick<SurfaceInspection, 'lat' | 'lon' | 'matchedLocation' | 'isFlightDestination'> | null = null;
+  private inspectedCoords: Pick<SurfaceInspection, 'lat' | 'lon' | 'matchedLocation' | 'keepClearOfCard'> | null = null;
   private currentInspection: SurfaceInspection | null = null;
   private selectedEvent: PlanetaryEventSelection | null = null;
   private earthquakes: LiveEarthquake[] = [];
@@ -975,7 +975,7 @@ export class EarthEngine {
       daylightPhase: solar.daylightPhase,
       nearestLocation,
       matchedLocation,
-      isFlightDestination: this.inspectedCoords.isFlightDestination,
+      keepClearOfCard: this.inspectedCoords.keepClearOfCard,
       auroraProbPct: sampleOvationProbability(this.ovationGrid, lat, lon),
     };
     this.currentInspection = inspection;
@@ -1396,7 +1396,9 @@ export class EarthEngine {
     this.measurementLayer?.clear();
     this.satelliteSystem?.setSelected(null);
 
-    this.inspectedCoords = { lat: safeLat, lon: safeLon, matchedLocation, isFlightDestination: !!matchedLocation };
+    // A tap beside a framed place keeps the frame, so the new point stays under the finger.
+    const keepClearOfCard = Boolean(matchedLocation) || (this.inspectedCoords?.keepClearOfCard ?? false);
+    this.inspectedCoords = { lat: safeLat, lon: safeLon, matchedLocation, keepClearOfCard };
     this.landmarkLayer?.setPin(safeLat, safeLon);
     this.emitTelemetryNow();
   }
@@ -1510,8 +1512,8 @@ export class EarthEngine {
   public zoomCloserToInspection(): void {
     const coords = this.inspectedCoords ?? (this.selectedEvent ? this.selectedEvent.event : null);
     if (!coords) return;
-    if (this.inspectedCoords && !this.inspectedCoords.isFlightDestination) {
-      this.inspectedCoords.isFlightDestination = true;
+    if (this.inspectedCoords && !this.inspectedCoords.keepClearOfCard) {
+      this.inspectedCoords.keepClearOfCard = true;
       this.emitTelemetryNow();
     }
     const dir = this.latLonToWorldDirection(coords.lat, coords.lon);
@@ -1579,7 +1581,7 @@ export class EarthEngine {
 
   private flyToView(view: CameraViewState, initial: boolean): void {
     if (!this.cameraController) return;
-    if (this.inspectedCoords) this.inspectedCoords.isFlightDestination = false;
+    if (this.inspectedCoords) this.inspectedCoords.keepClearOfCard = false;
     this.followingSatelliteId = null;
     this.cameraController.setFollowMode(false);
     const { direction, distance, target } = resolveViewState(
@@ -1620,7 +1622,7 @@ export class EarthEngine {
   }
 
   public applyCameraPreset(preset: CameraPresetId): void {
-    if (this.inspectedCoords) this.inspectedCoords.isFlightDestination = false;
+    if (this.inspectedCoords) this.inspectedCoords.keepClearOfCard = false;
     const astro = computeAstronomyState(new Date(this.simulationDateMs));
     this.applyAstronomyFrame(astro);
 

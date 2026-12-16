@@ -30,13 +30,25 @@ def _open_local_app(make_page, width=1280, height=800, *, blocked_storage=False,
     return page
 
 
+NEAR_TARGET = re.compile(r"^0\.\d+° [NS], 1(?:39|40)\.\d+° W$")
+COORDS = re.compile(r"^(\d+\.\d+)° ([NS]), (\d+\.\d+)° ([EW])$")
+
+
+def _tap_coords(canvas, coords, x, y):
+    """Tap the globe and return the (lat, lon) the card shows for it."""
+    before = coords.inner_text()
+    canvas.tap(position={"x": x, "y": y})
+    expect(coords).not_to_have_text(before)
+    lat, ns, lon, ew = COORDS.match(coords.inner_text()).groups()
+    return float(lat) * (1 if ns == "N" else -1), float(lon) * (1 if ew == "E" else -1)
+
+
 def test_mobile_fly_closer_keeps_an_unnamed_point_pickable_above_the_card(make_page):
     page = _open_local_app(make_page, 375, 667, path="/#lat=0&lon=-140&alt=6000")
     canvas = page.locator("#terra-canvas-host canvas").first
     canvas.tap(position={"x": 187, "y": 333})
     coords = page.locator(".place-fallback-coords")
-    near_target = re.compile(r"^0\.\d+° [NS], 1(?:39|40)\.\d+° W$")
-    expect(coords).to_have_text(near_target)
+    expect(coords).to_have_text(NEAR_TARGET)
     original = coords.inner_text()
     page.locator("#inspector-zoom-btn").tap()
     # Tap a few pixels beside the pin. The longitude should change slightly.
@@ -44,7 +56,26 @@ def test_mobile_fly_closer_keeps_an_unnamed_point_pickable_above_the_card(make_p
     y = page.locator(H.INSPECTOR).evaluate("el => (innerHeight - el.offsetHeight) / 2")
     canvas.tap(position={"x": 194, "y": y})
     expect(coords).not_to_have_text(original)
-    expect(coords).to_have_text(near_target)
+    expect(coords).to_have_text(NEAR_TARGET)
+    assert not page.page_errors
+
+
+def test_mobile_taps_beside_a_framed_point_leave_the_globe_still(make_page):
+    page = _open_local_app(make_page, 375, 667, path="/#lat=0&lon=-140&alt=6000")
+    canvas = page.locator("#terra-canvas-host canvas").first
+    canvas.tap(position={"x": 187, "y": 333})
+    coords = page.locator(".place-fallback-coords")
+    expect(coords).to_have_text(NEAR_TARGET)
+    page.locator("#inspector-zoom-btn").tap()
+    page.wait_for_timeout(2000)  # The flight ends with the point above the card.
+    pin_y = page.locator(H.INSPECTOR).evaluate("el => (innerHeight - el.offsetHeight) / 2")
+    first = _tap_coords(canvas, coords, 187, pin_y + 50)
+    # Give a globe that recenters behind the card time to arrive before tapping again.
+    page.wait_for_timeout(900)
+    _tap_coords(canvas, coords, 187, pin_y - 30)
+    page.wait_for_timeout(900)
+    again = _tap_coords(canvas, coords, 187, pin_y + 50)
+    assert again == pytest.approx(first, abs=0.05)
     assert not page.page_errors
 
 

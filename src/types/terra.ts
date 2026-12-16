@@ -142,8 +142,11 @@ export interface SurfaceInspection {
     distanceKm: number;
   };
   matchedLocation?: GeoLocation;
-  /** A flight has targeted this point, so its pin should clear the place card. */
-  isFlightDestination: boolean;
+  /**
+   * Frame this pin clear of the place card on narrow screens. A flight to the point sets
+   * this, and a tap that replaces a framed point keeps it so the globe stays still.
+   */
+  keepClearOfCard: boolean;
   auroraProbPct: number | null;
 }
 
