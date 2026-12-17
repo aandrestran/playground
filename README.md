@@ -31,6 +31,8 @@ npm run dev
 
 The Node.js version is set by `engines` in `package.json`. Vercel and CI both read it.
 
+`npm run dev` and `npm run preview` also serve the functions in `api/` at `/api/<name>`, as Vercel does.
+
 ## Testing & Production Build
 
 ```bash

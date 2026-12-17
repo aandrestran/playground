@@ -12,6 +12,7 @@
     "api/_lib/clock.ts",
     "api/_lib/http.ts",
     "api/_lib/json.ts",
+    "scripts/localApi.ts",
     "src/debug/",
     "src/__tests__/",
     "src/engine/__tests__/fetchJson.test.ts",
