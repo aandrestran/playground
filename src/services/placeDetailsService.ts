@@ -166,7 +166,7 @@ export function sanitizePlaceDetails(raw: unknown): PlaceDetails | null {
   return details;
 }
 
-function parseResponse(raw: unknown): PlaceDetailsResponse | null {
+function readDetailsResponse(raw: unknown): PlaceDetailsResponse | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (!('details' in r)) return null;
@@ -198,7 +198,7 @@ export async function fetchPlaceDetails(
   if (cached) return cached;
 
   const proxyFetch = createJsonFetcher({ timeoutMs: PROXY_TIMEOUT_MS, signal });
-  const proxied = parseResponse(await proxyFetch(`${SAME_ORIGIN_URL}${key}`));
+  const proxied = readDetailsResponse(await proxyFetch(`${SAME_ORIGIN_URL}${key}`));
   if (signal?.aborted) return null;
   if (proxied) {
     cache.set(key, proxied, proxied.partial ? PARTIAL_CACHE_TTL_MS : CACHE_TTL_MS);
@@ -212,7 +212,7 @@ export async function fetchPlaceDetails(
   });
   const { response, failed } = await aggregatePlaceDetails(params, directFetch, { cors: true });
   if (signal?.aborted || failed) return null;
-  const parsed = parseResponse(response);
+  const parsed = readDetailsResponse(response);
   if (parsed) cache.set(key, parsed, parsed.partial ? PARTIAL_CACHE_TTL_MS : CACHE_TTL_MS);
   return parsed;
 }

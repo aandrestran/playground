@@ -12,7 +12,7 @@ const UPSTREAM_TIMEOUT_MS = 5000;
 type DetailsOutcome = 'success' | 'partial' | 'empty' | 'error';
 type DetailsMode = 'title' | 'reverse';
 
-function record(outcome: DetailsOutcome, mode: DetailsMode, startedAt: number): void {
+function recordDetailsMetrics(outcome: DetailsOutcome, mode: DetailsMode, startedAt: number): void {
   metric('place_details.fetch', 1, { outcome, mode });
   metric('place_details.duration_ms', Math.round(performance.now() - startedAt), { outcome, mode });
 }
@@ -64,14 +64,14 @@ export async function GET(request: Request): Promise<Response> {
     });
     const { response, failed } = await aggregatePlaceDetails(params, fetchJson);
     if (failed) {
-      record('error', mode, startedAt);
+      recordDetailsMetrics('error', mode, startedAt);
       return Response.json(
         { error: 'Wikipedia upstream unavailable' },
         { status: 502, headers: { 'Cache-Control': 'no-store' } },
       );
     }
     const outcome: DetailsOutcome = !response.details ? 'empty' : response.partial ? 'partial' : 'success';
-    record(outcome, mode, startedAt);
+    recordDetailsMetrics(outcome, mode, startedAt);
     return Response.json(response, {
       headers: {
         'Cache-Control': response.partial
@@ -80,7 +80,7 @@ export async function GET(request: Request): Promise<Response> {
       },
     });
   } catch {
-    record('error', mode, startedAt);
+    recordDetailsMetrics('error', mode, startedAt);
     return Response.json(
       { error: 'Place details failed' },
       { status: 502, headers: { 'Cache-Control': 'no-store' } },

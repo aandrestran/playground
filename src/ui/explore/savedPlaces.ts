@@ -1,6 +1,7 @@
 import { coordinateToLocation, foldText } from '@/data/locations';
 import type { GeoLocation, SurfaceInspection } from '@/types/terra';
-import { getDefaultStorage, loadLocations, sanitizeStoredLocation, type StorageLike } from '@/ui/locationStorage';
+import { readGeoLocation } from '@/services/placeSearchService';
+import { getDefaultStorage, loadLocations, type StorageLike } from '@/ui/locationStorage';
 
 export const SAVED_PLACES_KEY = 'terra:saved-places:v1';
 export const MAX_SAVED_PLACES = 100;
@@ -29,7 +30,7 @@ export function updateSavedPlaces(
   save: boolean,
   storage: StorageLike | null = getDefaultStorage(),
 ) {
-  const clean = sanitizeStoredLocation(location);
+  const clean = readGeoLocation(location);
   if (!clean) return { places, message: 'Unable to save this place' };
   const others = places.filter((place) => !samePlace(place, clean));
   if (save && others.length >= MAX_SAVED_PLACES) {

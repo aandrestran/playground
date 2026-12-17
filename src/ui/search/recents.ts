@@ -1,9 +1,10 @@
 import { foldText } from '@/data/locations';
 import { haversineDistanceKm } from '@/engine/math/geo';
 import type { GeoLocation } from '@/types/terra';
-import { getDefaultStorage, loadLocations, sanitizeStoredLocation, type StorageLike } from '@/ui/locationStorage';
+import { readGeoLocation } from '@/services/placeSearchService';
+import { getDefaultStorage, loadLocations, type StorageLike } from '@/ui/locationStorage';
 
-export { sanitizeStoredLocation as sanitizeRecentLocation, type StorageLike };
+export type { StorageLike };
 
 export const RECENT_SEARCHES_KEY = 'terra:recent-searches:v1';
 export const MAX_RECENT_SEARCHES = 6;
@@ -31,7 +32,7 @@ export function addRecentSearch(
   existing?: GeoLocation[],
   storage: StorageLike | null = getDefaultStorage(),
 ): GeoLocation[] {
-  const clean = sanitizeStoredLocation(location);
+  const clean = readGeoLocation(location);
   const current = existing ?? loadRecentSearches(storage);
   if (!clean) return current.slice(0, MAX_RECENT_SEARCHES);
 

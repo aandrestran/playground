@@ -149,7 +149,8 @@ const MS_PER_HOUR = 3_600_000;
 const SUN_RISE_SET_ALT_DEG = -0.833;
 const MAX_OBSERVER_LAT = 89.9999;
 
-function isValidLatLon(lat: number, lon: number): boolean {
+/** Finite coordinates with a latitude in [-90, 90]. Any finite longitude counts, since longitude wraps. */
+function isEarthPosition(lat: number, lon: number): boolean {
   return (
     typeof lat === 'number' &&
     typeof lon === 'number' &&
@@ -209,7 +210,7 @@ export function computeSolarRiseSet(
   lon: number,
   date: Date = new Date(),
 ): SolarRiseSetInfo | null {
-  if (!isValidLatLon(lat, lon)) return null;
+  if (!isEarthPosition(lat, lon)) return null;
   if (!(date instanceof Date) || !Number.isFinite(date.getTime())) return null;
 
   try {
@@ -290,6 +291,6 @@ export function getClimateBand(lat: number): ClimateBand | null {
 
 /** Antipodal point (lat negated, lon shifted 180° and normalised to [-180, 180]); `null` if invalid. */
 export function getAntipode(lat: number, lon: number): { lat: number; lon: number } | null {
-  if (!isValidLatLon(lat, lon)) return null;
+  if (!isEarthPosition(lat, lon)) return null;
   return { lat: lat === 0 ? 0 : -lat, lon: normalizeLongitude(normalizeLongitude(lon) + 180) };
 }
