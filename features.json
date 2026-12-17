@@ -1,0 +1,192 @@
+{
+  "about": "Each feature of TERRA: its code, its tests, and `npm run drive` steps that reach it. `npm run drive -- --recipe <name>` runs a feature's steps and saves screenshots, the state and any broken rules. src/__tests__/features.test.ts checks that every path exists, that every source and test file belongs to a feature or to shared, and that every action is one the debug hook knows.",
+  "shared": [
+    "src/App.tsx",
+    "src/main.tsx",
+    "src/types/terra.ts",
+    "src/vite-env.d.ts",
+    "src/styles/tokens.css",
+    "src/engine/EarthEngine.ts",
+    "src/engine/math/",
+    "src/services/lruCache.ts",
+    "api/_lib/clock.ts",
+    "api/_lib/http.ts",
+    "api/_lib/json.ts",
+    "src/debug/",
+    "src/__tests__/",
+    "src/engine/__tests__/fetchJson.test.ts",
+    "tests/e2e/test_debug_hook.py",
+    "tests/e2e/test_features.py",
+    "tests/e2e/test_selfcheck.py",
+    "tests/e2e/test_tier3_cross.py",
+    "tests/e2e/test_tier4_workloads.py"
+  ],
+  "features": {
+    "globe": {
+      "summary": "The Earth: day and night, clouds, atmosphere, terrain, city lights, Sun, Moon and stars.",
+      "files": [
+        "src/engine/EarthEngine.ts",
+        "src/engine/TextureLoader.ts",
+        "src/engine/textureQuality.ts",
+        "src/engine/PostProcessing.ts",
+        "src/engine/SunSystem.ts",
+        "src/engine/MoonSystem.ts",
+        "src/engine/Starfield.ts",
+        "src/engine/shaders/",
+        "src/services/liveCloudService.ts",
+        "src/ui/LoadingCurtain.tsx",
+        "scripts/fetch-textures.py",
+        "scripts/textureVariants.ts"
+      ],
+      "tests": [
+        "src/engine/__tests__/textureQuality.test.ts",
+        "tests/e2e/test_selfcheck.py",
+        "tests/e2e/benchmark.py"
+      ],
+      "drive": ["--freeze", "2026-03-20T12:00:00Z", "--hash", "lat=20&lon=-40&alt=12000", "--shot"]
+    },
+    "views": {
+      "summary": "Camera presets in the Views menu, shared view links, and the share and snapshot tools.",
+      "files": ["src/engine/CameraController.ts", "src/engine/viewState.ts", "src/ui/TopBar.tsx"],
+      "tests": ["src/engine/__tests__/viewState.test.ts", "src/engine/__tests__/interaction.test.ts", "tests/e2e/test_tier1_features.py"],
+      "drive": [
+        "--freeze", "2026-03-20T12:00:00Z",
+        "--act", "applyCameraPreset iss",
+        "--act", "restoreViewState lat=20 lon=-40 altKm=6000",
+        "--shot"
+      ]
+    },
+    "time": {
+      "summary": "The clock: live time, play and pause, speeds, and scrubbing, which move the Sun, Moon and satellites.",
+      "files": ["src/ui/TimeDeck.tsx", "src/engine/AstronomySystem.ts"],
+      "tests": ["src/engine/__tests__/astronomy.test.ts", "tests/e2e/test_tier1_features.py"],
+      "drive": [
+        "--freeze", "2026-03-20T12:00:00Z",
+        "--act", "setSimulationDate 2026-06-21T12:00:00Z",
+        "--act", "setTimeScale 1000",
+        "--act", "setPlaying false",
+        "--shot"
+      ]
+    },
+    "layers": {
+      "summary": "The Layers drawer: clouds, borders, grid, landmarks, terrain relief and the other switches.",
+      "files": ["src/ui/ControlDrawer.tsx", "src/engine/CountryBorders.ts", "src/engine/LandmarkLayer.ts", "src/data/countries.ts"],
+      "tests": ["src/engine/__tests__/countryBorders.test.ts", "tests/e2e/test_tier1_features.py"],
+      "drive": ["--freeze", "2026-03-20T12:00:00Z", "--act", "updateLayers countryBorders=true graticule=true clouds=false", "--shot"]
+    },
+    "satellites": {
+      "summary": "Satellites: pick one, follow it, and drop it when the layer is hidden.",
+      "files": [
+        "src/engine/SatelliteSystem.ts",
+        "src/engine/selection.ts",
+        "src/engine/selectionRules.ts",
+        "src/data/satellites.ts",
+        "src/services/tleService.ts"
+      ],
+      "tests": [
+        "src/engine/__tests__/satellites.test.ts",
+        "src/engine/__tests__/selection.test.ts",
+        "src/engine/__tests__/selectionExplorer.ts",
+        "tests/e2e/test_tier1_features.py"
+      ],
+      "drive": [
+        "--freeze", "2026-03-20T12:00:00Z",
+        "--act", "selectSatellite 25544 true",
+        "--act", "updateLayers satellites=false",
+        "--shot"
+      ]
+    },
+    "places": {
+      "summary": "Search, the place card, details, photos and weather.",
+      "files": [
+        "src/ui/search/",
+        "src/ui/place/",
+        "src/ui/InspectorCard.tsx",
+        "src/ui/PhotoLightbox.tsx",
+        "src/data/locations.ts",
+        "src/services/placeSearchService.ts",
+        "src/services/placeDetailsService.ts",
+        "src/services/weatherService.ts",
+        "api/place-search.ts",
+        "api/place-details.ts",
+        "api/weather.ts",
+        "api/_lib/placeCore.ts",
+        "api/_lib/weatherCore.ts",
+        "src/styles/place.css",
+        "src/styles/search.css"
+      ],
+      "tests": [
+        "src/engine/__tests__/placeServices.test.ts",
+        "src/engine/__tests__/apiRoutes.test.ts",
+        "src/engine/__tests__/weatherData.test.ts",
+        "src/engine/__tests__/locations.test.ts",
+        "src/ui/__tests__/searchUi.test.ts",
+        "src/ui/__tests__/placeDetailsUi.test.ts",
+        "tests/e2e/test_tier1_features.py"
+      ],
+      "drive": ["--freeze", "2026-03-20T12:00:00Z", "--act", "focusLocation paris", "--act", "zoomCloserToInspection", "--shot"]
+    },
+    "explore": {
+      "summary": "Saved places and guided journeys in the Explore tab.",
+      "files": ["src/ui/explore/", "src/ui/locationStorage.ts", "src/data/journeys.ts", "src/styles/explore.css"],
+      "tests": ["src/ui/__tests__/explore.test.ts", "tests/e2e/test_explore.py"],
+      "drive": [
+        "--freeze", "2026-03-20T12:00:00Z",
+        "--click", "#toggle-controls-btn",
+        "--click", "#tab-explore",
+        "--click", "#journey-pacific",
+        "--shot"
+      ]
+    },
+    "events": {
+      "summary": "Earthquakes, volcanoes and wildfires from the live feeds, and their markers.",
+      "files": [
+        "src/engine/PlanetaryEventsLayer.ts",
+        "src/engine/eventFeeds.ts",
+        "src/services/planetaryEventsService.ts",
+        "api/planetary-events.ts",
+        "api/_lib/planetaryEventsCore.ts"
+      ],
+      "tests": [
+        "src/engine/__tests__/planetaryEvents.test.ts",
+        "src/engine/__tests__/planetaryEventsData.test.ts",
+        "src/engine/__tests__/eventFeeds.test.ts",
+        "tests/e2e/test_tier1_features.py"
+      ],
+      "drive": ["--freeze", "2026-03-20T12:00:00Z", "--act", "updateLayers earthquakes=true naturalEvents=true wildfires=true", "--shot"]
+    },
+    "aurora": {
+      "summary": "Aurora ovals and the Kp index from space weather.",
+      "files": [
+        "src/engine/AuroraLayer.ts",
+        "src/services/spaceWeatherService.ts",
+        "api/space-weather.ts",
+        "api/_lib/spaceWeatherCore.ts"
+      ],
+      "tests": ["src/engine/__tests__/spaceWeather.test.ts", "src/engine/__tests__/spaceWeatherData.test.ts"],
+      "drive": ["--freeze", "2026-03-20T00:00:00Z", "--act", "applyCameraPreset aurora", "--shot"]
+    },
+    "measure": {
+      "summary": "Great-circle distance between two points, from the Measure tool or Shift+click.",
+      "files": ["src/engine/MeasurementLayer.ts", "src/engine/math/geo.ts"],
+      "tests": ["src/engine/__tests__/geo.test.ts", "src/engine/__tests__/selection.test.ts", "tests/e2e/test_tier1_features.py"],
+      "drive": [
+        "--freeze", "2026-03-20T12:00:00Z",
+        "--act", "startMeasurement lat=48.8566 lon=2.3522",
+        "--act", "dropMeasurementPoint lat=-33.8688 lon=151.2093",
+        "--shot"
+      ]
+    },
+    "hud": {
+      "summary": "The HUD's layout on every screen size: overlays, Zen mode and the bottom sheet on phones.",
+      "files": ["src/ui/hudState.ts", "src/ui/TopBar.tsx", "src/styles/hud.css"],
+      "tests": [
+        "src/ui/__tests__/hudState.test.ts",
+        "src/styles/__tests__/hover.test.ts",
+        "tests/e2e/test_tier2_responsive.py",
+        "tests/e2e/test_tier3_cross.py"
+      ],
+      "drive": ["--device", "iPhone SE", "--freeze", "2026-03-20T12:00:00Z", "--act", "focusLocation tokyo", "--shot"]
+    }
+  }
+}

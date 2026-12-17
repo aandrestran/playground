@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Drive TERRA in Chromium and record what happens.
+
+`npm run drive` builds the app, serves it, and opens it with ?debug. It runs each step through
+window.__terra (src/debug/terraDebug.ts), the way the HUD does. After loading and after each step,
+it waits until the camera holds still or has followed a satellite steadily for 0.4 s, reads the
+state and checks the app's rules: the selection rules in src/engine/selectionRules.ts, and that
+the camera stays outside the planet.
+
+Exit status: 0 nothing broke; 1 a rule broke, the camera never settled, or the page threw an
+uncaught error; 2 the run could not start, or a step could not run.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import pathlib
+import re
+import shlex
+import sys
+
+E2E_DIR = pathlib.Path(__file__).resolve().parent
+ROOT = E2E_DIR.parent.parent
+ACTIONS = json.loads((ROOT / "src" / "debug" / "actions.json").read_text())["actions"]
+FEATURES = json.loads((ROOT / "features.json").read_text())["features"]
+DEFAULT_OUT = E2E_DIR / "artifacts" / "drive"
+OUTPUTS = ("state.json", "console.log", "video.webm", "step-*.png", "video/*.webm")
+FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+SIZE = re.compile(r"^(\d{3,4})x(\d{3,4})$")
+
+
+class Step(argparse.Action):
+    """Keep --act, --click and --key in the order they were given."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        namespace.steps = [*(namespace.steps or []), (self.dest, values)]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    actions = "\n".join(f"  {name:<24} {spec['does']}\n  {'':<24} --act \"{spec['example']}\"" for name, spec in ACTIONS.items())
+    recipes = "\n".join(f"  {name:<14} {feature['summary']}" for name, feature in FEATURES.items())
+    parser = argparse.ArgumentParser(
+        prog="npm run drive --",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=__doc__.split("\n\n")[1].replace("\n", " "),
+        epilog=f"""examples:
+  npm run drive -- --freeze 2026-03-20T12:00:00Z --act "selectSatellite 25544 true" --act "updateLayers satellites=false" --shot --video
+  npm run drive -- --device "iPhone SE" --freeze 2026-03-20T12:00:00Z --act "focusLocation paris" --shot
+  npm run drive -- --recipe satellites
+  npm run drive -- --url http://127.0.0.1:4173 --recipe places     # an app you already serve
+
+Each run writes state.json, console.log, step-NN.png with --shot and video.webm with --video
+to --out, or else to tests/e2e/artifacts/drive/<recipe or time>/. Without --url it first builds
+the app into tests/e2e/artifacts/dist/; tests/e2e/artifacts/ is ignored by git. Without
+--online the app gets only its own files, as in CI. Use --freeze for screenshots that match
+between runs: while the clock runs, satellites move, and so does a camera following one.
+
+state.json lists every rule checked (rules) and, for each step, what a person sees:
+  selection  the open card: satellite, surface (a point or place) or event; following, the
+             satellite whose Follow switch is on; measuring; and what the globe draws for them:
+             highlight, pin, measured, cameraFollowing, eventLayersShown
+  camera     lat, lon, altitudeKm, and motion: flying, approaching (to follow), following, still
+  time, layers, feeds, and broken: each rule the step broke, as "rule: what is wrong"
+
+actions for --act (arguments are JSON values; k=v words become one object):
+{actions}
+
+recipes (--features lists their files, tests and steps):
+{recipes}
+
+exit status: 0 nothing broke, 1 a rule broke or the page threw, 2 could not run.""",
+    )
+    parser.set_defaults(steps=None)
+    parser.add_argument("--act", action=Step, metavar='"NAME ARGS"', help="run an action; repeat for more steps")
+    parser.add_argument("--click", action=Step, metavar="SELECTOR", help="click an element, such as #measure-tool-btn")
+    parser.add_argument("--key", action=Step, metavar="KEY", help="press a key, such as Escape or h")
+    parser.add_argument("--recipe", metavar="NAME", help="run a feature's steps from features.json, then any steps given here")
+    parser.add_argument("--hash", metavar="VIEW", help='open a shared view first, such as "lat=0&lon=-140&alt=6000"')
+    parser.add_argument("--freeze", metavar="ISO", help="pin the simulated time first, such as 2026-03-20T12:00:00Z, so runs match")
+    parser.add_argument("--device", default="1440x900", help='WIDTHxHEIGHT or a Playwright device such as "iPhone SE" (default 1440x900)')
+    parser.add_argument("--shot", action="store_true", help="screenshot after loading and after each step")
+    parser.add_argument("--video", action="store_true", help="record a video of the run")
+    parser.add_argument("--online", action="store_true", help="let the app reach live providers")
+    parser.add_argument("--timeout", type=float, default=30, metavar="SEC", help="how long the camera may take to settle (default 30)")
+    parser.add_argument("--url", help="drive an app that is already served here instead of building one")
+    parser.add_argument("--out", type=pathlib.Path, metavar="DIR", help="write into DIR itself, replacing only an earlier run's files (default tests/e2e/artifacts/drive/<recipe or time>)")
+    parser.add_argument("--features", action="store_true", help="print the feature map and exit")
+    parser.add_argument("--actions", action="store_true", help="print the actions and exit")
+    return parser
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = build_parser()
+    recipe = parser.parse_known_args(argv)[0].recipe
+    if recipe is not None:
+        if recipe not in FEATURES:
+            parser.error(f'no recipe "{recipe}"; recipes: {", ".join(FEATURES)}')
+        argv = [*FEATURES[recipe]["drive"], *argv]
+    opts = parser.parse_args(argv)
+    for kind, value in opts.steps or []:
+        if kind == "act":
+            try:
+                name, _ = parse_act(value)
+            except ValueError as exc:
+                parser.error(f'--act "{value}": {exc}')
+            if name not in ACTIONS:
+                parser.error(f'unknown action "{name}"; actions: {", ".join(ACTIONS)}')
+    return opts
+
+
+def parse_value(text: str):
+    try:
+        return json.loads(text)
+    except ValueError:
+        return text
+
+
+def parse_act(text: str) -> tuple[str, list]:
+    """'updateLayers satellites=false' -> ('updateLayers', [{'satellites': False}])."""
+    words = shlex.split(text)
+    if not words:
+        raise ValueError("name an action")
+    args: list = []
+    fields: dict | None = None
+    for word in words[1:]:
+        key, sep, value = word.partition("=")
+        if sep and FIELD.match(key):
+            if fields is None:
+                fields = {}
+                args.append(fields)
+            fields[key] = parse_value(value)
+        else:
+            args.append(parse_value(word))
+    return words[0], args
+
+
+def print_features() -> None:
+    for name, feature in FEATURES.items():
+        print(f"{name}: {feature['summary']}")
+        print(f"  files: {', '.join(feature['files'])}")
+        print(f"  tests: {', '.join(feature['tests'])}")
+        print(f"  drive: npm run drive -- --recipe {name}")
+        print(f"         = npm run drive -- {shlex.join(feature['drive'])}\n")
+
+
+def print_actions() -> None:
+    for name, spec in ACTIONS.items():
+        print(f"{name} {spec['args']}".rstrip())
+        print(f"  {spec['does']}")
+        print(f'  --act "{spec["example"]}"\n')
+
+
+def context_options(pw, device: str) -> dict:
+    size = SIZE.match(device)
+    if size:
+        options = {"viewport": {"width": int(size[1]), "height": int(size[2])}, "device_scale_factor": 1}
+    elif device in pw.devices:
+        options = {k: v for k, v in pw.devices[device].items() if k != "default_browser_type"}
+    else:
+        raise SystemExit(f'drive: unknown device "{device}"; use WIDTHxHEIGHT or a Playwright device name such as "iPhone SE"')
+    return {**options, "timezone_id": "UTC", "locale": "en-US"}
+
+
+def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Path) -> int:
+    """Run the steps in a fresh context and write the evidence to out. Returns the exit status."""
+    out.mkdir(parents=True, exist_ok=True)
+    for pattern in OUTPUTS:  # only what an earlier run wrote: --out may name a folder with other files
+        for old in out.glob(pattern):
+            old.unlink()
+    options = context_options(pw, opts.device)
+    if opts.video:
+        options.update(record_video_dir=str(out / "video"), record_video_size=options["viewport"])
+    context = browser.new_context(**options)
+    if not opts.online:
+        context.route("**/*", lambda route: route.continue_() if is_bundled(route.request.url, base_url) else route.abort())
+    page = context.new_page()
+    console: list[str] = []
+    page_errors: list[str] = []
+    page.on("console", lambda message: console.append(f"[{message.type}] {message.text}"))
+    page.on("requestfailed", lambda request: console.append(f"[request failed] {request.method} {request.url}: {request.failure}"))
+    page.on("pageerror", lambda error: (page_errors.append(str(error)), console.append(f"[pageerror] {error}")))
+
+    records: list[dict] = []
+    rules: list[str] = []
+    status = 0
+    problem = ""
+    reported_errors = 0
+
+    def observe(label: str) -> None:
+        nonlocal status, reported_errors
+        settled = page.evaluate("(ms) => window.__terra.idle(ms)", int(opts.timeout * 1000))
+        state = page.evaluate("() => window.__terra.state()")
+        record = {"step": label, "settled": settled, "state": state}
+        failures = [*state["broken"]]
+        if not settled:
+            failures.append(f"the camera did not settle within {opts.timeout:g} s ({state['camera']['motion']})")
+        failures += [f"the page threw: {error}" for error in page_errors[reported_errors:]]
+        reported_errors = len(page_errors)
+        if failures:
+            record["failures"] = failures
+            status = max(status, 1)
+        if opts.shot:
+            page.evaluate("() => new Promise((resolve) => requestAnimationFrame(() => resolve()))")
+            record["shot"] = f"step-{len(records):02d}.png"
+            page.screenshot(path=str(out / record["shot"]))
+        records.append(record)
+
+    try:
+        page.goto(f"{base_url}/?debug", wait_until="domcontentloaded", timeout=60_000)
+        try:
+            page.wait_for_function("() => window.__terra?.state().ready", timeout=120_000)
+        except Exception as exc:
+            raise RuntimeError(f"the app did not start: no window.__terra after 120 s ({exc.__class__.__name__})") from exc
+        rules = page.evaluate("() => window.__terra.rules()")
+        if opts.freeze:
+            page.evaluate("(iso) => window.__terra.freeze(iso)", opts.freeze)
+        if opts.hash:
+            page.evaluate("(hash) => { window.location.hash = hash; }", opts.hash)
+        observe("load")
+        for kind, value in opts.steps or []:
+            label = f"{kind} {value}"
+            try:
+                if kind == "act":
+                    name, args = parse_act(value)
+                    page.evaluate("async ([name, args]) => { await window.__terra.act(name, ...args); }", [name, args])
+                elif kind == "click":
+                    page.locator(value).first.click(timeout=10_000)
+                else:
+                    page.keyboard.press(value)
+            except Exception as exc:
+                raise RuntimeError(f"step {len(records)} ({label}) could not run: {first_line(exc)}") from exc
+            observe(label)
+    except Exception as exc:  # the run stops; what it saw so far is still written
+        problem = str(exc) if isinstance(exc, RuntimeError) else f"{exc.__class__.__name__}: {first_line(exc)}"
+        status = 2
+    finally:
+        context.close()  # also finishes the video
+
+    videos = sorted((out / "video").glob("*.webm"))
+    if videos:
+        videos[-1].rename(out / "video.webm")
+        (out / "video").rmdir()
+    (out / "console.log").write_text("\n".join(console) + "\n")
+    (out / "state.json").write_text(
+        json.dumps(
+            {
+                "url": f"{base_url}/?debug",
+                "device": opts.device,
+                "online": opts.online,
+                "freeze": opts.freeze,
+                "hash": opts.hash,
+                "status": status,
+                "problem": problem or None,
+                "rules": rules,
+                "page_errors": page_errors,
+                "steps": records,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    report(base_url, opts, out, records, status, problem)
+    return status
+
+
+def first_line(exc: Exception) -> str:
+    return (str(exc).splitlines() or [""])[0]
+
+
+def is_bundled(url: str, base_url: str) -> bool:
+    return url.startswith(base_url + "/") and "/api/" not in url
+
+
+def report(base_url, opts, out, records, status, problem) -> None:
+    mode = "online" if opts.online else "offline"
+    frozen = f"  frozen at {opts.freeze}" if opts.freeze else ""
+    print(f"drive: {base_url}/?debug  {opts.device}  {mode}{frozen}")
+    for index, record in enumerate(records):
+        failures = record.get("failures", [])
+        print(f"  {index:>2}  {record['step']:<48} {'ok' if not failures else 'FAIL  ' + failures[0]}")
+        for failure in failures[1:]:
+            print(f"  {'':>2}  {'':<48} FAIL  {failure}")
+    if problem:
+        print(f"could not run: {problem}")
+    broken = sum(len(record.get("failures", [])) for record in records)
+    verdict = {0: "PASS", 1: f"FAIL: {broken} problem(s)", 2: "ERROR"}[status]
+    files = ", ".join(sorted(path.name for path in out.iterdir()))
+    print(f"{verdict}. Evidence in {display(out)}/ ({files})")
+
+
+def display(path: pathlib.Path) -> str:
+    try:
+        return str(path.resolve().relative_to(pathlib.Path.cwd()))
+    except ValueError:
+        return str(path)
+
+
+def main(argv: list[str]) -> int:
+    opts = parse_args(argv)
+    if opts.features:
+        print_features()
+        return 0
+    if opts.actions:
+        print_actions()
+        return 0
+    if not opts.url:
+        print("drive: --url is required; `npm run drive` builds and serves the app and passes it", file=sys.stderr)
+        return 2
+    sys.path.insert(0, str(E2E_DIR))
+    from playwright.sync_api import sync_playwright
+
+    import helpers
+
+    name = opts.recipe or datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = opts.out or DEFAULT_OUT / name
+    with sync_playwright() as pw:
+        browser = helpers.launch_chromium(pw.chromium)
+        try:
+            return drive(pw, browser, opts.url.rstrip("/"), opts, out)
+        finally:
+            browser.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

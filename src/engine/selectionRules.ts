@@ -3,8 +3,8 @@
  *
  * Two checks hold the code to them. The model check (src/engine/__tests__/selection.test.ts)
  * tries every sequence of actions on the selection reducer. The debug hook
- * (src/debug/terraDebug.ts) checks the state rules in the running app, so a browser test
- * reports a broken rule. Add a rule here when you add a way to select something.
+ * (src/debug/terraDebug.ts) checks the state rules in the running app, which is how
+ * `npm run drive` finds a broken rule. Add a rule here when you add a way to select something.
  */
 import { eventLayer, type EventLayer, type SelectionAction, type SelectionLayers } from '@/engine/selection';
 import type { MeasurementEndpoint, PlanetaryEventSelection, SurfaceInspection } from '@/types/terra';

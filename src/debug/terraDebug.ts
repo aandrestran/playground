@@ -1,16 +1,17 @@
 /**
- * window.__terra drives the running app and reads what it shows. The browser tests use it.
- * App.tsx loads this module only when the URL has ?debug, so nobody else downloads it.
+ * window.__terra drives the running app and reads what it shows. `npm run drive` and the browser
+ * tests use it. App.tsx loads this module only when the URL has ?debug, so nobody else downloads it.
  *
  *   __terra.state()             what a person sees, and the rules it breaks
  *   __terra.act(name, ...args)  run an action from actions.json the way the UI does
  *   __terra.idle()              wait until the camera settles
  *   __terra.freeze(iso)         pin the simulated time and stop the clock
  *   __terra.actions()           each action, with its arguments and an example
+ *   __terra.rules()             every rule state() checks
  */
 import { getLocationById } from '@/data/locations';
 import type { EarthEngine, EngineObservation } from '@/engine/EarthEngine';
-import { brokenRules, observeSelection, type Observation } from '@/engine/selectionRules';
+import { brokenRules, observeSelection, STATE_RULES, type Observation } from '@/engine/selectionRules';
 import type { EventFeed, LayerSettings, PlanetaryEventSelection } from '@/types/terra';
 import catalog from './actions.json';
 
@@ -39,6 +40,7 @@ export interface DebugState {
   /** Textures are loaded and frames are being drawn. Rules are checked only once this is true. */
   readonly ready: boolean;
   readonly time: { readonly iso: string; readonly live: boolean; readonly playing: boolean; readonly scale: number };
+  /** Rounded to about 10 m. */
   readonly camera: {
     readonly lat: number;
     readonly lon: number;
@@ -68,6 +70,7 @@ export interface TerraDebug {
   idle(timeoutMs?: number): Promise<boolean>;
   freeze(iso: string): DebugState;
   actions(): { name: string; args: string; example: string; does: string }[];
+  rules(): string[];
 }
 
 declare global {
@@ -106,6 +109,7 @@ export function installDebugHook(engine: EarthEngine, appActions: () => AppActio
       return readState(engine);
     },
     actions: () => Object.entries(catalog.actions).map(([name, action]) => ({ name, ...action })),
+    rules: () => [...Object.keys(STATE_RULES), ...Object.keys(CAMERA_RULES)],
   };
   window.__terra = hook;
   return () => {
@@ -130,9 +134,9 @@ function readState(engine: EarthEngine): DebugState {
       scale: telemetry.timeScale,
     },
     camera: {
-      lat: camera.view.lat,
-      lon: camera.view.lon,
-      altitudeKm: camera.view.altKm ?? telemetry.cameraAltitudeKm,
+      lat: Math.round(camera.view.lat * 1e4) / 1e4,
+      lon: Math.round(camera.view.lon * 1e4) / 1e4,
+      altitudeKm: Math.round((camera.view.altKm ?? telemetry.cameraAltitudeKm) * 10) / 10,
       motion: camera.motion,
       framing: camera.framing,
     },

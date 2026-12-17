@@ -28,6 +28,26 @@ Chromium is launched with `--use-angle=swiftshader --enable-unsafe-swiftshader -
 for WebGL2. The runner stops if `npm run build` fails. It builds into `tests/e2e/artifacts/dist/`
 to leave the shared `dist/` alone.
 
+## Drive the app
+
+`npm run drive` builds and serves the app like `npm run e2e`, opens it with `?debug`, and runs each
+step through `window.__terra` (`src/debug/terraDebug.ts`) the way the HUD does. After loading and
+after each step it waits for the camera to settle, then checks the selection rules
+(`src/engine/selectionRules.ts`) and that the camera stays outside the planet. It exits 1 when a
+rule breaks, the camera never settles or the page throws, and 2 when it cannot run.
+
+```bash
+npm run drive -- --help                        # every action, recipe and option
+npm run drive -- --recipe satellites --video   # a feature's steps from features.json
+npm run drive -- --device "iPhone SE" --act "focusLocation paris" --shot
+npm run drive -- --url http://127.0.0.1:4173 --recipe places   # an app you already serve
+```
+
+Each run writes `state.json` (every rule checked, and the state and broken rules after each
+step), `console.log` (with the requests blocked offline), `step-NN.png` with `--shot` and
+`video.webm` with `--video` to `artifacts/drive/<recipe or time>/`. `test_features.py` runs every
+recipe in `features.json`.
+
 ## Rendering benchmark
 
 Start `npm run preview` after a production build. Use the same computer, browser version
@@ -64,7 +84,7 @@ and the platform libraries for WebKit.
 | Marker | File | Covers |
 |---|---|---|
 | `selfcheck` | `test_selfcheck.py` | overlap math, image-URL policy, server reachable, WebGL2, app boots with non-blank globe |
-| `tier1` | `test_tier1_features.py`, `test_debug_hook.py` | the `?debug` hook; per HUD area: idle chrome, search capsule, action pill + Views/Tools popovers, drawer tabs + Advanced accordion, time pill + popover, inspector + hero image/fallback + gallery, lightbox Esc/←/→, measure banner, zen mode |
+| `tier1` | `test_tier1_features.py`, `test_debug_hook.py`, `test_features.py` | every `features.json` recipe through `npm run drive` with no broken rule; the `?debug` hook; per HUD area: idle chrome, search capsule, action pill + Views/Tools popovers, drawer tabs + Advanced accordion, time pill + popover, inspector + hero image/fallback + gallery, lightbox Esc/←/→, measure banner, zen mode |
 | `tier2` | `test_tier2_responsive.py` | zero pairwise HUD overlap + viewport containment at 1440×900, 1280×800, 1024×768, 390×844, 375×667 in idle / Views / Tools / Time / Drawer / Search / Inspector states; no idle `.altitude-chip`; no horizontal scroll; mobile touch targets ≥32px; no hover highlight on phones |
 | `tier3` | `test_tier3_cross.py`, `test_explore.py` | popover/drawer mutual exclusion (+ search), Escape cascade (lightbox → zen → search → overlay → measure → selection), canvas click dismissal, drawer↔inspector exclusion ≤1024px, °C/°F persistence, nearby-place switching; saved places, guided journeys and optional geographic layers against bundled data |
 | `tier4` | `test_tier4_workloads.py` | live workloads "Tokyo", "Paris", "Everest", "São Paulo"/"Sao Paulo", "35.68, 139.65" → results with thumbnails → inspector with photo/summary/facts/local time/weather; journeys; per-viewport visual screenshots; `/api/place-search`, `/api/place-details`, `/api/weather` contract checks (schema, 400, 308, 405, image-host/width allowlist) |
@@ -80,5 +100,6 @@ Everything goes to `tests/e2e/artifacts/` (gitignored):
 - `summary.json` — per-tier counts (`passed/failed/error/xfail(pending)/xpass/skipped`) + failure list
 - `junit.xml`, `build.log`, `preview.log`
 - `screenshots/*.png` — state screenshots (`t1_*`, `t2_<state>_<viewport>`, `t4_*`) and `FAIL_*` on failure
+- `drive/<recipe>/` — what `npm run drive` and `test_features.py` saw: `state.json`, `console.log`, screenshots
 
 The terminal also prints a "TERRA E2E per-tier summary" table.

@@ -36,11 +36,12 @@ The Node.js version is set by `engines` in `package.json`. Vercel and CI both re
 ```bash
 npm run check     # type check + unit and static tests, in seconds
 npm run e2e       # production build + offline browser tests (minutes)
+npm run drive -- --recipe satellites   # drive one feature; save screenshots, state and broken rules
 npm run build
 npm run preview
 ```
 
-The [browser test guide](./tests/e2e/README.md) covers the Playwright suite and the services it exercises.
+The [browser test guide](./tests/e2e/README.md) covers the Playwright suite, `npm run drive` and the services they exercise. `features.json` maps each feature to its code, its tests and a `drive` recipe that reaches it.
 
 GitHub Actions runs `npm run check`, the production build, and the offline Chromium tests on pull requests and pushes to `main`. To include real provider responses, choose **TERRA checks → Run workflow** and enable the live tests. Failed runs retain test reports and failure screenshots for seven days.
 

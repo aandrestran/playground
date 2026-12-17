@@ -13,6 +13,7 @@
     "test": "vitest run",
     "check": "tsc --noEmit && vitest run",
     "e2e": "tests/e2e/run.sh",
+    "drive": "tests/e2e/drive.sh",
     "fetch-textures": "python3 scripts/fetch-textures.py"
   },
   "dependencies": {

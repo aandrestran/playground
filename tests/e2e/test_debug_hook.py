@@ -1,4 +1,4 @@
-"""The debug hook (src/debug/terraDebug.ts), which drives the app and reads what it shows."""
+"""The debug hook (src/debug/terraDebug.ts) that `npm run drive` uses to drive the app and read it."""
 from __future__ import annotations
 
 import json
@@ -22,6 +22,7 @@ def test_hook_drives_the_app_as_the_hud_does(make_page):
     page = make_page(1280, 800, path="/?debug")
     page.wait_for_function("() => window.__terra?.state().ready", timeout=H.APP_READY_TIMEOUT_MS)
     assert [a["name"] for a in page.evaluate("() => __terra.actions()")] == list(ACTIONS)
+    assert {"what is selected stays visible", "the camera stays outside the planet"} <= set(page.evaluate("() => __terra.rules()"))
 
     frozen = page.evaluate("() => __terra.freeze('2026-03-20T12:00:00Z')")
     assert frozen["time"] == {"iso": "2026-03-20T12:00:00.000Z", "live": False, "playing": False, "scale": 1}

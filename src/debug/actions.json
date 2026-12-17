@@ -1,5 +1,5 @@
 {
-  "about": "The actions window.__terra.act() accepts. Each is a public EarthEngine method; the type check fails until a new public method is listed here or in NotAction (src/debug/terraDebug.ts). Arguments are JSON values; k=v words become one object.",
+  "about": "The actions window.__terra.act() and `npm run drive -- --act` accept. Each is a public EarthEngine method; the type check fails until a new public method is listed here or in NotAction (src/debug/terraDebug.ts). Arguments are JSON values; k=v words become one object.",
   "actions": {
     "updateLayers": {
       "args": "layer=on/off ...",

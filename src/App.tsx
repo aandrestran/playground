@@ -221,7 +221,7 @@ export function App() {
     };
     window.addEventListener('hashchange', onHashChange);
 
-    // ?debug installs window.__terra, which the browser tests drive the app through.
+    // ?debug installs window.__terra for `npm run drive` and the browser tests.
     let removeDebugHook: (() => void) | null = null;
     if (new URLSearchParams(window.location.search).has('debug')) {
       void import('@/debug/terraDebug').then(({ installDebugHook }) => {
