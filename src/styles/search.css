@@ -94,9 +94,13 @@
   transition: color var(--transition-fast), background var(--transition-fast);
 }
 
-.search-recents-clear:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
+/* Touch screens keep :hover on a tapped element until the next tap, so hover
+   styles apply only where a pointer can hover. */
+@media (hover: hover) {
+  .search-recents-clear:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 /* Rich place / satellite row */

@@ -220,8 +220,12 @@ kbd {
   transition: background var(--transition-fast);
 }
 
-.brand-home-btn:hover {
-  background: var(--surface-hover);
+/* Touch screens keep :hover on a tapped element until the next tap, so hover
+   styles apply only where a pointer can hover. */
+@media (hover: hover) {
+  .brand-home-btn:hover {
+    background: var(--surface-hover);
+  }
 }
 
 .brand-heading {
@@ -288,9 +292,11 @@ kbd {
   transition: all var(--transition-fast);
 }
 
-.search-clear-btn:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .search-clear-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 .search-dropdown {
@@ -346,9 +352,11 @@ kbd {
   transition: color var(--transition-fast), background var(--transition-fast);
 }
 
-.action-pill-btn:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .action-pill-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 .action-pill-btn.is-active,
@@ -406,8 +414,10 @@ kbd {
   color: var(--text-muted);
 }
 
-.preset-btn:hover {
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .preset-btn:hover {
+    background: var(--surface-hover);
+  }
 }
 
 .preset-btn.is-active {
@@ -448,9 +458,11 @@ kbd {
   gap: 8px;
 }
 
-.tool-btn:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .tool-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 .tool-btn.is-active {
@@ -510,10 +522,16 @@ kbd {
   transition: color var(--transition-fast), background var(--transition-fast);
 }
 
-.time-icon-btn:hover,
 .time-icon-btn.is-active {
   color: var(--text-primary);
   background: var(--surface-hover);
+}
+
+@media (hover: hover) {
+  .time-icon-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 .time-expand-chevron {
@@ -550,9 +568,11 @@ kbd {
   transition: all var(--transition-fast);
 }
 
-.live-chip:hover {
-  color: var(--text-primary);
-  border-color: var(--border-strong);
+@media (hover: hover) {
+  .live-chip:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
 }
 
 .live-chip.is-live {
@@ -617,9 +637,11 @@ kbd {
   transition: all var(--transition-fast);
 }
 
-.pill-btn:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .pill-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 .pill-btn.is-active {
@@ -696,8 +718,10 @@ kbd {
   transition: transform var(--transition-fast);
 }
 
-.terra-range::-webkit-slider-thumb:hover {
-  transform: scale(1.15);
+@media (hover: hover) {
+  .terra-range::-webkit-slider-thumb:hover {
+    transform: scale(1.15);
+  }
 }
 
 .terra-range::-moz-range-thumb {
@@ -772,8 +796,10 @@ kbd {
   transition: background var(--transition-fast);
 }
 
-.measure-banner-cancel:hover {
-  background: rgba(255, 255, 255, 0.15);
+@media (hover: hover) {
+  .measure-banner-cancel:hover {
+    background: rgba(255, 255, 255, 0.15);
+  }
 }
 
 /* Progressive-disclosure Control Drawer (docked right, between top row & time pill) */
@@ -835,9 +861,11 @@ kbd {
   transition: all var(--transition-fast);
 }
 
-.drawer-icon-btn:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .drawer-icon-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 .drawer-icon-btn.is-active {
@@ -866,8 +894,10 @@ kbd {
   white-space: nowrap;
 }
 
-.drawer-tab:hover {
-  color: var(--text-primary);
+@media (hover: hover) {
+  .drawer-tab:hover {
+    color: var(--text-primary);
+  }
 }
 
 .drawer-tab.is-active {
@@ -892,10 +922,16 @@ kbd {
   transition: all var(--transition-fast);
 }
 
-.accordion-toggle:hover,
 .accordion-toggle.is-open {
   color: var(--text-primary);
   border-color: var(--border-strong);
+}
+
+@media (hover: hover) {
+  .accordion-toggle:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
 }
 
 .accordion-meta {
@@ -953,9 +989,11 @@ kbd {
   border-radius: 999px;
 }
 
-.drawer-body::-webkit-scrollbar-thumb:hover,
-.search-dropdown::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+@media (hover: hover) {
+  .drawer-body::-webkit-scrollbar-thumb:hover,
+  .search-dropdown::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
+  }
 }
 
 .section-label {
@@ -1093,9 +1131,11 @@ kbd {
   gap: 4px;
 }
 
-.sat-row:hover {
-  background: var(--surface-hover);
-  border-color: var(--border-subtle);
+@media (hover: hover) {
+  .sat-row:hover {
+    background: var(--surface-hover);
+    border-color: var(--border-subtle);
+  }
 }
 
 .sat-row.is-selected {
@@ -1163,9 +1203,11 @@ kbd {
   transition: all var(--transition-fast);
 }
 
-.event-filter-btn:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .event-filter-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 .event-filter-btn.is-active {
@@ -1390,8 +1432,10 @@ kbd {
   transition: all var(--transition-fast);
 }
 
-.unit-toggle:hover {
-  border-color: var(--border-strong);
+@media (hover: hover) {
+  .unit-toggle:hover {
+    border-color: var(--border-strong);
+  }
 }
 
 .unit-toggle .is-active {
@@ -1449,9 +1493,11 @@ kbd {
   transition: all var(--transition-fast);
 }
 
-.inspector-close:hover {
-  color: var(--text-primary);
-  background: var(--surface-hover);
+@media (hover: hover) {
+  .inspector-close:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 .inspector-actions {
@@ -1479,9 +1525,11 @@ kbd {
   flex: 0.8;
 }
 
-.action-btn:hover {
-  background: rgba(255, 255, 255, 0.13);
-  border-color: var(--border-strong);
+@media (hover: hover) {
+  .action-btn:hover {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: var(--border-strong);
+  }
 }
 
 .action-btn.is-primary {
@@ -1536,9 +1584,11 @@ kbd {
   transition: opacity var(--transition-fast), color var(--transition-fast);
 }
 
-.zen-exit-btn:hover {
-  opacity: 1;
-  color: var(--text-primary);
+@media (hover: hover) {
+  .zen-exit-btn:hover {
+    opacity: 1;
+    color: var(--text-primary);
+  }
 }
 
 

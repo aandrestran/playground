@@ -79,8 +79,12 @@
   opacity: 1;
 }
 
-.place-hero-trigger:hover .place-hero-img.is-loaded {
-  transform: scale(1.03);
+/* Touch screens keep :hover on a tapped element until the next tap, so hover
+   styles apply only where a pointer can hover. */
+@media (hover: hover) {
+  .place-hero-trigger:hover .place-hero-img.is-loaded {
+    transform: scale(1.03);
+  }
 }
 
 .place-hero-scrim {
@@ -300,9 +304,11 @@
   transition: border-color var(--transition-fast), transform var(--transition-fast);
 }
 
-.place-gallery-thumb:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
+@media (hover: hover) {
+  .place-gallery-thumb:hover {
+    border-color: var(--border-strong);
+    transform: translateY(-1px);
+  }
 }
 
 .place-gallery-thumb.is-active {
@@ -424,9 +430,11 @@
   transition: color var(--transition-fast);
 }
 
-.place-summary-toggle:hover {
-  color: #bae6fd;
-  text-decoration: underline;
+@media (hover: hover) {
+  .place-summary-toggle:hover {
+    color: #bae6fd;
+    text-decoration: underline;
+  }
 }
 
 .place-summary-skeleton {
@@ -501,9 +509,11 @@
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 
-.place-attr-link:hover {
-  background: rgba(56, 189, 248, 0.16);
-  border-color: rgba(56, 189, 248, 0.42);
+@media (hover: hover) {
+  .place-attr-link:hover {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.42);
+  }
 }
 
 .place-aurora-strip {
@@ -730,9 +740,11 @@
   transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 
-.place-nearby-item:hover {
-  background: var(--surface-hover);
-  border-color: var(--border-subtle);
+@media (hover: hover) {
+  .place-nearby-item:hover {
+    background: var(--surface-hover);
+    border-color: var(--border-subtle);
+  }
 }
 
 .place-nearby-thumb {
@@ -873,8 +885,10 @@
   flex-shrink: 0;
 }
 
-.photo-lightbox-close:hover {
-  background: rgba(255, 255, 255, 0.18);
+@media (hover: hover) {
+  .photo-lightbox-close:hover {
+    background: rgba(255, 255, 255, 0.18);
+  }
 }
 
 .photo-lightbox-stage {
@@ -959,8 +973,10 @@
   transition: background var(--transition-fast), opacity var(--transition-fast);
 }
 
-.photo-lightbox-nav:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.2);
+@media (hover: hover) {
+  .photo-lightbox-nav:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.2);
+  }
 }
 
 .photo-lightbox-nav:disabled {
@@ -1009,8 +1025,10 @@
   transition: background var(--transition-fast);
 }
 
-.photo-lightbox-link:hover {
-  background: rgba(56, 189, 248, 0.22);
+@media (hover: hover) {
+  .photo-lightbox-link:hover {
+    background: rgba(56, 189, 248, 0.22);
+  }
 }
 
 /* Mobile Responsive Polish */

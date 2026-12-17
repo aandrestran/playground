@@ -135,3 +135,49 @@ def test_mobile_touch_targets(make_page, name, wh):
         [H.SEARCH_CAPSULE, H.ACTION_PILL, H.TIME_PILL],
     )
     assert not small, f"[{name}] touch targets under 32px: {small}"
+
+
+# Phones keep :hover on a tapped element until the next tap, so a hover style would
+# look stuck on. Every :hover rule must sit inside @media (hover: hover).
+LOOSE_HOVER_RULES = """() => {
+  const loose = [];
+  const walk = (rules, guarded) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule) {
+        walk(rule.cssRules, guarded || /\\(\\s*hover\\s*:\\s*hover\\s*\\)/.test(rule.media.mediaText));
+      } else if (rule instanceof CSSStyleRule) {
+        if (!guarded && rule.selectorText.includes(':hover')) loose.push(rule.selectorText);
+        if (rule.cssRules && rule.cssRules.length) walk(rule.cssRules, guarded);
+      } else if (rule.cssRules) {
+        walk(rule.cssRules, guarded);
+      }
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    let rules;
+    try { rules = sheet.cssRules; } catch (e) { continue; }  // cross-origin font CSS
+    walk(rules, false);
+  }
+  return loose;
+}"""
+
+
+def test_hover_styles_only_apply_where_a_pointer_can_hover(make_page):
+    page = make_page(1440, 900)
+    assert page.evaluate(LOOSE_HOVER_RULES) == []
+
+
+def test_phones_show_no_hover_highlight(make_page):
+    hover_bg = "rgba(255, 255, 255, 0.07)"  # --surface-hover
+    desktop = make_page(1440, 900)
+    assert desktop.evaluate("matchMedia('(hover: hover)').matches")
+    desktop.locator("#views-menu-btn").hover()
+    expect(desktop.locator("#views-menu-btn")).to_have_css("background-color", hover_bg)
+
+    phone = make_page(390, 844, mobile=True)
+    assert not phone.evaluate("matchMedia('(hover: hover)').matches")
+    button = phone.locator("#views-menu-btn")
+    rest = button.evaluate("el => getComputedStyle(el).backgroundColor")
+    button.hover()
+    phone.wait_for_timeout(400)  # longer than the hover transition
+    assert button.evaluate("el => getComputedStyle(el).backgroundColor") == rest != hover_bg
