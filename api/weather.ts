@@ -1,11 +1,5 @@
 import { metric } from '@vercel/functions';
-import {
-  CURRENT_FIELDS,
-  DAILY_FIELDS,
-  normalizeUtcIso,
-  parseDailyOutlook,
-  toFiniteNumber,
-} from './_lib/weatherCore.js';
+import { CURRENT_FIELDS, DAILY_FIELDS, parseOpenMeteoForecast } from './_lib/weatherCore.js';
 
 const OPEN_METEO_BASE = 'https://api.open-meteo.com/v1/forecast';
 const UPSTREAM_TIMEOUT_MS = 5000;
@@ -68,11 +62,8 @@ export async function GET(request: Request): Promise<Response> {
       );
     }
 
-    const data = (await res.json()) as Record<string, unknown>;
-    const current = data.current as Record<string, unknown> | undefined;
-    const temperatureC = current && typeof current === 'object' ? toFiniteNumber(current.temperature_2m) : null;
-    const windSpeedKmh = current && typeof current === 'object' ? toFiniteNumber(current.wind_speed_10m) : null;
-    if (!current || typeof current !== 'object' || temperatureC === null || windSpeedKmh === null) {
+    const weather = parseOpenMeteoForecast(await res.json(), lat, lon);
+    if (!weather) {
       metric('weather.fetch', 1, { outcome: 'error' });
       metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'error' });
       return Response.json(
@@ -84,35 +75,9 @@ export async function GET(request: Request): Promise<Response> {
     metric('weather.fetch', 1, { outcome: 'success' });
     metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'success' });
 
-    const utcOffsetSeconds = toFiniteNumber(data.utc_offset_seconds);
-    const isDayRaw = toFiniteNumber(current.is_day);
-
-    return Response.json(
-      {
-        lat,
-        lon,
-        temperatureC,
-        apparentTempC: toFiniteNumber(current.apparent_temperature) ?? temperatureC,
-        humidityPct: toFiniteNumber(current.relative_humidity_2m) ?? 0,
-        weatherCode: toFiniteNumber(current.weather_code) ?? 0,
-        cloudCoverPct: toFiniteNumber(current.cloud_cover) ?? 0,
-        pressureHpa: toFiniteNumber(current.surface_pressure) ?? 1013,
-        windSpeedKmh,
-        windDirectionDeg: toFiniteNumber(current.wind_direction_10m) ?? 0,
-        observedTimeUtc: normalizeUtcIso(current.time, utcOffsetSeconds ?? 0),
-        timezone: typeof data.timezone === 'string' && data.timezone ? data.timezone : null,
-        timezoneAbbreviation:
-          typeof data.timezone_abbreviation === 'string' && data.timezone_abbreviation ? data.timezone_abbreviation : null,
-        utcOffsetSeconds,
-        isDay: isDayRaw === null ? null : isDayRaw === 1,
-        ...parseDailyOutlook(data.daily),
-      },
-      {
-        headers: {
-          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
-        },
-      },
-    );
+    return Response.json(weather, {
+      headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' },
+    });
   } catch {
     metric('weather.fetch', 1, { outcome: 'error' });
     metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'error' });

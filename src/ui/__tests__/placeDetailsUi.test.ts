@@ -17,6 +17,8 @@ import {
   formatInstantInZone,
   formatLocalIsoTime,
   formatLocalWallClock,
+  formatPercent,
+  formatPressure,
   formatTemp,
   formatUtcOffsetLabel,
   formatWind,
@@ -322,8 +324,14 @@ describe('weather C/F conversion, wind & 3-day forecast helpers', () => {
   });
 
   it('formats wind speed in km/h or mph and extracts local ISO clock times', () => {
-    expect(formatWind(20, 'NW', 'C')).toBe('20 km/h NW');
-    expect(formatWind(20, 'NW', 'F')).toBe('12 mph NW');
+    expect(formatWind(20, 315, 'C')).toBe('20 km/h NW');
+    expect(formatWind(20, 315, 'F')).toBe('12 mph NW');
+    expect(formatWind(20, null, 'C')).toBe('20 km/h');
+    expect(formatTemp(null, 'C', 0)).toBe('—');
+    expect(formatPercent(null)).toBe('—');
+    expect(formatPercent(91.6)).toBe('92%');
+    expect(formatPressure(null)).toBe('— hPa');
+    expect(formatPressure(1008.6)).toBe('1009 hPa');
 
     expect(formatLocalIsoTime('2026-12-14T06:41')).toBe('06:41');
     expect(formatLocalIsoTime('invalid')).toBeNull();

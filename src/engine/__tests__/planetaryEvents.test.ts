@@ -120,7 +120,9 @@ describe('Planetary events & weather parsing', () => {
     expect(describeWmoWeatherCode(0)).toBe('Clear Sky');
     expect(describeWmoWeatherCode(63)).toBe('Moderate Rain');
     expect(describeWmoWeatherCode(95)).toBe('Thunderstorm');
-    expect(describeWmoWeatherCode(999)).toBe('Fair Conditions');
+    // A code outside the WMO table, or no code, names no condition.
+    expect(describeWmoWeatherCode(999)).toBeNull();
+    expect(describeWmoWeatherCode(null)).toBeNull();
   });
 });
 

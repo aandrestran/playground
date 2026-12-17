@@ -1,13 +1,10 @@
-import { degreesToCompass } from '@/engine/math/geo';
 import type { SurfaceWeather } from '@/types/terra';
 import {
   CURRENT_FIELDS,
   DAILY_FIELDS,
   describeWmoWeatherCode,
-  localWallClock,
-  normalizeUtcIso,
-  parseDailyOutlook,
-  toFiniteNumber,
+  parseOpenMeteoForecast,
+  readWeatherResponse,
 } from '../../api/_lib/weatherCore.js';
 
 export { describeWmoWeatherCode };
@@ -16,66 +13,6 @@ const SAME_ORIGIN_WEATHER_URL = '/api/weather';
 const OPEN_METEO_DIRECT_URL = 'https://api.open-meteo.com/v1/forecast';
 const PROXY_TIMEOUT_MS = 6500;
 const DIRECT_TIMEOUT_MS = 8000;
-
-function optionalString(val: unknown): string | null {
-  return typeof val === 'string' && val.trim() ? val.trim() : null;
-}
-
-function hydrateWeather(raw: Record<string, unknown>, lat: number, lon: number): SurfaceWeather | null {
-  const temperatureC = toFiniteNumber(raw.temperatureC);
-  const windSpeedKmh = toFiniteNumber(raw.windSpeedKmh);
-  if (temperatureC === null || windSpeedKmh === null) return null;
-
-  const apparentTempC = toFiniteNumber(raw.apparentTempC) ?? temperatureC;
-  const humidityPct = toFiniteNumber(raw.humidityPct) ?? 0;
-  const weatherCode = toFiniteNumber(raw.weatherCode) ?? 0;
-  const cloudCoverPct = toFiniteNumber(raw.cloudCoverPct) ?? 0;
-  const pressureHpa = toFiniteNumber(raw.pressureHpa) ?? 1013;
-  const windDirectionDeg = toFiniteNumber(raw.windDirectionDeg) ?? 0;
-  const utcOffsetSeconds = toFiniteNumber(raw.utcOffsetSeconds);
-
-  const weather: SurfaceWeather = {
-    lat,
-    lon,
-    temperatureC,
-    apparentTempC,
-    humidityPct,
-    weatherCode,
-    conditionLabel: describeWmoWeatherCode(weatherCode),
-    cloudCoverPct,
-    pressureHpa,
-    windSpeedKmh,
-    windDirectionDeg,
-    windCompass: degreesToCompass(windDirectionDeg),
-    observedTimeUtc: normalizeUtcIso(raw.observedTimeUtc),
-    timezone: optionalString(raw.timezone),
-    timezoneAbbreviation: optionalString(raw.timezoneAbbreviation),
-    utcOffsetSeconds,
-    isDay: typeof raw.isDay === 'boolean' ? raw.isDay : null,
-    forecastDateLocal: optionalString(raw.forecastDateLocal),
-    dailyHighC: toFiniteNumber(raw.dailyHighC),
-    dailyLowC: toFiniteNumber(raw.dailyLowC),
-    sunriseLocal: localWallClock(raw.sunriseLocal),
-    sunsetLocal: localWallClock(raw.sunsetLocal),
-  };
-  if (Array.isArray(raw.dailyForecast)) {
-    // Re-validate through the shared parser shape to drop malformed days from any source.
-    weather.dailyForecast = raw.dailyForecast
-      .filter((d): d is Record<string, unknown> => !!d && typeof d === 'object')
-      .map((d) => ({
-        date: typeof d.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date : '',
-        weatherCode: toFiniteNumber(d.weatherCode) ?? NaN,
-        tempMaxC: toFiniteNumber(d.tempMaxC) ?? NaN,
-        tempMinC: toFiniteNumber(d.tempMinC) ?? NaN,
-        uvIndexMax: toFiniteNumber(d.uvIndexMax),
-        precipProbMax: toFiniteNumber(d.precipProbMax),
-      }))
-      .filter((d) => d.date && Number.isFinite(d.weatherCode) && Number.isFinite(d.tempMaxC) && Number.isFinite(d.tempMinC))
-      .slice(0, 3)
-      .map((d) => ({ ...d, condition: describeWmoWeatherCode(d.weatherCode) }));
-  }
-  return weather;
-}
 
 async function fetchJsonWithAttemptTimeout(
   url: string,
@@ -142,10 +79,8 @@ export async function fetchSurfaceWeather(
     PROXY_TIMEOUT_MS,
     externalSignal,
   );
-  if (proxyJson) {
-    const parsed = hydrateWeather(proxyJson, lat, lon);
-    if (parsed) return parsed;
-  }
+  const viaProxy = readWeatherResponse(proxyJson, lat, lon);
+  if (viaProxy) return viaProxy;
 
   if (externalSignal?.aborted) return null;
 
@@ -155,30 +90,5 @@ export async function fetchSurfaceWeather(
     `&current=${CURRENT_FIELDS}&daily=${DAILY_FIELDS}&forecast_days=3` +
     '&wind_speed_unit=kmh&timezone=auto';
   const directJson = await fetchJsonWithAttemptTimeout(directUrl, DIRECT_TIMEOUT_MS, externalSignal);
-  const current = directJson?.current as Record<string, unknown> | undefined;
-  if (!directJson || !current || typeof current !== 'object') return null;
-
-  const utcOffsetSeconds = toFiniteNumber(directJson.utc_offset_seconds);
-  const isDayRaw = toFiniteNumber(current.is_day);
-
-  return hydrateWeather(
-    {
-      temperatureC: current.temperature_2m,
-      apparentTempC: current.apparent_temperature,
-      humidityPct: current.relative_humidity_2m,
-      weatherCode: current.weather_code,
-      cloudCoverPct: current.cloud_cover,
-      pressureHpa: current.surface_pressure,
-      windSpeedKmh: current.wind_speed_10m,
-      windDirectionDeg: current.wind_direction_10m,
-      observedTimeUtc: normalizeUtcIso(current.time, utcOffsetSeconds ?? 0),
-      timezone: directJson.timezone,
-      timezoneAbbreviation: directJson.timezone_abbreviation,
-      utcOffsetSeconds,
-      isDay: isDayRaw === null ? null : isDayRaw === 1,
-      ...parseDailyOutlook(directJson.daily),
-    },
-    lat,
-    lon,
-  );
+  return parseOpenMeteoForecast(directJson, lat, lon);
 }

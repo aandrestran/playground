@@ -104,8 +104,8 @@ describe('Vercel API route handlers & client fallbacks', () => {
     const res1 = await fetchSurfaceWeather(48.85, 2.35);
     expect(fetchErr).toHaveBeenCalledTimes(2);
     expect(res1?.temperatureC).toBe(14.5);
-    expect(res1?.conditionLabel).toBe('Partly Cloudy');
-    expect(res1?.windCompass).toBe('SW');
+    expect(res1?.weatherCode).toBe(2);
+    expect(res1?.windDirectionDeg).toBe(225);
 
     vi.restoreAllMocks();
 
@@ -153,7 +153,7 @@ describe('Vercel API route handlers & client fallbacks', () => {
 
     vi.restoreAllMocks();
 
-    // Case 5: null optional surface_pressure defaults to 1013 hPa instead of 0 hPa
+    // Case 5: optional values Open-Meteo sends as null stay null; nothing is filled in
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('not found', { status: 404 }))
       .mockResolvedValueOnce(
@@ -175,9 +175,18 @@ describe('Vercel API route handlers & client fallbacks', () => {
         ),
       );
     const res5 = await fetchSurfaceWeather(48.85, 2.35);
-    expect(res5?.temperatureC).toBe(9.4);
-    expect(res5?.apparentTempC).toBe(9.4);
-    expect(res5?.pressureHpa).toBe(1013);
+    expect(res5).toMatchObject({
+      temperatureC: 9.4,
+      apparentTempC: null,
+      humidityPct: null,
+      weatherCode: null,
+      cloudCoverPct: null,
+      pressureHpa: null,
+      windSpeedKmh: 5.5,
+      windDirectionDeg: null,
+      // `timezone=auto` times are local, and no UTC offset came with this one.
+      observedTimeUtc: null,
+    });
   });
 
   it('aggregates USGS + split NASA EONET queries, redirects query strings, and preserves null per feed on partial failures', async () => {
@@ -494,7 +503,7 @@ describe('place & weather API routes', () => {
     const days = body.dailyForecast as Array<Record<string, unknown>>;
     // Day 3 lacks a weather code → skipped; capped at 3 days
     expect(days.map((d) => d.date)).toEqual(['2026-12-14', '2026-12-15', '2026-12-17']);
-    expect(days[1]).toMatchObject({ condition: 'Light Rain', precipProbMax: 80, uvIndexMax: 1.2 });
+    expect(days[1]).toMatchObject({ weatherCode: 61, precipProbMax: 80, uvIndexMax: 1.2 });
     expect(days[2].precipProbMax).toBeNull();
     expect(metric).toHaveBeenCalledWith('weather.fetch', 1, { outcome: 'success' });
     expect(metric).toHaveBeenCalledWith('weather.duration_ms', expect.any(Number), { outcome: 'success' });

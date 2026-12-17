@@ -12,6 +12,7 @@ import {
   getLocalSolarDayStartUtcMs,
 } from '@/engine/AstronomySystem';
 import { formatCoordDD } from '@/engine/math/geo';
+import { describeWmoWeatherCode } from '@/services/weatherService';
 import type {
   NearbyPlace,
   PlaceDetails,
@@ -34,9 +35,12 @@ import {
   formatInstantInZone,
   formatLocalIsoTime,
   formatLocalWallClock,
+  formatPercent,
+  formatPressure,
   formatTemp,
   formatWind,
   getHeroFallbackTheme,
+  MISSING_VALUE,
   sanitizeCommonsUrl,
   sanitizeImageUrl,
   sanitizeOfficialWebsite,
@@ -203,16 +207,12 @@ export function PlaceDetailsPanel({
   const displayTemp = weather ? formatTemp(weather.temperatureC, weatherUnit, 1) : null;
   const displayFeels = weather ? formatTemp(weather.apparentTempC, weatherUnit, 0) : null;
   const displayWind = weather
-    ? formatWind(weather.windSpeedKmh, weather.windCompass, weatherUnit)
+    ? formatWind(weather.windSpeedKmh, weather.windDirectionDeg, weatherUnit)
     : null;
-  const hasHighLow =
-    weather?.dailyHighC !== undefined &&
-    weather.dailyHighC !== null &&
-    weather?.dailyLowC !== undefined &&
-    weather.dailyLowC !== null;
+  const hasHighLow = weather !== null && weather.dailyHighC !== null && weather.dailyLowC !== null;
   const weatherSunrise = formatLocalIsoTime(weather?.sunriseLocal);
   const weatherSunset = formatLocalIsoTime(weather?.sunsetLocal);
-  const dailyForecast = weather?.dailyForecast?.slice(0, 3) ?? [];
+  const dailyForecast = weather?.dailyForecast.slice(0, 3) ?? [];
 
   // Nearby places (up to 5)
   const nearbyPlaces = details?.nearby?.slice(0, 5) ?? [];
@@ -667,22 +667,22 @@ export function PlaceDetailsPanel({
               <span id="weather-temp" className="weather-temp mono">
                 {displayTemp}
               </span>
-              <span className="weather-cond">{weather.conditionLabel}</span>
+              <span className="weather-cond">{describeWmoWeatherCode(weather.weatherCode) ?? MISSING_VALUE}</span>
               <span className="weather-feels mono">Feels {displayFeels}</span>
             </div>
             <div className="weather-meta mono">
               <span>Wind {displayWind}</span>
               <span>·</span>
-              <span>Clouds {Math.round(weather.cloudCoverPct)}%</span>
+              <span>Clouds {formatPercent(weather.cloudCoverPct)}</span>
               <span>·</span>
-              <span>{Math.round(weather.pressureHpa)} hPa</span>
+              <span>{formatPressure(weather.pressureHpa)}</span>
             </div>
             {(hasHighLow || (weatherSunrise && weatherSunset)) && (
               <div className="weather-submeta mono">
                 {hasHighLow && (
                   <span>
-                    H {formatTemp(weather.dailyHighC as number, weatherUnit, 0)} · L{' '}
-                    {formatTemp(weather.dailyLowC as number, weatherUnit, 0)}
+                    H {formatTemp(weather.dailyHighC, weatherUnit, 0)} · L{' '}
+                    {formatTemp(weather.dailyLowC, weatherUnit, 0)}
                   </span>
                 )}
                 {weatherSunrise && weatherSunset && (
@@ -700,7 +700,7 @@ export function PlaceDetailsPanel({
                     <span className="weather-fc-day mono">
                       {formatForecastDayLabel(day.date, weather.forecastDateLocal)}
                     </span>
-                    <span className="weather-fc-cond">{day.condition}</span>
+                    <span className="weather-fc-cond">{describeWmoWeatherCode(day.weatherCode) ?? MISSING_VALUE}</span>
                     <span className="weather-fc-extra mono">
                       {day.precipProbMax !== null && day.precipProbMax > 0
                         ? `${Math.round(day.precipProbMax)}%`

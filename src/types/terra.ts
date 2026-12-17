@@ -89,8 +89,8 @@ export interface PlaceDetails {
 export interface DailyWeatherDay {
   /** YYYY-MM-DD (location-local date). */
   date: string;
+  /** WMO weather interpretation code. */
   weatherCode: number;
-  condition: string;
   tempMaxC: number;
   tempMinC: number;
   uvIndexMax: number | null;
@@ -213,34 +213,36 @@ export type PlanetaryEventSelection =
   | { kind: 'earthquake'; event: LiveEarthquake }
   | { kind: 'natural'; event: LiveNaturalEvent };
 
+/**
+ * Weather at a point, from Open-Meteo. Every value the provider did not send is null, so the
+ * card can say it is unknown instead of showing a default.
+ */
 export interface SurfaceWeather {
   lat: number;
   lon: number;
   temperatureC: number;
-  apparentTempC: number;
-  humidityPct: number;
-  weatherCode: number;
-  conditionLabel: string;
-  cloudCoverPct: number;
-  pressureHpa: number;
+  apparentTempC: number | null;
+  humidityPct: number | null;
+  /** WMO weather interpretation code. */
+  weatherCode: number | null;
+  cloudCoverPct: number | null;
+  pressureHpa: number | null;
   windSpeedKmh: number;
-  windDirectionDeg: number;
-  windCompass: string;
-  observedTimeUtc: string;
-  // Backward-compatible optional extensions (timezone=auto + 3-day daily outlook)
+  windDirectionDeg: number | null;
+  observedTimeUtc: string | null;
   /** IANA timezone resolved by Open-Meteo, e.g. 'Asia/Tokyo'. */
-  timezone?: string | null;
-  timezoneAbbreviation?: string | null;
-  utcOffsetSeconds?: number | null;
-  isDay?: boolean | null;
+  timezone: string | null;
+  timezoneAbbreviation: string | null;
+  utcOffsetSeconds: number | null;
+  isDay: boolean | null;
   /** Original local date and extremes for today, even if the outlook skips a day. */
-  forecastDateLocal?: string | null;
-  dailyHighC?: number | null;
-  dailyLowC?: number | null;
+  forecastDateLocal: string | null;
+  dailyHighC: number | null;
+  dailyLowC: number | null;
   /** Location-local wall-clock ISO without offset, e.g. '2026-12-14T06:41'. */
-  sunriseLocal?: string | null;
-  sunsetLocal?: string | null;
-  dailyForecast?: DailyWeatherDay[];
+  sunriseLocal: string | null;
+  sunsetLocal: string | null;
+  dailyForecast: DailyWeatherDay[];
 }
 
 /** `GET /api/place-search?q=` 200 body. */

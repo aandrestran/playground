@@ -240,6 +240,11 @@ describe('query canonicalization', () => {
     expect(normalizeUtcIso('2026-12-14T09:45', 32400)).toBe('2026-12-14T00:45:00.000Z');
     expect(normalizeUtcIso('2026-12-14T09:45Z', 32400)).toBe('2026-12-14T09:45:00.000Z');
     expect(normalizeUtcIso('2026-12-14T00:00', -18000)).toBe('2026-12-14T05:00:00.000Z');
+    // A local time without its UTC offset, or no time at all, is unknown rather than now.
+    expect(normalizeUtcIso('2026-12-14T09:45', null)).toBeNull();
+    expect(normalizeUtcIso('2026-12-14T09:45Z', null)).toBe('2026-12-14T09:45:00.000Z');
+    expect(normalizeUtcIso('soon', 0)).toBeNull();
+    expect(normalizeUtcIso(undefined, 0)).toBeNull();
     expect(parseDailyForecast(null)).toEqual([]);
     expect(parseDailyForecast({ time: ['bad-date'], weather_code: [1], temperature_2m_max: [1], temperature_2m_min: [0] })).toEqual([]);
   });
@@ -491,7 +496,7 @@ describe('weatherService upgrades', () => {
     expect(urlOf(fetchMock.mock.calls[0][0])).toBe('/api/weather?lat=35&lon=139');
     expect(res).toMatchObject({ timezone: 'Asia/Tokyo', utcOffsetSeconds: 32400, isDay: false, dailyHighC: 22, sunriseLocal: '2026-12-14T06:41', sunsetLocal: null });
     expect(res?.dailyForecast).toEqual([
-      { date: '2026-12-14', weatherCode: 3, tempMaxC: 22, tempMinC: 15, uvIndexMax: null, precipProbMax: 10, condition: 'Overcast' },
+      { date: '2026-12-14', weatherCode: 3, tempMaxC: 22, tempMinC: 15, uvIndexMax: null, precipProbMax: 10 },
     ]);
   });
 
@@ -518,6 +523,6 @@ describe('weatherService upgrades', () => {
       sunriseLocal: '2026-12-14T07:14',
       sunsetLocal: '2026-12-14T16:29',
     });
-    expect(res?.dailyForecast?.[0].condition).toBe('Light Snow');
+    expect(res?.dailyForecast[0].weatherCode).toBe(71);
   });
 });

@@ -330,6 +330,44 @@ class TestInspector:
         assert loaded >= 1, "expected gallery thumbnail images to load"
 
 
+# -------------------------------------------------------------- place weather
+# Open-Meteo sent only the two values the card cannot do without. /api/weather forwards the rest as null.
+_SPARSE_FORECAST = {"current": {"temperature_2m": 9.4, "wind_speed_10m": 12.2}}
+_SPARSE_ROUTE_BODY = {
+    "lat": 48.9, "lon": 2.4, "temperatureC": 9.4, "windSpeedKmh": 12.2, "dailyForecast": [],
+    **dict.fromkeys((
+        "apparentTempC", "humidityPct", "weatherCode", "cloudCoverPct", "pressureHpa", "windDirectionDeg",
+        "observedTimeUtc", "timezone", "timezoneAbbreviation", "utcOffsetSeconds", "isDay",
+        "forecastDateLocal", "dailyHighC", "dailyLowC", "sunriseLocal", "sunsetLocal",
+    )),
+}
+
+
+class TestPlaceWeather:
+    @pytest.mark.parametrize("path", ["route", "direct"])
+    def test_values_the_provider_left_out_show_as_unknown(self, make_page, path):
+        page = make_page(load=False)
+        weather_route = re.compile(r"/api/weather\?")
+        if path == "route":
+            page.route(weather_route, lambda route: route.fulfill(json=_SPARSE_ROUTE_BODY))
+        else:  # the route is down, so the card asks Open-Meteo itself
+            page.route(weather_route, lambda route: route.fulfill(status=502, json={"error": "upstream"}))
+            page.route(re.compile(r"^https://api\.open-meteo\.com/v1/forecast\?"), lambda route: route.fulfill(
+                json=_SPARSE_FORECAST, headers={"access-control-allow-origin": "*"}))
+        H.open_app(page)
+        H.open_place(page, "Paris")
+        strip = page.locator("#weather-strip")
+        expect(strip.locator("#weather-temp")).to_have_text("9.4°C", timeout=H.NET_TIMEOUT_MS)
+        expect(strip.locator(".weather-cond")).to_have_text("—")
+        expect(strip.locator(".weather-feels")).to_have_text("Feels —")
+        expect(strip.locator(".weather-meta > span")).to_have_text(
+            ["Wind 12 km/h", "·", "Clouds —", "·", "— hPa"])
+        expect(strip.locator(".weather-submeta")).to_have_count(0)
+        expect(strip.get_by_test_id("weather-forecast")).to_have_count(0)
+        strip.scroll_into_view_if_needed()
+        H.shot(page, f"t1_place_weather_unknown_{path}")
+
+
 def _open_lightbox(page):
     H.open_place(page, "Tokyo")
     H.need(page, '[data-testid="place-gallery-thumb"]', timeout=H.NET_TIMEOUT_MS, visible=True)
