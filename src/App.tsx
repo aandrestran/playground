@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JourneyPosition } from '@/data/journeys';
 import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
+import { eventLayer } from '@/engine/selection';
 import { formatViewHash, parseViewHash } from '@/engine/viewState';
 import { fetchSurfaceWeather } from '@/services/weatherService';
 import type {
@@ -513,20 +514,8 @@ export function App() {
   const handleSelectEvent = useCallback((selection: PlanetaryEventSelection) => {
     revealSelection();
     setActivePreset(null);
-    setLayers((prev) => {
-      if (selection.kind === 'earthquake' && !prev.earthquakes) {
-        return { ...prev, earthquakes: true };
-      }
-      if (selection.kind === 'natural') {
-        if (selection.event.category === 'wildfires' && !prev.wildfires) {
-          return { ...prev, wildfires: true };
-        }
-        if (selection.event.category !== 'wildfires' && !prev.naturalEvents) {
-          return { ...prev, naturalEvents: true };
-        }
-      }
-      return prev;
-    });
+    const layer = eventLayer(selection);
+    setLayers((prev) => (prev[layer] ? prev : { ...prev, [layer]: true }));
     engineRef.current?.selectPlanetaryEvent(selection, true);
   }, [revealSelection]);
 

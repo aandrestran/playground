@@ -217,6 +217,37 @@ class TestControlDrawer:
         H.wait_hidden(page, H.DRAWER)
 
 
+# ---------------------------------------------------------- satellite follow
+class TestSatelliteFollow:
+    def test_hiding_satellites_drops_the_followed_satellite(self, page):
+        """Before 584ead4 the ISS stayed selected, and followed, after its layer was hidden."""
+        H.click(page, "#views-menu-btn")
+        H.need(page, "#views-popover", visible=True)
+        page.locator("#preset-iss").click()
+        follow = H.need(page, "#follow-satellite-btn", visible=True)
+        expect(follow).to_have_text("Following Orbit (Stop)")
+
+        # The follow switch flips following and keeps the ISS selected.
+        follow.click()
+        expect(follow).to_have_text("Follow Spacecraft")
+        follow.click()
+        expect(follow).to_have_text("Following Orbit (Stop)")
+
+        _open_drawer(page)
+        page.locator("#tab-layers").click()
+        toggle = H.need(page, "#toggle-satellites", visible=True)
+        assert toggle.is_checked(), "satellites should start visible"
+        toggle.click()
+        try:
+            H.wait_hidden(page, H.INSPECTOR)
+        finally:
+            # The shared page keeps layer switches between tests.
+            if not toggle.is_checked():
+                toggle.click()
+        page.wait_for_timeout(300)
+        assert not H.is_visible(page, H.INSPECTOR), "showing satellites again must not reselect the ISS"
+
+
 # ----------------------------------------------------------------- time pill
 class TestTimePill:
     def test_pill_controls(self, page):

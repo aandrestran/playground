@@ -365,6 +365,11 @@ export class CameraController {
     }
   }
 
+  /** Glides back to the standard chase view of the satellite being followed. */
+  public reframeFollow(): void {
+    if (this.isFollowing) this.setFollowMode(true);
+  }
+
   public flyToOverview(frame: Overview, initial = false): void {
     const { direction, distance, target = new THREE.Vector3() } = frame(this.camera.aspect);
     if (initial) {

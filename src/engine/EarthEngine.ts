@@ -17,6 +17,19 @@ import { MoonSystem } from './MoonSystem';
 import { PlanetaryEventsLayer } from './PlanetaryEventsLayer';
 import { PostProcessingPipeline } from './PostProcessing';
 import { SatelliteSystem } from './SatelliteSystem';
+import {
+  followedSatellite,
+  isMeasuring,
+  NO_SELECTION,
+  reduceSelection,
+  selectedEvent,
+  selectedSatellite,
+  selectionPin,
+  syncSelectionView,
+  type Selection,
+  type SelectionAction,
+  type SelectionView,
+} from './selection';
 import { Starfield } from './Starfield';
 import { SunSystem } from './SunSystem';
 import { textureOptions } from './textureQuality';
@@ -130,15 +143,26 @@ export class EarthEngine {
   private timeScale = 1;
   private cloudOffset = 0;
 
-  private selectedSatelliteId: number | null = null;
-  private followingSatelliteId: number | null = null;
-  private inspectedCoords: Pick<SurfaceInspection, 'lat' | 'lon' | 'matchedLocation' | 'keepClearOfCard'> | null = null;
-  private currentInspection: SurfaceInspection | null = null;
-  private selectedEvent: PlanetaryEventSelection | null = null;
+  private selection: Selection = NO_SELECTION;
+  /** Everything in the scene that shows the selection. Only syncSelectionView calls it. */
+  private readonly selectionView: SelectionView = {
+    setFollowMode: (active) => this.cameraController?.setFollowMode(active),
+    setSelectedSatellite: (noradId) => this.satelliteSystem?.setSelected(noradId),
+    setPin: (pin) => (pin ? this.landmarkLayer?.setPin(pin.lat, pin.lon) : this.landmarkLayer?.clearPin()),
+    setMeasurement: (points) => {
+      if (points.length === 0) {
+        this.measurementLayer?.clear();
+        return;
+      }
+      this.measurementLayer?.setStart(points[0]);
+      if (points.length === 2) this.measurementLayer?.setEnd(points[1]);
+    },
+    setEventLayers: ({ earthquakes, naturalEvents, wildfires }) =>
+      this.planetaryEventsLayer?.setVisibility({ earthquakes, naturalEvents, wildfires }),
+  };
   private earthquakes: LiveEarthquake[] = [];
   private naturalEvents: LiveNaturalEvent[] = [];
   private eventsSyncStatus: LiveFeedStatus = 'syncing';
-  private isMeasuring = false;
   private pendingInitialView: CameraViewState | null = null;
 
   private tleSyncStatus: LiveFeedStatus = 'syncing';
@@ -495,11 +519,7 @@ export class EarthEngine {
       this.layers.displacementScale,
       textures.sampleShapedLandHeight,
     );
-    this.planetaryEventsLayer.setVisibility({
-      earthquakes: this.layers.earthquakes,
-      naturalEvents: this.layers.naturalEvents,
-      wildfires: this.layers.wildfires,
-    });
+    this.selectionView.setEventLayers(this.layers);
     this.earthSpinGroup.add(this.planetaryEventsLayer.group);
 
     // 10. Interactive 3D Great-Circle Measurement Arc
@@ -537,29 +557,6 @@ export class EarthEngine {
     this.cameraController?.flyToOverview((aspect) => ({ direction: worldDir, distance: orbitalDistance(aspect) }), true);
   }
 
-  private reconcileSelectedEvent(): void {
-    if (!this.selectedEvent) return;
-    if (this.selectedEvent.kind === 'earthquake') {
-      const fresh = this.earthquakes.find((q) => q.id === this.selectedEvent!.event.id);
-      if (fresh) {
-        this.selectedEvent = { kind: 'earthquake', event: fresh };
-        this.landmarkLayer?.setPin(fresh.lat, fresh.lon);
-      } else {
-        this.selectedEvent = null;
-        this.landmarkLayer?.clearPin();
-      }
-    } else {
-      const fresh = this.naturalEvents.find((ev) => ev.id === this.selectedEvent!.event.id);
-      if (fresh) {
-        this.selectedEvent = { kind: 'natural', event: fresh };
-        this.landmarkLayer?.setPin(fresh.lat, fresh.lon);
-      } else {
-        this.selectedEvent = null;
-        this.landmarkLayer?.clearPin();
-      }
-    }
-  }
-
   private async syncLivePlanetaryEvents(): Promise<void> {
     const gen = ++this.eventsSyncGen;
     if (this.earthquakes.length === 0 && this.naturalEvents.length === 0) {
@@ -581,7 +578,11 @@ export class EarthEngine {
         }
         if (updated) {
           this.planetaryEventsLayer.setData(this.earthquakes, this.naturalEvents);
-          this.reconcileSelectedEvent();
+          this.dispatch({
+            type: 'eventsRefreshed',
+            earthquakes: this.earthquakes,
+            naturalEvents: this.naturalEvents,
+          });
           this.eventsSyncStatus = 'live';
         } else {
           this.eventsSyncStatus = 'cached';
@@ -900,8 +901,9 @@ export class EarthEngine {
         this.syncSceneUniforms(simDate, astro, shaderTime);
 
         let followPos: THREE.Vector3 | null = null;
-        if (this.followingSatelliteId !== null && this.satelliteSystem && this.layers.satellites) {
-          followPos = this.satelliteSystem.getWorldPosition(this.followingSatelliteId, this.tmpSatWorld);
+        const followed = followedSatellite(this.selection);
+        if (followed !== null && this.satelliteSystem) {
+          followPos = this.satelliteSystem.getWorldPosition(followed, this.tmpSatWorld);
         }
 
         this.cameraController.update(dtSec, followPos);
@@ -959,8 +961,9 @@ export class EarthEngine {
   }
 
   private refreshInspection(simDate: Date, astro: AstronomyState): SurfaceInspection | null {
-    if (!this.inspectedCoords) return null;
-    const { lat, lon, matchedLocation } = this.inspectedCoords;
+    const point = this.selection;
+    if (point.kind !== 'surface') return null;
+    const { lat, lon, matchedLocation } = point;
     const sampled = this.textures?.sampleElevationMeters(lat, lon) ?? { elevationM: 0, isOcean: false };
     const solar = computeSurfaceSolarInfo(simDate, lat, lon, astro.subsolarLon);
     const nearestLocation = findNearestLocation(lat, lon);
@@ -979,10 +982,9 @@ export class EarthEngine {
       daylightPhase: solar.daylightPhase,
       nearestLocation,
       matchedLocation,
-      keepClearOfCard: this.inspectedCoords.keepClearOfCard,
+      keepClearOfCard: point.keepClearOfCard,
       auroraProbPct: sampleOvationProbability(this.ovationGrid, lat, lon),
     };
-    this.currentInspection = inspection;
     return inspection;
   }
 
@@ -1006,15 +1008,15 @@ export class EarthEngine {
       fps: this.currentFps,
       maxTextureSize: this.renderer?.capabilities.maxTextureSize || 4096,
       satellites: this.satelliteSystem?.getTelemetryList() ?? [],
-      selectedSatelliteId: this.selectedSatelliteId,
-      followingSatelliteId: this.followingSatelliteId,
+      selectedSatelliteId: selectedSatellite(this.selection),
+      followingSatelliteId: followedSatellite(this.selection),
       inspection,
-      selectedEvent: this.selectedEvent,
+      selectedEvent: selectedEvent(this.selection),
       earthquakes: this.earthquakes,
       naturalEvents: this.naturalEvents,
       eventsSyncStatus: this.eventsSyncStatus,
       measurement: this.measurementLayer?.getTelemetry() ?? null,
-      isMeasuring: this.isMeasuring,
+      isMeasuring: isMeasuring(this.selection),
       tleSyncStatus: this.tleSyncStatus,
       cloudSyncStatus: this.cloudSyncStatus,
       cloudSourceLabel: this.cloudSourceLabel,
@@ -1175,7 +1177,7 @@ export class EarthEngine {
     const earthHitDist = earthHit ? earthHit.distance : Infinity;
 
     // Measurement mode (Shift+Click shortcut or active Measure tool)
-    if (e.shiftKey || this.isMeasuring) {
+    if (e.shiftKey || isMeasuring(this.selection)) {
       const eventHit = this.pickVisiblePlanetaryEvent(earthHitDist);
       if (eventHit) {
         const label =
@@ -1280,16 +1282,13 @@ export class EarthEngine {
       cleanPatch.liveClouds !== undefined && cleanPatch.liveClouds !== this.layers.liveClouds;
     const auroraModeChanged =
       cleanPatch.liveAurora !== undefined && cleanPatch.liveAurora !== this.layers.liveAurora;
-    const eventsVisChanged =
-      (cleanPatch.earthquakes !== undefined && cleanPatch.earthquakes !== this.layers.earthquakes) ||
-      (cleanPatch.naturalEvents !== undefined &&
-        cleanPatch.naturalEvents !== this.layers.naturalEvents) ||
-      (cleanPatch.wildfires !== undefined && cleanPatch.wildfires !== this.layers.wildfires);
     const reliefChanged =
       (cleanPatch.terrainRelief !== undefined &&
         cleanPatch.terrainRelief !== this.layers.terrainRelief) ||
       (cleanPatch.displacementScale !== undefined &&
         cleanPatch.displacementScale !== this.layers.displacementScale);
+    // The selection owns satellite and event visibility, and drops whatever they hide.
+    this.dispatch({ type: 'setLayers', layers: cleanPatch });
     this.layers = { ...this.layers, ...cleanPatch };
     if (cleanPatch.countryBorders !== undefined || reliefChanged) this.syncCountryBorders();
     if (cloudModeChanged) {
@@ -1300,37 +1299,6 @@ export class EarthEngine {
     }
     if (auroraModeChanged && this.layers.liveAurora && !this.ovationGrid && this.auroraSyncStatus !== 'syncing') {
       void this.syncLiveSpaceWeather();
-    }
-    if (
-      cleanPatch.satellites === false &&
-      (this.followingSatelliteId !== null || this.selectedSatelliteId !== null)
-    ) {
-      this.followingSatelliteId = null;
-      this.selectedSatelliteId = null;
-      this.cameraController?.setFollowMode(false);
-      this.satelliteSystem?.setSelected(null);
-    }
-    if (eventsVisChanged) {
-      this.planetaryEventsLayer?.setVisibility({
-        earthquakes: this.layers.earthquakes,
-        naturalEvents: this.layers.naturalEvents,
-        wildfires: this.layers.wildfires,
-      });
-      if (this.selectedEvent) {
-        const hiddenQuake = this.selectedEvent.kind === 'earthquake' && !this.layers.earthquakes;
-        const hiddenFire =
-          this.selectedEvent.kind === 'natural' &&
-          this.selectedEvent.event.category === 'wildfires' &&
-          !this.layers.wildfires;
-        const hiddenNatural =
-          this.selectedEvent.kind === 'natural' &&
-          this.selectedEvent.event.category !== 'wildfires' &&
-          !this.layers.naturalEvents;
-        if (hiddenQuake || hiddenFire || hiddenNatural) {
-          this.selectedEvent = null;
-          this.landmarkLayer?.clearPin();
-        }
-      }
     }
     if (reliefChanged) {
       this.landmarkLayer?.syncTerrainRelief(
@@ -1387,119 +1355,46 @@ export class EarthEngine {
     this.emitTelemetryNow();
   }
 
+  /** The one place the selection changes. The rules live in selection.ts. */
+  private dispatch(action: SelectionAction): void {
+    const prev = { selection: this.selection, layers: this.layers };
+    const next = reduceSelection(prev, action);
+    this.selection = next.selection;
+    this.layers = next.layers;
+    syncSelectionView(prev, next, this.selectionView);
+  }
+
   public inspectSurfacePoint(lat: number, lon: number, matchedLocation?: GeoLocation): void {
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
-    const safeLat = THREE.MathUtils.clamp(lat, -90, 90);
-    const safeLon = ((((lon + 180) % 360) + 360) % 360) - 180;
-
-    this.followingSatelliteId = null;
-    this.cameraController?.setFollowMode(false);
-    this.selectedSatelliteId = null;
-    this.selectedEvent = null;
-    this.isMeasuring = false;
-    this.measurementLayer?.clear();
-    this.satelliteSystem?.setSelected(null);
-
-    // A tap beside a framed place keeps the frame, so the new point stays under the finger.
-    const keepClearOfCard = Boolean(matchedLocation) || (this.inspectedCoords?.keepClearOfCard ?? false);
-    this.inspectedCoords = { lat: safeLat, lon: safeLon, matchedLocation, keepClearOfCard };
-    this.landmarkLayer?.setPin(safeLat, safeLon);
+    this.dispatch({ type: 'inspect', lat, lon, matchedLocation });
     this.emitTelemetryNow();
   }
 
   public selectPlanetaryEvent(selection: PlanetaryEventSelection, flyTo = true): void {
-    this.followingSatelliteId = null;
-    this.cameraController?.setFollowMode(false);
-    this.selectedSatelliteId = null;
-    this.inspectedCoords = null;
-    this.currentInspection = null;
-    this.isMeasuring = false;
-    this.measurementLayer?.clear();
-    this.satelliteSystem?.setSelected(null);
-
-    // Ensure the event's corresponding 3D layer is visible when selected from the drawer
-    if (selection.kind === 'earthquake' && !this.layers.earthquakes) {
-      this.layers.earthquakes = true;
-    } else if (selection.kind === 'natural') {
-      if (selection.event.category === 'wildfires' && !this.layers.wildfires) {
-        this.layers.wildfires = true;
-      } else if (selection.event.category !== 'wildfires' && !this.layers.naturalEvents) {
-        this.layers.naturalEvents = true;
-      }
-    }
-    this.planetaryEventsLayer?.setVisibility({
-      earthquakes: this.layers.earthquakes,
-      naturalEvents: this.layers.naturalEvents,
-      wildfires: this.layers.wildfires,
-    });
-
-    this.selectedEvent = selection;
-    const { lat, lon } = selection.event;
-    this.landmarkLayer?.setPin(lat, lon);
+    this.dispatch({ type: 'selectEvent', event: selection });
     if (flyTo) {
-      const dir = this.latLonToWorldDirection(lat, lon);
+      const dir = this.latLonToWorldDirection(selection.event.lat, selection.event.lon);
       this.cameraController?.flyToDirection(dir, 1.78);
     }
     this.emitTelemetryNow();
   }
 
   public startMeasurement(startEndpoint?: MeasurementEndpoint): void {
-    this.followingSatelliteId = null;
-    this.cameraController?.setFollowMode(false);
-    this.selectedSatelliteId = null;
-    this.selectedEvent = null;
-    this.inspectedCoords = null;
-    this.currentInspection = null;
-    this.satelliteSystem?.setSelected(null);
-    this.landmarkLayer?.clearPin();
-
-    this.isMeasuring = true;
-    if (startEndpoint) {
-      this.measurementLayer?.setStart(startEndpoint);
-    } else {
-      this.measurementLayer?.clear();
-    }
+    this.dispatch({ type: 'startMeasurement', start: startEndpoint });
     this.emitTelemetryNow();
   }
 
   public dropMeasurementPoint(endpoint: MeasurementEndpoint): void {
-    const current = this.measurementLayer?.getTelemetry();
-    this.followingSatelliteId = null;
-    this.cameraController?.setFollowMode(false);
-    this.selectedSatelliteId = null;
-    this.selectedEvent = null;
-    this.inspectedCoords = null;
-    this.currentInspection = null;
-    this.satelliteSystem?.setSelected(null);
-    this.landmarkLayer?.clearPin();
-
-    if (!current || current.end !== null) {
-      this.measurementLayer?.setStart(endpoint);
-      this.isMeasuring = true;
-    } else {
-      this.measurementLayer?.setEnd(endpoint);
-      this.isMeasuring = false;
-    }
+    this.dispatch({ type: 'dropMeasurementPoint', endpoint });
     this.emitTelemetryNow();
   }
 
   public clearMeasurement(): void {
-    this.isMeasuring = false;
-    this.measurementLayer?.clear();
+    this.dispatch({ type: 'clearMeasurement' });
     this.emitTelemetryNow();
   }
 
   public clearSelection(): void {
-    this.inspectedCoords = null;
-    this.currentInspection = null;
-    this.selectedEvent = null;
-    this.selectedSatelliteId = null;
-    this.followingSatelliteId = null;
-    this.isMeasuring = false;
-    this.cameraController?.setFollowMode(false);
-    this.satelliteSystem?.setSelected(null);
-    this.landmarkLayer?.clearPin();
-    this.measurementLayer?.clear();
+    this.dispatch({ type: 'clear' });
     this.emitTelemetryNow();
   }
 
@@ -1516,37 +1411,21 @@ export class EarthEngine {
   }
 
   public zoomCloserToInspection(): void {
-    const coords = this.inspectedCoords ?? (this.selectedEvent ? this.selectedEvent.event : null);
-    if (!coords) return;
-    if (this.inspectedCoords && !this.inspectedCoords.keepClearOfCard) {
-      this.inspectedCoords.keepClearOfCard = true;
-      this.emitTelemetryNow();
-    }
-    const dir = this.latLonToWorldDirection(coords.lat, coords.lon);
+    const target = selectionPin(this.selection);
+    if (!target) return;
+    this.dispatch({ type: 'zoomCloser' });
+    this.emitTelemetryNow();
+    const dir = this.latLonToWorldDirection(target.lat, target.lon);
     this.cameraController?.flyToDirection(dir, 1.32, new THREE.Vector3(0, 0, 0), 1.0);
   }
 
   public selectSatellite(noradId: number, follow = false): void {
-    this.inspectedCoords = null;
-    this.currentInspection = null;
-    this.selectedEvent = null;
-    this.isMeasuring = false;
-    this.measurementLayer?.clear();
-    this.landmarkLayer?.clearPin();
-
-    if (!this.layers.satellites) {
-      this.layers.satellites = true;
-    }
-
-    this.selectedSatelliteId = noradId;
-    this.satelliteSystem?.setSelected(noradId);
-
-    if (follow) {
-      this.followingSatelliteId = noradId;
-      this.cameraController?.setFollowMode(true);
-    } else {
-      this.followingSatelliteId = null;
-      this.cameraController?.setFollowMode(false);
+    const alreadyFollowing = followedSatellite(this.selection) === noradId;
+    this.dispatch({ type: 'selectSatellite', noradId, follow });
+    if (follow && alreadyFollowing) {
+      // Asking again to follow the satellite being followed restores the standard chase view.
+      this.cameraController?.reframeFollow();
+    } else if (!follow) {
       const pos = this.satelliteSystem?.getWorldPosition(noradId, this.tmpSatWorld);
       if (pos) {
         const dir = pos.clone().normalize();
@@ -1554,18 +1433,11 @@ export class EarthEngine {
         this.cameraController?.flyToDirection(dir, dist, new THREE.Vector3(0, 0, 0), 1.25);
       }
     }
-
     this.emitTelemetryNow();
   }
 
   public toggleFollowSatellite(noradId: number): void {
-    if (this.followingSatelliteId === noradId) {
-      this.followingSatelliteId = null;
-      this.cameraController?.setFollowMode(false);
-    } else {
-      this.selectSatellite(noradId, true);
-      return;
-    }
+    this.dispatch({ type: 'toggleFollow', noradId });
     this.emitTelemetryNow();
   }
 
@@ -1587,9 +1459,7 @@ export class EarthEngine {
 
   private flyToView(view: CameraViewState, initial: boolean): void {
     if (!this.cameraController) return;
-    if (this.inspectedCoords) this.inspectedCoords.keepClearOfCard = false;
-    this.followingSatelliteId = null;
-    this.cameraController.setFollowMode(false);
+    this.dispatch({ type: 'cameraFlight' });
     const { direction, distance, target } = resolveViewState(
       view, this.earthSpinGroup.getWorldQuaternion(new THREE.Quaternion()),
     );
@@ -1624,14 +1494,13 @@ export class EarthEngine {
   }
 
   public applyCameraPreset(preset: CameraPresetId): void {
-    if (this.inspectedCoords) this.inspectedCoords.keepClearOfCard = false;
     const astro = computeAstronomyState(new Date(this.simulationDateMs));
     this.applyAstronomyFrame(astro);
+    // Every preset but the ISS flies somewhere the selection did not choose.
+    if (preset !== 'iss') this.dispatch({ type: 'cameraFlight' });
 
     switch (preset) {
       case 'orbital': {
-        this.followingSatelliteId = null;
-        this.cameraController?.setFollowMode(false);
         const dir = this.latLonToWorldDirection(
           THREE.MathUtils.clamp(astro.subsolarLat * 0.55 + 16, -32, 36),
           astro.subsolarLon + 42,
@@ -1640,8 +1509,6 @@ export class EarthEngine {
         break;
       }
       case 'terminator': {
-        this.followingSatelliteId = null;
-        this.cameraController?.setFollowMode(false);
         // Compute exact declination-aware dusk sunset hour angle: cos(H) = -tan(lat)*tan(dec)
         const targetLat = 22;
         const cosH = THREE.MathUtils.clamp(
@@ -1660,8 +1527,6 @@ export class EarthEngine {
         break;
       }
       case 'aurora': {
-        this.followingSatelliteId = null;
-        this.cameraController?.setFollowMode(false);
         this.layers.auroras = true;
         // Frame the active night-side northern NOAA OVATION hotspot when live data is ready
         let targetLat = 66;
@@ -1682,8 +1547,6 @@ export class EarthEngine {
         break;
       }
       case 'himalayas': {
-        this.followingSatelliteId = null;
-        this.cameraController?.setFollowMode(false);
         // Dramatic low-angle oblique view over Mount Everest & Tibetan Plateau
         if (!this.layers.terrainRelief) this.layers.terrainRelief = true;
         this.layers.displacementScale = Math.max(this.layers.displacementScale, 0.028);
@@ -1705,8 +1568,6 @@ export class EarthEngine {
         break;
       }
       case 'earth-moon': {
-        this.followingSatelliteId = null;
-        this.cameraController?.setFollowMode(false);
         this.layers.moon = true;
         this.layers.trueMoonScale = false;
         // Position camera behind Earth looking past its limb toward the Moon so both sit clearly in frame
@@ -1721,10 +1582,6 @@ export class EarthEngine {
     }
 
     this.emitTelemetryNow();
-  }
-
-  public getCurrentInspection(): SurfaceInspection | null {
-    return this.currentInspection;
   }
 
   private disposeTextures(textures: PlanetaryTextures): void {
