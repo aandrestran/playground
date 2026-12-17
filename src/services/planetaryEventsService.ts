@@ -28,15 +28,15 @@ export function classifyMagnitudeTier(mag: number): MagnitudeTier {
  * neither feed could be read.
  */
 export async function fetchLivePlanetaryEvents(): Promise<PlanetaryEventFeeds | null> {
-  const route = readPlanetaryEventsResponse(await fetchJson(SAME_ORIGIN_EVENTS_URL, REQUEST_TIMEOUT_MS));
+  const route = readPlanetaryEventsResponse(await fetchJson(SAME_ORIGIN_EVENTS_URL, { timeoutMs: REQUEST_TIMEOUT_MS }));
   const routeQuakes = route?.earthquakes ?? null;
   const routeEvents = route?.naturalEvents ?? null;
   if (routeQuakes !== null && routeEvents !== null) return { earthquakes: routeQuakes, naturalEvents: routeEvents };
 
   const [usgsRaw, stormsRaw, wildfiresRaw] = await Promise.all([
-    routeQuakes === null ? fetchJson(USGS_QUAKES_URL, REQUEST_TIMEOUT_MS) : null,
-    routeEvents === null ? fetchJson(EONET_STORMS_URL, REQUEST_TIMEOUT_MS) : null,
-    routeEvents === null ? fetchJson(EONET_WILDFIRES_URL, REQUEST_TIMEOUT_MS) : null,
+    routeQuakes === null ? fetchJson(USGS_QUAKES_URL, { timeoutMs: REQUEST_TIMEOUT_MS }) : null,
+    routeEvents === null ? fetchJson(EONET_STORMS_URL, { timeoutMs: REQUEST_TIMEOUT_MS }) : null,
+    routeEvents === null ? fetchJson(EONET_WILDFIRES_URL, { timeoutMs: REQUEST_TIMEOUT_MS }) : null,
   ]);
   const earthquakes = routeQuakes ?? parseUsgsQuakes(usgsRaw);
   const naturalEvents = routeEvents ?? mergeNaturalEventLists(parseEonetEvents(stormsRaw), parseEonetEvents(wildfiresRaw));

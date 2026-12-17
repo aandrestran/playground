@@ -1,4 +1,5 @@
 import { metric } from '@vercel/functions';
+import { fetchJson } from './_lib/http.js';
 import { CURRENT_FIELDS, DAILY_FIELDS, parseOpenMeteoForecast } from './_lib/weatherCore.js';
 
 const OPEN_METEO_BASE = 'https://api.open-meteo.com/v1/forecast';
@@ -47,45 +48,17 @@ export async function GET(request: Request): Promise<Response> {
     `&daily=${DAILY_FIELDS}&forecast_days=3` +
     '&wind_speed_unit=kmh&timezone=auto';
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
-
-  try {
-    const res = await fetch(upstream, { signal: controller.signal });
-    if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
-      metric('weather.fetch', 1, { outcome: 'error' });
-      metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'error' });
-      return Response.json(
-        { error: `Open-Meteo returned HTTP ${res.status}` },
-        { status: 502, headers: { 'Cache-Control': 'no-store' } },
-      );
-    }
-
-    const weather = parseOpenMeteoForecast(await res.json(), lat, lon);
-    if (!weather) {
-      metric('weather.fetch', 1, { outcome: 'error' });
-      metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'error' });
-      return Response.json(
-        { error: 'Unexpected Open-Meteo response payload' },
-        { status: 502, headers: { 'Cache-Control': 'no-store' } },
-      );
-    }
-
-    metric('weather.fetch', 1, { outcome: 'success' });
-    metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'success' });
-
-    return Response.json(weather, {
-      headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' },
-    });
-  } catch {
-    metric('weather.fetch', 1, { outcome: 'error' });
-    metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome: 'error' });
+  const weather = parseOpenMeteoForecast(await fetchJson(upstream, { timeoutMs: UPSTREAM_TIMEOUT_MS }), lat, lon);
+  const outcome = weather ? 'success' : 'error';
+  metric('weather.fetch', 1, { outcome });
+  metric('weather.duration_ms', Math.round(performance.now() - startedAt), { outcome });
+  if (!weather) {
     return Response.json(
       { error: 'Open-Meteo weather upstream unavailable' },
       { status: 502, headers: { 'Cache-Control': 'no-store' } },
     );
-  } finally {
-    clearTimeout(timer);
   }
+  return Response.json(weather, {
+    headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' },
+  });
 }

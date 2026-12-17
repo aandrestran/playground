@@ -1,4 +1,5 @@
 import { metric } from '@vercel/functions';
+import { nowIso } from './_lib/clock.js';
 import { fetchJson } from './_lib/http.js';
 import {
   NOAA_KP_URL,
@@ -21,13 +22,13 @@ let inFlightSpaceWeather: Promise<SpaceWeatherFetchResult> | null = null;
 function fetchSpaceWeatherBundle(): Promise<SpaceWeatherFetchResult> {
   if (!inFlightSpaceWeather) {
     inFlightSpaceWeather = Promise.all([
-      fetchJson(NOAA_OVATION_URL, UPSTREAM_TIMEOUT_MS),
-      fetchJson(NOAA_KP_URL, UPSTREAM_TIMEOUT_MS),
+      fetchJson(NOAA_OVATION_URL, { timeoutMs: UPSTREAM_TIMEOUT_MS }),
+      fetchJson(NOAA_KP_URL, { timeoutMs: UPSTREAM_TIMEOUT_MS }),
     ])
       .then(([ovationRaw, kpRaw]) => ({
         ovation: compactOvation(ovationRaw),
         kp: latestKpRows(kpRaw),
-        fetchedAtIso: new Date().toISOString(),
+        fetchedAtIso: nowIso(),
       }))
       .finally(() => {
         inFlightSpaceWeather = null;

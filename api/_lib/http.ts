@@ -16,16 +16,32 @@ export function sanitizeHttpsUrl(raw: unknown): string | undefined {
   }
 }
 
+export interface FetchJsonOptions {
+  /** Give up after this long. */
+  timeoutMs: number;
+  /** The caller's own cancel, such as a newer search replacing this one. */
+  signal?: AbortSignal;
+  headers?: Record<string, string>;
+  /** Read a 404's body as an answer, for an API where "no such page" is a normal reply. */
+  acceptNotFound?: boolean;
+}
+
 /**
- * GETs a JSON body: null when the request fails, times out, gets a non-2xx answer or the body is not
- * JSON, so a caller cannot read a failed call as an empty answer.
+ * GETs a JSON body, and the one place api/ and src/ call fetch (src/__tests__/sourceRules.test.ts
+ * checks). Resolves null, never throws, when the request fails, times out or is cancelled, gets a
+ * non-2xx answer (a 404 too, unless `acceptNotFound`) or the body is not JSON, so a caller cannot
+ * read a failed call as an empty answer.
  */
-export async function fetchJson(url: string, timeoutMs: number): Promise<unknown> {
+export async function fetchJson(url: string, options: FetchJsonOptions): Promise<unknown> {
+  const { timeoutMs, signal, headers, acceptNotFound = false } = options;
+  if (signal?.aborted) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const stop = () => controller.abort();
+  signal?.addEventListener('abort', stop, { once: true });
   try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) {
+    const res = await fetch(url, { signal: controller.signal, headers });
+    if (!res.ok && !(acceptNotFound && res.status === 404)) {
       await res.body?.cancel().catch(() => {});
       return null;
     }
@@ -34,5 +50,6 @@ export async function fetchJson(url: string, timeoutMs: number): Promise<unknown
     return null;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
 }

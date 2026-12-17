@@ -374,6 +374,14 @@ describe('placeSearchService', () => {
     expect(await searchPlaces('t')).toBeNull();
   });
 
+  it('keeps the route\'s fetch time, and leaves it unknown when the route sends none', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json(apiBody));
+    expect((await searchPlaces('tokyo'))?.fetchedAtIso).toBe('2026-12-14T00:00:00.000Z');
+    clearPlaceSearchCache();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({ query: apiBody.query, results: apiBody.results }));
+    expect((await searchPlaces('tokyo'))?.fetchedAtIso).toBeNull();
+  });
+
   it('falls back to direct Open-Meteo + MediaWiki (origin=*, Api-User-Agent) when /api is unavailable', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = urlOf(input);
@@ -441,6 +449,14 @@ describe('placeDetailsService', () => {
     await fetchPlaceDetails({ title: 'Tokyo', lat: 35.68, lon: 139.65, cc: 'JP' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(await fetchPlaceDetails({})).toBeNull();
+  });
+
+  it('keeps the route\'s fetch time, and leaves it unknown when the route sends none', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({ details: null, fetchedAtIso: '2026-12-14T00:00:00.000Z' }));
+    expect(await fetchPlaceDetails({ lat: -30, lon: -140 })).toEqual({ details: null, fetchedAtIso: '2026-12-14T00:00:00.000Z' });
+    clearPlaceDetailsCache();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({ details: null }));
+    expect(await fetchPlaceDetails({ lat: -30, lon: -140 })).toEqual({ details: null, fetchedAtIso: null });
   });
 
   it('passes through details:null (nothing notable) and falls back to direct Wikipedia when /api fails', async () => {

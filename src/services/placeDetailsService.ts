@@ -17,6 +17,7 @@ import {
   type PlaceDetailsParams,
 } from '../../api/_lib/placeCore.js';
 import { sanitizeHttpsUrl } from '../../api/_lib/http.js';
+import { normalizeUtcIso } from '../../api/_lib/json.js';
 import { LruCache } from './lruCache';
 
 /** Re-exported strict URL guards for UI consumers (https + host allowlist + Wikimedia standard widths). */
@@ -174,7 +175,7 @@ function readDetailsResponse(raw: unknown): PlaceDetailsResponse | null {
   if (r.details !== null && !details) return null;
   const response: PlaceDetailsResponse = {
     details,
-    fetchedAtIso: typeof r.fetchedAtIso === 'string' ? r.fetchedAtIso : new Date().toISOString(),
+    fetchedAtIso: normalizeUtcIso(r.fetchedAtIso, 0),
   };
   if (r.partial === true) response.partial = true;
   return response;

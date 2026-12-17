@@ -1,4 +1,5 @@
 import { metric } from '@vercel/functions';
+import { nowIso } from './_lib/clock.js';
 import { fetchJson } from './_lib/http.js';
 import {
   EONET_STORMS_URL,
@@ -21,14 +22,14 @@ let inFlightEvents: Promise<PlanetaryEventsFetchResult> | null = null;
 function fetchEventsBundle(): Promise<PlanetaryEventsFetchResult> {
   if (!inFlightEvents) {
     inFlightEvents = Promise.all([
-      fetchJson(USGS_QUAKES_URL, UPSTREAM_TIMEOUT_MS),
-      fetchJson(EONET_STORMS_URL, UPSTREAM_TIMEOUT_MS),
-      fetchJson(EONET_WILDFIRES_URL, UPSTREAM_TIMEOUT_MS),
+      fetchJson(USGS_QUAKES_URL, { timeoutMs: UPSTREAM_TIMEOUT_MS }),
+      fetchJson(EONET_STORMS_URL, { timeoutMs: UPSTREAM_TIMEOUT_MS }),
+      fetchJson(EONET_WILDFIRES_URL, { timeoutMs: UPSTREAM_TIMEOUT_MS }),
     ])
       .then(([usgsRaw, stormsRaw, wildfiresRaw]) => ({
         earthquakes: parseUsgsQuakes(usgsRaw),
         naturalEvents: mergeNaturalEventLists(parseEonetEvents(stormsRaw), parseEonetEvents(wildfiresRaw)),
-        fetchedAtIso: new Date().toISOString(),
+        fetchedAtIso: nowIso(),
       }))
       .finally(() => {
         inFlightEvents = null;

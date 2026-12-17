@@ -8,7 +8,6 @@ export interface LiveCloudAsset {
   texture: THREE.Texture;
   resolutionLabel: string;
   sourceLabel: string;
-  fetchedAtIso: string;
 }
 
 function loadCrossOriginImage(url: string, timeoutMs: number): Promise<HTMLImageElement> {
@@ -99,7 +98,6 @@ export async function fetchLiveSatelliteClouds(
       texture,
       resolutionLabel,
       sourceLabel: `EUMETSAT ${resolutionLabel} (3h)`,
-      fetchedAtIso: new Date().toISOString(),
     };
   } catch {
     return null;

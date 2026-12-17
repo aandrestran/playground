@@ -251,14 +251,16 @@ export interface SurfaceWeather {
 export interface PlaceSearchResponse {
   query: string;
   results: GeoLocation[];
-  fetchedAtIso: string;
+  /** When the route put this answer together. Null when a response came without one. */
+  fetchedAtIso: string | null;
   partial?: boolean;
 }
 
 /** `GET /api/place-details?...` 200 body. `details: null` = nothing notable nearby. */
 export interface PlaceDetailsResponse {
   details: PlaceDetails | null;
-  fetchedAtIso: string;
+  /** When the route put this answer together. Null when a response came without one. */
+  fetchedAtIso: string | null;
   partial?: boolean;
 }
 

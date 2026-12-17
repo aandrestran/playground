@@ -7,7 +7,7 @@ import {
   normalizeSearchQuery,
   sanitizeImageUrl,
 } from '../../api/_lib/placeCore.js';
-import { jsonNumber, optionalString, record } from '../../api/_lib/json.js';
+import { jsonNumber, normalizeUtcIso, optionalString, record } from '../../api/_lib/json.js';
 import { LruCache } from './lruCache';
 
 export { normalizeSearchQuery };
@@ -119,7 +119,7 @@ function readSearchResponse(raw: unknown, query: string): PlaceSearchResponse | 
   const response: PlaceSearchResponse = {
     query,
     results,
-    fetchedAtIso: typeof r.fetchedAtIso === 'string' ? r.fetchedAtIso : new Date().toISOString(),
+    fetchedAtIso: normalizeUtcIso(r.fetchedAtIso, 0),
   };
   if (r.partial === true) response.partial = true;
   return response;

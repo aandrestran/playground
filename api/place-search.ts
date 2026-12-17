@@ -44,11 +44,11 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
-    const fetchJson = createJsonFetcher({
+    const getJson = createJsonFetcher({
       timeoutMs: UPSTREAM_TIMEOUT_MS,
       headers: { 'User-Agent': TERRA_USER_AGENT, 'Api-User-Agent': TERRA_USER_AGENT, Accept: 'application/json' },
     });
-    const { response, failed } = await aggregatePlaceSearch(query, fetchJson);
+    const { response, failed } = await aggregatePlaceSearch(query, getJson);
     if (failed) {
       recordSearchMetrics('error', startedAt);
       return Response.json(

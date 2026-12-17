@@ -35,11 +35,64 @@ function topLevelFunctions(sf: ts.SourceFile): Array<[string, string]> {
   });
 }
 
+/** The one module that calls fetch. */
+const FETCH_MODULE = 'api/_lib/http.ts';
+/** The one module in api/ and src/services/ that reads the wall clock. */
+const CLOCK_MODULE = 'api/_lib/clock.ts';
+/** Objects whose `fetch` is the global one. */
+const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self']);
+
+/** Whether this `fetch` identifier means the global function, rather than a key, a member name or a type. */
+function isGlobalFetch(id: ts.Identifier): boolean {
+  const parent = id.parent;
+  if (ts.isPropertyAccessExpression(parent) && parent.name === id) {
+    return ts.isIdentifier(parent.expression) && GLOBAL_OBJECTS.has(parent.expression.text);
+  }
+  const isMemberName =
+    (ts.isPropertyAssignment(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isMethodSignature(parent)) &&
+    parent.name === id;
+  return !isMemberName && !ts.isTypeQueryNode(parent);
+}
+
+/** Where a file uses the global fetch: calls it, passes it on or reads it off `globalThis`. */
+function fetchUses(sf: ts.SourceFile): string[] {
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && node.text === 'fetch' && isGlobalFetch(node)) found.push(where(sf, node));
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+/** Where a file reads the wall clock: `new Date()` with no argument, `Date.now` or `Date()`. */
+function clockReads(sf: ts.SourceFile): string[] {
+  const found: string[] = [];
+  const isDate = (node: ts.Node) => ts.isIdentifier(node) && node.text === 'Date';
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isNewExpression(node) && isDate(node.expression) && !node.arguments?.length) ||
+      (ts.isPropertyAccessExpression(node) && isDate(node.expression) && node.name.text === 'now') ||
+      (ts.isCallExpression(node) && isDate(node.expression))
+    ) {
+      found.push(where(sf, node));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
 /** Vercel finds each route's handler by this name, so every route defines it. */
 const ROUTE_HANDLERS = new Set(['GET']);
 
 describe('source rules', () => {
   const files = sourceFiles().map(parse);
+  const byName = new Map(files.map((sf) => [sf.fileName, sf]));
 
   it('reads every source file', () => {
     expect(files.length).toBeGreaterThan(50);
@@ -56,6 +109,25 @@ describe('source rules', () => {
     expect(
       duplicates,
       'Import the existing function, or rename this one for what it does if it does something else',
+    ).toEqual([]);
+  });
+
+  it('calls fetch only from api/_lib/http.ts, so every request has a timeout and a failure reads as null', () => {
+    const home = byName.get(FETCH_MODULE);
+    expect(home && fetchUses(home).length, `${FETCH_MODULE} should call fetch`).toBeGreaterThan(0);
+    const uses = files.filter((sf) => sf.fileName !== FETCH_MODULE).flatMap(fetchUses);
+    expect(uses, `Call fetchJson from ${FETCH_MODULE} instead of fetch`).toEqual([]);
+  });
+
+  it('reads the clock in api/ and src/services/ only through api/_lib/clock.ts', () => {
+    const home = byName.get(CLOCK_MODULE);
+    expect(home && clockReads(home).length, `${CLOCK_MODULE} should read the clock`).toBeGreaterThan(0);
+    const reads = files
+      .filter((sf) => /^(api|src\/services)\//.test(sf.fileName) && sf.fileName !== CLOCK_MODULE)
+      .flatMap(clockReads);
+    expect(
+      reads,
+      `A time the provider left out is null, not now. To stamp when this code fetched or built something, use nowIso() or nowMs() from ${CLOCK_MODULE}`,
     ).toEqual([]);
   });
 });

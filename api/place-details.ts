@@ -58,11 +58,11 @@ export async function GET(request: Request): Promise<Response> {
 
   const mode: DetailsMode = params.title !== undefined ? 'title' : 'reverse';
   try {
-    const fetchJson = createJsonFetcher({
+    const getJson = createJsonFetcher({
       timeoutMs: UPSTREAM_TIMEOUT_MS,
       headers: { 'User-Agent': TERRA_USER_AGENT, 'Api-User-Agent': TERRA_USER_AGENT, Accept: 'application/json' },
     });
-    const { response, failed } = await aggregatePlaceDetails(params, fetchJson);
+    const { response, failed } = await aggregatePlaceDetails(params, getJson);
     if (failed) {
       recordDetailsMetrics('error', mode, startedAt);
       return Response.json(

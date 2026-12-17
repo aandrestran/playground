@@ -258,14 +258,14 @@ export function createOvationDataTexture(rgba: Uint8Array): THREE.DataTexture {
  * read by the same rules. Null when neither could be read.
  */
 export async function fetchLiveSpaceWeather(): Promise<LiveSpaceWeatherData | null> {
-  const route = record(await fetchJson(SAME_ORIGIN_API_URL, REQUEST_TIMEOUT_MS));
+  const route = record(await fetchJson(SAME_ORIGIN_API_URL, { timeoutMs: REQUEST_TIMEOUT_MS }));
   const routeOvation = parseOvationToGrid(route?.ovation);
   const routeKp = parseLatestKp(route?.kp);
   if (routeOvation && routeKp) return { ovation: routeOvation, kp: routeKp };
 
   const [ovationRaw, kpRaw] = await Promise.all([
-    routeOvation ? null : fetchJson(NOAA_OVATION_URL, REQUEST_TIMEOUT_MS),
-    routeKp ? null : fetchJson(NOAA_KP_URL, REQUEST_TIMEOUT_MS),
+    routeOvation ? null : fetchJson(NOAA_OVATION_URL, { timeoutMs: REQUEST_TIMEOUT_MS }),
+    routeKp ? null : fetchJson(NOAA_KP_URL, { timeoutMs: REQUEST_TIMEOUT_MS }),
   ]);
   const ovation = routeOvation ?? parseOvationToGrid(ovationRaw);
   const kp = routeKp ?? parseLatestKp(kpRaw);
