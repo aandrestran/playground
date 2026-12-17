@@ -1,0 +1,194 @@
+.place-header-actions,
+.journey-actions,
+.journey-heading,
+.saved-places li,
+.explore-journey {
+  display: flex;
+  align-items: center;
+}
+
+.place-header-actions {
+  flex: none;
+  margin: -6px -6px 0 0;
+  gap: 2px;
+}
+
+.bookmark-btn,
+.place-header-actions .inspector-close {
+  flex: none;
+  width: var(--hud-control-h);
+  height: var(--hud-control-h);
+  margin: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+}
+
+/* Touch screens keep :hover on a tapped element until the next tap, so hover
+   styles apply only where a pointer can hover. */
+@media (hover: hover) {
+  .bookmark-btn:hover,
+  .explore-journey:hover,
+  .saved-places li:hover,
+  .journey-actions button:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+}
+
+/* After the hover rule, so a saved place stays gold under the pointer. */
+.bookmark-btn[aria-pressed="true"],
+.bookmark-btn.is-saved {
+  color: var(--accent-solar);
+}
+
+.explore-journeys {
+  display: grid;
+  gap: 6px;
+}
+
+.explore-journey {
+  gap: 11px;
+  padding: 11px;
+  text-align: left;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-secondary);
+}
+
+.explore-journey svg {
+  flex: none;
+}
+
+#journey-pacific svg:first-child {
+  color: var(--accent-solar);
+}
+
+#journey-latitude svg:first-child {
+  color: var(--accent-emerald);
+}
+
+#journey-spaceports svg:first-child {
+  color: var(--accent-orbital);
+}
+
+.explore-place-label {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.explore-place-label strong,
+.journey-heading strong {
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.explore-place-label span,
+.explore-empty,
+.journey-heading span {
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+}
+
+.explore-empty,
+.saved-places,
+.journey-guide p {
+  margin: 0;
+  padding: 0;
+  line-height: 1.5;
+}
+
+.saved-places li {
+  border-top: 1px solid var(--border-subtle);
+  gap: 6px;
+  padding-left: 4px;
+}
+
+.saved-places .explore-place-label {
+  padding: 9px 0;
+}
+
+.journey-guide {
+  padding: 10px 11px;
+  color: var(--text-primary);
+  background: rgba(56, 189, 248, 0.07);
+  border: 1px solid rgba(56, 189, 248, 0.2);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: 7px;
+}
+
+.journey-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.journey-heading span {
+  color: var(--accent-orbital);
+}
+
+.journey-guide p,
+.journey-actions button {
+  font-size: 0.74rem;
+}
+
+.journey-actions {
+  gap: 3px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.journey-actions button {
+  min-height: var(--hud-control-h);
+  padding: 0 9px;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+}
+
+.journey-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.journey-end {
+  margin-right: auto;
+  margin-left: -6px;
+}
+
+.journey-actions button:last-child {
+  background: var(--accent-orbital-soft);
+  color: var(--accent-orbital);
+  font-weight: 600;
+}
+
+/* Fit the route and its controls above the fold on a short landscape phone. */
+@media (min-width: 520px) and (max-height: 400px) {
+  .is-place-inspector:has(.journey-guide) {
+    padding: 8px 12px;
+    gap: 6px;
+  }
+
+  .journey-guide {
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--border-subtle);
+    border-radius: 0;
+    padding: 6px 0 0;
+    gap: 4px;
+  }
+
+  .journey-guide p {
+    /* Keep navigation in view when the browser toolbar shortens the card. */
+    order: 1;
+    line-height: 1.35;
+  }
+}

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { computeAstronomyState, computeSurfaceSolarInfo, type AstronomyState } from './AstronomySystem';
 import { AuroraLayer } from './AuroraLayer';
 import { captureViewState, resolveViewState, type CameraViewState } from './viewState';
-import { CameraController, earthMoonFrame, orbitalDistance } from './CameraController';
+import { CameraController, earthMoonFrame, orbitalDistance, PlaceFraming } from './CameraController';
+import type { CountryBorders } from './CountryBorders';
 import { LandmarkLayer } from './LandmarkLayer';
 import {
   EARTH_OBLIQUITY_RAD,
@@ -64,6 +65,8 @@ export const DEFAULT_LAYERS: LayerSettings = {
   liveAurora: true,
   terrainRelief: true,
   displacementScale: 0.018,
+  countryBorders: false,
+  graticule: false,
   landmarks: true,
   earthquakes: true,
   naturalEvents: true,
@@ -91,6 +94,8 @@ export class EarthEngine {
   private renderer: THREE.WebGLRenderer | null = null;
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly placeFraming: PlaceFraming;
+  private readonly reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   private cameraController: CameraController | null = null;
   private postProcessing: PostProcessingPipeline | null = null;
 
@@ -108,6 +113,9 @@ export class EarthEngine {
   private atmosphereMaterial: THREE.ShaderMaterial | null = null;
   private auroraLayer: AuroraLayer | null = null;
   private landmarkLayer: LandmarkLayer | null = null;
+  private countryBorders: CountryBorders | null = null;
+  private loadingBorders = false;
+  private readonly onBorderError?: () => void;
   private planetaryEventsLayer: PlanetaryEventsLayer | null = null;
   private measurementLayer: MeasurementLayer | null = null;
   private satelliteSystem: SatelliteSystem | null = null;
@@ -124,7 +132,7 @@ export class EarthEngine {
 
   private selectedSatelliteId: number | null = null;
   private followingSatelliteId: number | null = null;
-  private inspectedCoords: { lat: number; lon: number; matchedLocation?: GeoLocation } | null = null;
+  private inspectedCoords: Pick<SurfaceInspection, 'lat' | 'lon' | 'matchedLocation' | 'keepClearOfCard'> | null = null;
   private currentInspection: SurfaceInspection | null = null;
   private selectedEvent: PlanetaryEventSelection | null = null;
   private earthquakes: LiveEarthquake[] = [];
@@ -210,11 +218,13 @@ export class EarthEngine {
     callbacks: {
       onTelemetry: (snapshot: TelemetrySnapshot) => void;
       onProgress: (progress: LoadProgress) => void;
+      onBorderError?: () => void;
     },
   ) {
     this.container = container;
     this.onTelemetry = callbacks.onTelemetry;
     this.onProgress = callbacks.onProgress;
+    this.onBorderError = callbacks.onBorderError;
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
@@ -222,6 +232,7 @@ export class EarthEngine {
     this.scene.background = new THREE.Color('#020408');
     this.camera = new THREE.PerspectiveCamera(40, width / height, 0.015, 420);
     this.camera.position.set(0, 0.65, 3.15);
+    this.placeFraming = new PlaceFraming(this.camera);
 
     // Unified celestial hierarchy: Ecliptic root -> 23.44° tilted EQJ inertial -> Earth sidereal spin
     this.eclipticTiltGroup.rotation.x = -EARTH_OBLIQUITY_RAD;
@@ -402,6 +413,7 @@ export class EarthEngine {
         uCloudShadowsEnabled: { value: 1 },
         uIsLiveClouds: { value: 0 },
         uCityLightsEnabled: { value: 1 },
+        uGrid: { value: 0 },
         uAtmosphereEnabled: { value: 1 },
         uTerrainRelief: { value: 1 },
         uDisplacementScale: { value: this.layers.displacementScale },
@@ -474,6 +486,7 @@ export class EarthEngine {
       textures.sampleShapedLandHeight,
     );
     this.earthSpinGroup.add(this.landmarkLayer.group);
+    this.syncCountryBorders();
 
     // 9. Live Planetary Events (USGS Earthquakes & NASA EONET natural events)
     this.planetaryEventsLayer = new PlanetaryEventsLayer();
@@ -757,6 +770,7 @@ export class EarthEngine {
       u.uCloudShadowsEnabled.value = this.layers.clouds && this.layers.cloudShadows ? 1 : 0;
       u.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
       u.uCityLightsEnabled.value = this.layers.cityLights ? 1 : 0;
+      u.uGrid.value = this.layers.graticule ? 1 : 0;
       u.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
       u.uTerrainRelief.value = this.layers.terrainRelief ? 1 : 0;
       u.uDisplacementScale.value = this.layers.displacementScale;
@@ -891,6 +905,7 @@ export class EarthEngine {
         }
 
         this.cameraController.update(dtSec, followPos);
+        this.placeFraming.update(rawDtMs / 1000);
 
         // Update Sun billboard + Earth occlusion after camera updates
         this.sunSystem?.update(astro.sunDirectionEq, this.camera, shaderTime);
@@ -964,6 +979,7 @@ export class EarthEngine {
       daylightPhase: solar.daylightPhase,
       nearestLocation,
       matchedLocation,
+      keepClearOfCard: this.inspectedCoords.keepClearOfCard,
       auroraProbPct: sampleOvationProbability(this.ovationGrid, lat, lon),
     };
     this.currentInspection = inspection;
@@ -1218,6 +1234,30 @@ export class EarthEngine {
     }
   };
 
+  private syncCountryBorders(): void {
+    if (this.countryBorders) {
+      this.countryBorders.segments.visible = this.layers.countryBorders;
+      if (this.layers.countryBorders) {
+        this.countryBorders.setDisplacement(this.layers.terrainRelief ? this.layers.displacementScale : 0);
+      }
+    } else if (this.layers.countryBorders && !this.loadingBorders && this.textures) {
+      this.loadingBorders = true;
+      // Leave the atlas out of the startup bundle. Recheck the toggle after a slow import.
+      void import('./CountryBorders').then(({ CountryBorders }) => {
+        if (this.disposed || !this.layers.countryBorders || !this.textures) return;
+        this.countryBorders = new CountryBorders(this.textures.sampleShapedLandHeight);
+        this.earthSpinGroup.add(this.countryBorders.segments);
+        this.syncCountryBorders();
+      }).catch(() => {
+        if (this.disposed || !this.layers.countryBorders) return;
+        this.layers.countryBorders = false;
+        this.onBorderError?.();
+      }).finally(() => {
+        this.loadingBorders = false;
+      });
+    }
+  }
+
   // --- Public Imperative Controls called by React HUD ---
 
   public updateLayers(patch: Partial<LayerSettings>): void {
@@ -1251,6 +1291,7 @@ export class EarthEngine {
       (cleanPatch.displacementScale !== undefined &&
         cleanPatch.displacementScale !== this.layers.displacementScale);
     this.layers = { ...this.layers, ...cleanPatch };
+    if (cleanPatch.countryBorders !== undefined || reliefChanged) this.syncCountryBorders();
     if (cloudModeChanged) {
       this.applyActiveCloudTexture();
       if (this.layers.liveClouds && !this.liveCloudTexture && this.cloudSyncStatus !== 'syncing') {
@@ -1359,7 +1400,9 @@ export class EarthEngine {
     this.measurementLayer?.clear();
     this.satelliteSystem?.setSelected(null);
 
-    this.inspectedCoords = { lat: safeLat, lon: safeLon, matchedLocation };
+    // A tap beside a framed place keeps the frame, so the new point stays under the finger.
+    const keepClearOfCard = Boolean(matchedLocation) || (this.inspectedCoords?.keepClearOfCard ?? false);
+    this.inspectedCoords = { lat: safeLat, lon: safeLon, matchedLocation, keepClearOfCard };
     this.landmarkLayer?.setPin(safeLat, safeLon);
     this.emitTelemetryNow();
   }
@@ -1466,9 +1509,19 @@ export class EarthEngine {
     this.cameraController?.flyToDirection(dir, loc.cameraDistance ?? 1.72);
   }
 
+  public setPlaceCardSize(width: number, height: number): void {
+    this.placeFraming.setCard(this.container.clientWidth, this.container.clientHeight, width, height, {
+      instant: this.reducedMotion?.matches === true,
+    });
+  }
+
   public zoomCloserToInspection(): void {
     const coords = this.inspectedCoords ?? (this.selectedEvent ? this.selectedEvent.event : null);
     if (!coords) return;
+    if (this.inspectedCoords && !this.inspectedCoords.keepClearOfCard) {
+      this.inspectedCoords.keepClearOfCard = true;
+      this.emitTelemetryNow();
+    }
     const dir = this.latLonToWorldDirection(coords.lat, coords.lon);
     this.cameraController?.flyToDirection(dir, 1.32, new THREE.Vector3(0, 0, 0), 1.0);
   }
@@ -1534,6 +1587,7 @@ export class EarthEngine {
 
   private flyToView(view: CameraViewState, initial: boolean): void {
     if (!this.cameraController) return;
+    if (this.inspectedCoords) this.inspectedCoords.keepClearOfCard = false;
     this.followingSatelliteId = null;
     this.cameraController.setFollowMode(false);
     const { direction, distance, target } = resolveViewState(
@@ -1559,11 +1613,18 @@ export class EarthEngine {
     this.applyAstronomyFrame(astro);
     this.syncSceneUniforms(simDate, astro, shaderTime);
     this.sunSystem?.update(astro.sunDirectionEq, this.camera, shaderTime);
-    this.postProcessing.render();
-    return this.renderer.domElement.toDataURL('image/png');
+    // Clean exports have no inspector, so center the original view for this frame.
+    this.camera.clearViewOffset();
+    try {
+      this.postProcessing.render();
+      return this.renderer.domElement.toDataURL('image/png');
+    } finally {
+      this.placeFraming.apply();
+    }
   }
 
   public applyCameraPreset(preset: CameraPresetId): void {
+    if (this.inspectedCoords) this.inspectedCoords.keepClearOfCard = false;
     const astro = computeAstronomyState(new Date(this.simulationDateMs));
     this.applyAstronomyFrame(astro);
 
@@ -1626,6 +1687,7 @@ export class EarthEngine {
         // Dramatic low-angle oblique view over Mount Everest & Tibetan Plateau
         if (!this.layers.terrainRelief) this.layers.terrainRelief = true;
         this.layers.displacementScale = Math.max(this.layers.displacementScale, 0.028);
+        this.syncCountryBorders();
         this.landmarkLayer?.syncTerrainRelief(
           this.layers.terrainRelief,
           this.layers.displacementScale,
@@ -1707,6 +1769,7 @@ export class EarthEngine {
     this.atmosphereMaterial?.dispose();
     this.auroraLayer?.dispose();
     this.landmarkLayer?.dispose();
+    this.countryBorders?.dispose();
     this.planetaryEventsLayer?.dispose();
     this.measurementLayer?.dispose();
     this.satelliteSystem?.dispose();

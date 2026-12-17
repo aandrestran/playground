@@ -163,9 +163,10 @@ def _open_drawer(page):
 
 
 class TestControlDrawer:
-    def test_three_tabs_and_header(self, page):
+    def test_drawer_tabs_and_header(self, page):
         _open_drawer(page)
-        H.need_all(page, ["#tab-layers", "#tab-events", "#tab-satellites", "#drawer-close-btn", "#drawer-info-btn"])
+        H.need_all(page, ["#tab-layers", "#tab-explore", "#tab-events", "#tab-satellites",
+                          "#drawer-close-btn", "#drawer-info-btn"])
         # Verify Info panel toggle opens and returns cleanly
         info_btn = page.locator("#drawer-info-btn")
         info_btn.click()
@@ -175,8 +176,8 @@ class TestControlDrawer:
 
     def test_tabs_switch(self, page):
         _open_drawer(page)
-        H.need_all(page, ["#tab-layers", "#tab-events", "#tab-satellites"])
-        for tab in ("#tab-events", "#tab-satellites", "#tab-layers"):
+        H.need_all(page, ["#tab-layers", "#tab-explore", "#tab-events", "#tab-satellites"])
+        for tab in ("#tab-explore", "#tab-events", "#tab-satellites", "#tab-layers"):
             page.locator(tab).click()
             expect(page.locator(tab)).to_have_attribute("aria-selected", "true")
 

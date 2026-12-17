@@ -47,6 +47,30 @@ describe('overview framing', () => {
 });
 
 describe('shared viewpoints', () => {
+  it.each([1 / 60, 0.12])('stops old drag momentum when flying to a place with %s second frames', (dt) => {
+    const camera = new PerspectiveCamera();
+    camera.position.set(0, 0, 3.5);
+    const element = Object.assign(new EventTarget(), { style: {}, ownerDocument: new EventTarget() });
+    const controller = new CameraController(camera, element as unknown as HTMLElement);
+    controller.controls.rotateLeft(0.6);
+    controller.controls.rotateUp(0.25);
+    const release = camera.position.clone();
+    controller.update(dt);
+    // Normal gestures still glide after release.
+    expect(camera.position.distanceTo(release)).toBeGreaterThan(0.001);
+
+    const start = camera.position.clone();
+    const destination = new Vector3(0.4, 0.1, -0.9).normalize();
+    controller.flyToDirection(destination, 1.72);
+    expect(camera.position.distanceTo(start)).toBeLessThan(1e-8);
+    for (let i = 0; i < Math.ceil(1.35 / dt); i++) controller.update(dt);
+    const expected = destination.multiplyScalar(1.72);
+    expect(camera.position.distanceTo(expected)).toBeLessThan(1e-8);
+    for (let i = 0; i < 40; i++) controller.update(dt);
+    expect(camera.position.distanceTo(expected)).toBeLessThan(1e-8);
+    controller.dispose();
+  });
+
   it.each([
     ['Earth–Moon', new Vector3(12, 1.4, 2), new Vector3(0, 0, 4.4)],
     ['satellite chase', new Vector3(1.37, 0, 0.36), new Vector3(1.07, 0, 0)],

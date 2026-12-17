@@ -16,8 +16,10 @@ import type {
   SurfaceWeather,
 } from '@/types/terra';
 import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
+import { BookmarkIcon } from '@/ui/explore/ExplorePanel';
 
 interface InspectorCardProps {
+  bookmark?: { saved: boolean; onToggle: () => void };
   inspection: SurfaceInspection | null;
   selectedSatellite: SatelliteTelemetry | null;
   selectedEvent: PlanetaryEventSelection | null;
@@ -117,6 +119,7 @@ export function InspectorCard({
   simulationDateMs,
   onOpenLightbox,
   onSelectNearbyPlace,
+  bookmark,
   placeBody,
 }: InspectorCardProps) {
   // 1. 3D Great-Circle Measurement Telemetry Card
@@ -516,17 +519,20 @@ export function InspectorCard({
       <div className="inspector-head">
         <div style={{ minWidth: 0 }}>
           <div className="inspector-kicker mono">{kicker}</div>
-          <h2 className="inspector-title">{title}</h2>
+          <h2 id="inspector-place-title" className="inspector-title">{title}</h2>
         </div>
-        <button
-          id="inspector-close-btn"
-          type="button"
-          className="inspector-close"
-          onClick={onClose}
-          aria-label="Close inspector"
-        >
-          ✕
-        </button>
+        <div className="place-header-actions">
+          {bookmark && (
+            <button id="bookmark-place-btn" type="button" className="bookmark-btn"
+              aria-pressed={bookmark.saved} aria-label="Save place"
+              title={bookmark.saved ? 'Remove from saved places' : 'Save place'}
+              onClick={bookmark.onToggle}>
+              <BookmarkIcon filled={bookmark.saved} />
+            </button>
+          )}
+          <button id="inspector-close-btn" type="button" className="inspector-close"
+            onClick={onClose} aria-label="Close inspector">✕</button>
+        </div>
       </div>
 
       {placeBody && <div className="inspector-place-body">{placeBody}</div>}

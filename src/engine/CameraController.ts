@@ -14,6 +14,64 @@ interface FlyTransition {
 
 type Overview = (aspect: number) => { direction: THREE.Vector3; distance: number; target?: THREE.Vector3 };
 
+const PLACE_FRAME_GLIDE_SEC = 0.25;
+
+/**
+ * Shifts the projection so a focused place clears the place card, leaving the orbit
+ * target, zoom and shared viewpoint intact. Changes glide in real time, and picking
+ * always matches the frame on screen.
+ */
+export class PlaceFraming {
+  private readonly from = new THREE.Vector2();
+  private readonly to = new THREE.Vector2();
+  /** Fractions of the frame. Negative x moves the view right and positive y moves it up. */
+  private readonly shift = new THREE.Vector2();
+  private elapsed = 0;
+  private duration = 0;
+
+  constructor(private readonly camera: THREE.PerspectiveCamera) {}
+
+  /** Aim at a card in a width × height frame. A card without a size recenters the view. */
+  setCard(width: number, height: number, cardWidth: number, cardHeight: number, { instant = false } = {}): void {
+    const target = new THREE.Vector2();
+    if (cardWidth > 0 && cardHeight > 0 && width > 0 && height > 0) {
+      // The bottom sheet spans the screen. A side card occupies at most 56% of it.
+      if (cardWidth > width * 0.75) target.set(0, cardHeight / (2 * height));
+      else target.set(-cardWidth / (2 * width), 0);
+    }
+    if (target.equals(this.to)) return;
+    this.from.copy(this.shift);
+    this.to.copy(target);
+    this.elapsed = 0;
+    this.duration = instant ? 0 : PLACE_FRAME_GLIDE_SEC;
+    if (instant) this.update(0);
+  }
+
+  /** Advance a glide by real elapsed seconds, so it ends on time even at low frame rates. */
+  update(dtSec: number): void {
+    if (this.shift.equals(this.to)) return;
+    this.elapsed += dtSec > 0 ? dtSec : 0;
+    const t = this.duration > 0 ? this.elapsed / this.duration : 1;
+    // Ease out, like the card's entrance.
+    if (t >= 1) this.shift.copy(this.to);
+    else this.shift.lerpVectors(this.from, this.to, 1 - (1 - t) ** 3);
+    this.apply();
+  }
+
+  /** Apply the current shift, for example after a capture that removed it. */
+  apply(): void {
+    const { x, y } = this.shift;
+    if (x === 0 && y === 0) {
+      this.camera.clearViewOffset();
+      return;
+    }
+    // Measure the view in aspect units so setViewOffset keeps the camera's aspect
+    // ratio. The offsets remain fractions of the frame, which survive a resize.
+    const aspect = this.camera.aspect;
+    this.camera.setViewOffset(aspect, 1, x * aspect, y, aspect, 1);
+  }
+}
+
 /** Keep the same fraction of the short edge occupied by the projected sphere. */
 export function orbitalDistance(aspect: number): number {
   const wideDistance = 3.35;
@@ -261,10 +319,26 @@ export class CameraController {
     }
   }
 
+  /** OrbitControls retains drag velocity across camera moves. Consume it without
+   * moving the starting pose, even when very few frames run during a flight. */
+  private clearDragMomentum(): void {
+    if (!this.controls.enableDamping) return;
+    this.tmpVecA.copy(this.camera.position);
+    this.tmpVecB.copy(this.controls.target);
+    this.tmpQuat.copy(this.camera.quaternion);
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = true;
+    this.camera.position.copy(this.tmpVecA);
+    this.controls.target.copy(this.tmpVecB);
+    this.camera.quaternion.copy(this.tmpQuat);
+  }
+
   public setFollowMode(active: boolean): void {
     const wasFollowing = this.isFollowing;
     this.isFollowing = active;
     if (active) {
+      this.clearDragMomentum();
       this.overview = null;
       this.transition = null;
       // Always acquire cleanly whenever entering follow mode or switching target spacecraft
@@ -327,6 +401,7 @@ export class CameraController {
       return;
     }
 
+    this.clearDragMomentum();
     this.isFollowing = false;
     this.isAcquiringFollow = false;
     this.acquireElapsedSec = 0;

@@ -19,6 +19,7 @@ uniform float uCloudsEnabled;
 uniform float uCloudShadowsEnabled;
 uniform float uIsLiveClouds;
 uniform float uCityLightsEnabled;
+uniform float uGrid;
 uniform float uAtmosphereEnabled;
 uniform float uTerrainRelief;
 uniform float uDisplacementScale;
@@ -260,6 +261,20 @@ void main() {
   }
 
   vec3 color = diffuseLight + twilightGlow + skyFill + nightAmbient + specular + aerialScatter + cityEmission;
+
+  // 15° graticule in Earth-fixed UVs. Evaluate pixel widths before wrapping so
+  // the line thickness stays stable across the date line and while zooming.
+  if (uGrid > 0.5) {
+    vec2 cell = (vUv - 0.5) * vec2(24.0, 12.0);
+    vec2 pixels = max(fwidth(cell), vec2(0.00001));
+    vec2 dist = abs(fract(cell + 0.5) - 0.5) / pixels;
+    vec2 lines = (1.0 - smoothstep(vec2(0.0), vec2(1.1), dist)) *
+                 (1.0 - smoothstep(vec2(0.15), vec2(0.5), pixels));
+    vec2 axis = abs(cell) / pixels;
+    float major = 1.0 - smoothstep(0.2, 1.4, min(axis.x, axis.y));
+    float alpha = max(max(lines.x, lines.y) * 0.32, major * 0.75);
+    color = mix(color, vec3(0.16, 0.67, 0.96), alpha * smoothstep(0.02, 0.2, geomNdotV));
+  }
 
   gl_FragColor = vec4(color, 1.0);
 }

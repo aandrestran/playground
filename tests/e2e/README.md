@@ -65,6 +65,9 @@ and the platform libraries for WebKit.
 | `tier3` | `test_tier3_cross.py` | popover/drawer mutual exclusion (+ search), Escape cascade (lightbox → zen → search → overlay → measure → selection), canvas click dismissal, drawer↔inspector exclusion ≤1024px, °C/°F persistence, nearby-place switching |
 | `tier4` | `test_tier4_workloads.py` | live workloads "Tokyo", "Paris", "Everest", "São Paulo"/"Sao Paulo", "35.68, 139.65" → results with thumbnails → inspector with photo/summary/facts/local time/weather; journeys; per-viewport visual screenshots; `/api/place-search`, `/api/place-details`, `/api/weather` contract checks (schema, 400, 308, 405, image-host/width allowlist) |
 
+The tier 3 checks in `test_explore.py` cover saved places, guided journeys, and optional
+geographic layers against bundled data. Run them with `tests/e2e/run.sh test_explore.py`.
+
 ## Strict verification (M4 QA)
 
 All M1, M2, and M3 features are implemented, so `tests/e2e/run.sh` runs in **strict mode by default**

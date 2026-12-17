@@ -63,12 +63,14 @@ PRESETS = [
 ]
 TOOLS = ["#measure-tool-btn", "#share-view-btn", "#snapshot-btn", "#zen-mode-btn"]
 SPEEDS = ["#speed-1", "#speed-60", "#speed-1000", "#speed-10000"]
-# 9 core toggles visible by default in Layers tab
+# Core toggles visible by default in the Layers tab
 CORE_LAYER_TOGGLES = [
     "#toggle-clouds",
     "#toggle-city-lights",
     "#toggle-auroras",
     "#toggle-terrain",
+    "#toggle-country-borders",
+    "#toggle-graticule",
     "#toggle-earthquakes",
     "#toggle-natural-events",
     "#toggle-satellites",

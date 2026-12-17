@@ -31,3 +31,9 @@ TERRA uses authentic scientific imagery, elevation models, star catalogs, and or
 - **Country Flags**: [Flagpedia / FlagCDN](https://flagcdn.com/) (public domain flag artwork)
 - **Bundled ISO-3166-1 Country Profiles (`src/data/countries.ts`)**: names, capitals, regions, areas, currencies and languages from [mledoze/countries](https://github.com/mledoze/countries) (ODbL 1.0); population from World Bank WDI `SP.POP.TOTL` (CC BY 4.0)
 - **Live Weather Outlook, Sunrise/Sunset & Local Timezone**: [Open-Meteo Weather Forecast API](https://open-meteo.com/) (CC BY 4.0)
+
+## Country boundaries
+
+The optional border layer traces shared land borders from [Natural Earth](https://www.naturalearthdata.com/) 1:110m, version 4.1.0 (public domain), distributed as [world-atlas](https://github.com/topojson/world-atlas) and read with [topojson-client](https://github.com/topojson/topojson-client). These generalized lines are for geographic context. Disputed boundaries and more recent changes may differ from this dataset.
+
+The [ISC license notices](./public/map-licenses.txt) for both packages ship with the app.

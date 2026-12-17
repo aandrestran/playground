@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatCoordDD } from '@/engine/math/geo';
+import { ExplorePanel, type ExplorePanelProps } from './explore/ExplorePanel';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import type {
   LayerSettings,
@@ -10,6 +11,7 @@ import type {
 } from '@/types/terra';
 
 interface ControlDrawerProps {
+  explore: ExplorePanelProps;
   layers: LayerSettings;
   telemetry: TelemetrySnapshot;
   onUpdateLayers: (patch: Partial<LayerSettings>) => void;
@@ -18,11 +20,12 @@ interface ControlDrawerProps {
   onClose: () => void;
 }
 
-type DrawerTab = 'layers' | 'events' | 'satellites';
+type DrawerTab = 'layers' | 'explore' | 'events' | 'satellites';
 type EventFilter = 'all' | 'quakes' | 'storms' | 'volcanoes' | 'wildfires';
 
 const DRAWER_TABS: { id: DrawerTab; label: string }[] = [
   { id: 'layers', label: 'Layers' },
+  { id: 'explore', label: 'Explore' },
   { id: 'events', label: 'Events' },
   { id: 'satellites', label: 'Satellites' },
 ];
@@ -99,6 +102,7 @@ function formatCompactAge(timeMs: number): string {
 
 export function ControlDrawer({
   layers,
+  explore,
   telemetry,
   onUpdateLayers,
   onSelectSatellite,
@@ -244,7 +248,7 @@ export function ControlDrawer({
     <aside
       id="control-drawer"
       className="control-drawer glass-panel hud-interactive"
-      aria-label="Layers, events and satellites"
+      aria-label="Layers, explorer, events and satellites"
     >
       <div className="drawer-header">
         <h2 className="drawer-title">{infoOpen ? 'Telemetry & credits' : 'Layers & data'}</h2>
@@ -347,6 +351,20 @@ export function ControlDrawer({
               onToggle={() => toggle('terrainRelief')}
             />
 
+            <SwitchRow
+              id="toggle-country-borders"
+              label="Country borders"
+              hint="Approximate land borders from Natural Earth"
+              checked={layers.countryBorders}
+              onToggle={() => toggle('countryBorders')}
+            />
+            <SwitchRow
+              id="toggle-graticule"
+              label="Latitude & longitude"
+              hint="15° grid with a brighter equator and prime meridian"
+              checked={layers.graticule}
+              onToggle={() => toggle('graticule')}
+            />
             <span className="section-label">Live events</span>
             <SwitchRow
               id="toggle-earthquakes"
@@ -499,6 +517,8 @@ export function ControlDrawer({
             )}
           </>
         )}
+
+        {tab === 'explore' && <ExplorePanel {...explore} />}
 
         {tab === 'events' && (
           <>
@@ -777,6 +797,7 @@ export function ControlDrawer({
 
             <span className="section-label">Scientific Data Sources</span>
             <div className="credits-block">
+              <span>Approximate land borders from Natural Earth, 1:110m. Simplified for global views.</span>
               <span>
                 EUMETSAT cloud cover updates every three hours. The bundled NASA maps use 2K, 4K or 8K imagery from Solar System Scope (CC BY 4.0).
               </span>
