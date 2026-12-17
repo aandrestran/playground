@@ -419,6 +419,53 @@ class TestPlaceWeather:
         H.shot(page, f"t1_place_weather_unknown_{path}")
 
 
+# ------------------------------------------------------------ recorded place flow
+def _number(text: str) -> float:
+    return float(re.search(r"-?\d+(?:\.\d+)?", text).group())
+
+
+class TestRecordedPlaceFlow:
+    """Search → place card, through the real /api/ routes and parsers, against recorded providers.
+
+    The expected values come from the raw provider answers in tests/fixtures/providers/, not from the
+    routes, so a parser that drops or bends a value fails here. Re-record with
+    TERRA_PROVIDERS=record E2E_OFFLINE=0 npm run e2e -- -k TestRecordedPlaceFlow
+    """
+
+    def test_card_shows_what_the_providers_sent(self, page):
+        with page.expect_response(re.compile(r"/api/weather\?"), timeout=H.NET_TIMEOUT_MS) as weather_answer:
+            card = H.open_place(page, "Paris")
+        if weather_answer.value.headers.get(H.PROVIDERS_HEADER) not in ("replay", "record"):
+            pytest.skip("the providers answered live, so there is no recording to compare with")
+        forecast = H.recording("https://api.open-meteo.com/v1/forecast?latitude=48.9&longitude=2.4&")["body"]
+        summary = H.recording("https://en.wikipedia.org/api/rest_v1/page/summary/Paris")["body"]
+        now = forecast["current"]
+
+        strip = card.locator("#weather-strip")
+        temp = strip.locator("#weather-temp")
+        expect(temp).to_have_text(re.compile(r"^-?\d+\.\d°[CF]$"), timeout=H.NET_TIMEOUT_MS)
+        fahrenheit = temp.inner_text().endswith("°F")
+        to_unit = (lambda c: c * 9 / 5 + 32) if fahrenheit else (lambda c: c)
+        assert _number(temp.inner_text()) == pytest.approx(to_unit(now["temperature_2m"]), abs=0.051)
+        feels = strip.locator(".weather-feels").inner_text()
+        assert _number(feels) == pytest.approx(to_unit(now["apparent_temperature"]), abs=0.51), feels
+        meta = strip.locator(".weather-meta").inner_text()
+        pressure = re.search(r"(\d+) hPa", meta)
+        assert pressure, f"no pressure in {meta!r}"
+        assert int(pressure[1]) == pytest.approx(now["surface_pressure"], abs=0.51), meta
+        clouds = re.search(r"Clouds (\d+)%", meta)
+        assert clouds and int(clouds[1]) == pytest.approx(now["cloud_cover"], abs=0.51), meta
+        expect(strip.locator(".weather-cond")).not_to_have_text("—")
+        expect(strip.get_by_test_id("weather-forecast").locator(".weather-forecast-row")).to_have_count(
+            len(forecast["daily"]["time"]))
+
+        expect(card.locator("#inspector-place-title")).to_have_text("Paris")
+        opening = " ".join(summary["extract"].split())[:60]
+        expect(card.get_by_test_id("place-summary")).to_contain_text(opening, timeout=H.NET_TIMEOUT_MS)
+        strip.scroll_into_view_if_needed()
+        H.shot(page, "t1_recorded_place_flow")
+
+
 def _open_lightbox(page):
     H.open_place(page, "Tokyo")
     H.need(page, '[data-testid="place-gallery-thumb"]', timeout=H.NET_TIMEOUT_MS, visible=True)

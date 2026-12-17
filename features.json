@@ -13,6 +13,7 @@
     "api/_lib/http.ts",
     "api/_lib/json.ts",
     "scripts/localApi.ts",
+    "scripts/providerRecordings.ts",
     "src/debug/",
     "src/__tests__/",
     "src/engine/__tests__/fetchJson.test.ts",
@@ -113,12 +114,14 @@
         "api/weather.ts",
         "api/_lib/placeCore.ts",
         "api/_lib/weatherCore.ts",
+        "tests/fixtures/providers/",
         "src/styles/place.css",
         "src/styles/search.css"
       ],
       "tests": [
         "src/engine/__tests__/placeServices.test.ts",
         "src/engine/__tests__/apiRoutes.test.ts",
+        "src/__tests__/localApi.test.ts",
         "src/engine/__tests__/weatherData.test.ts",
         "src/engine/__tests__/locations.test.ts",
         "src/ui/__tests__/searchUi.test.ts",

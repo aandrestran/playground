@@ -881,8 +881,25 @@ function quantityIn(claims: Json, prop: string, table: Record<string, number>, u
   return undefined;
 }
 
+/**
+ * The Wikidata properties parseWikidataFacts reads. A provider recording of a Wikidata entity keeps only these
+ * claims (scripts/providerRecordings.ts), so read a new property through this list.
+ */
+export const WIKIDATA_FACT_PROPERTIES = {
+  population: 'P1082',
+  elevation: 'P2044',
+  area: 'P2046',
+  height: 'P2048',
+  inception: 'P571',
+  heritageDesignation: 'P1435',
+  worldHeritageId: 'P757',
+  officialWebsite: 'P856',
+} as const;
+
+const FACT = WIKIDATA_FACT_PROPERTIES;
+
 function latestPopulation(claims: Json): number | undefined {
-  const list = asArray(claims.P1082).filter(isRecord).filter((c) => c.rank !== 'deprecated');
+  const list = asArray(claims[FACT.population]).filter(isRecord).filter((c) => c.rank !== 'deprecated');
   let best: { amount: number; time: string; preferred: boolean } | null = null;
   for (const claim of list) {
     const value = claimValue(claim);
@@ -928,16 +945,16 @@ export function parseWikidataFacts(payload: unknown, qid: string): PlaceQuickFac
   const population = latestPopulation(claims);
   if (population !== undefined && population > 0) facts.population = population;
 
-  const elevation = quantityIn(claims, 'P2044', UNIT_TO_METRES);
+  const elevation = quantityIn(claims, FACT.elevation, UNIT_TO_METRES);
   if (elevation !== undefined) facts.elevationM = Math.round(elevation);
 
-  const area = quantityIn(claims, 'P2046', UNIT_TO_KM2);
+  const area = quantityIn(claims, FACT.area, UNIT_TO_KM2);
   if (area !== undefined && area > 0) facts.areaKm2 = area >= 100 ? Math.round(area) : Math.round(area * 100) / 100;
 
-  const height = quantityIn(claims, 'P2048', UNIT_TO_METRES);
+  const height = quantityIn(claims, FACT.height, UNIT_TO_METRES);
   if (height !== undefined && height > 0) facts.heightM = Math.round(height * 10) / 10;
 
-  for (const claim of bestClaims(claims, 'P571')) {
+  for (const claim of bestClaims(claims, FACT.inception)) {
     const value = claimValue(claim);
     const year = isRecord(value) ? parseWikidataYear(value.time) : undefined;
     if (year) {
@@ -946,15 +963,15 @@ export function parseWikidataFacts(payload: unknown, qid: string): PlaceQuickFac
     }
   }
 
-  const heritage = asArray(claims.P1435)
+  const heritage = asArray(claims[FACT.heritageDesignation])
     .filter(isRecord)
     .some((c) => {
       const v = claimValue(c);
       return isRecord(v) && v.id === WORLD_HERITAGE_SITE_QID;
     });
-  if (heritage || asArray(claims.P757).length > 0) facts.isUnescoHeritage = true;
+  if (heritage || asArray(claims[FACT.worldHeritageId]).length > 0) facts.isUnescoHeritage = true;
 
-  for (const claim of bestClaims(claims, 'P856')) {
+  for (const claim of bestClaims(claims, FACT.officialWebsite)) {
     const site = sanitizeHttpsUrl(claimValue(claim));
     if (site) {
       facts.officialWebsite = site;

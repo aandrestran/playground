@@ -27,6 +27,7 @@ FEATURES = json.loads((ROOT / "features.json").read_text())["features"]
 DEFAULT_OUT = E2E_DIR / "artifacts" / "drive"
 OUTPUTS = ("state.json", "console.log", "video.webm", "step-*.png", "video/*.webm")
 FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+ROUTE = re.compile(r"^/api/[A-Za-z0-9][\w/-]*(\?|$)")  # an /api/ route, not a module such as /api/_lib/http.ts
 SIZE = re.compile(r"^(\d{3,4})x(\d{3,4})$")
 
 
@@ -49,12 +50,19 @@ def build_parser() -> argparse.ArgumentParser:
   npm run drive -- --device "iPhone SE" --freeze 2026-03-20T12:00:00Z --act "focusLocation paris" --shot
   npm run drive -- --recipe satellites
   npm run drive -- --url http://127.0.0.1:4173 --recipe places     # an app you already serve
+  npm run drive -- --record --act "focusLocation tokyo" --shot      # save Tokyo's provider answers
 
 Each run writes state.json, console.log, step-NN.png with --shot and video.webm with --video
 to --out, or else to tests/e2e/artifacts/drive/<recipe or time>/. Without --url it first builds
-the app into tests/e2e/artifacts/dist/; tests/e2e/artifacts/ is ignored by git. Without
---online the app gets only its own files, as in CI. Use --freeze for screenshots that match
-between runs: while the clock runs, satellites move, and so does a camera following one.
+the app into tests/e2e/artifacts/dist/; tests/e2e/artifacts/ is ignored by git. Use --freeze for
+screenshots that match between runs: while the clock runs, satellites move, and so does a camera
+following one.
+
+Offline, as in CI, the app gets only its own files and its /api/ routes, whose providers answer
+from the recordings in tests/fixtures/providers/. A provider URL with no recording reads as
+unavailable and is listed under missing_recordings. --record runs the same steps online and saves
+each provider answer there, so they work offline afterwards; commit the new files. The live event
+and aurora feeds are never recorded, so offline they always read as unavailable.
 
 state.json lists every rule checked (rules) and, for each step, what a person sees:
   selection  the open card: satellite, surface (a point or place) or event; following, the
@@ -62,6 +70,8 @@ state.json lists every rule checked (rules) and, for each step, what a person se
              highlight, pin, measured, cameraFollowing, eventLayersShown
   camera     lat, lon, altitudeKm, and motion: flying, approaching (to follow), following, still
   time, layers, feeds, and broken: each rule the step broke, as "rule: what is wrong"
+providers (how the /api/ answers got theirs: replay, record or live) and missing_recordings
+cover the whole run.
 
 actions for --act (arguments are JSON values; k=v words become one object):
 {actions}
@@ -82,6 +92,7 @@ exit status: 0 nothing broke, 1 a rule broke or the page threw, 2 could not run.
     parser.add_argument("--shot", action="store_true", help="screenshot after loading and after each step")
     parser.add_argument("--video", action="store_true", help="record a video of the run")
     parser.add_argument("--online", action="store_true", help="let the app reach live providers")
+    parser.add_argument("--record", action="store_true", help="run online and save every provider answer into tests/fixtures/providers/")
     parser.add_argument("--timeout", type=float, default=30, metavar="SEC", help="how long the camera may take to settle (default 30)")
     parser.add_argument("--url", help="drive an app that is already served here instead of building one")
     parser.add_argument("--out", type=pathlib.Path, metavar="DIR", help="write into DIR itself, replacing only an earlier run's files (default tests/e2e/artifacts/drive/<recipe or time>)")
@@ -92,12 +103,15 @@ exit status: 0 nothing broke, 1 a rule broke or the page threw, 2 could not run.
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = build_parser()
+    given = list(argv)
     recipe = parser.parse_known_args(argv)[0].recipe
     if recipe is not None:
         if recipe not in FEATURES:
             parser.error(f'no recipe "{recipe}"; recipes: {", ".join(FEATURES)}')
         argv = [*FEATURES[recipe]["drive"], *argv]
     opts = parser.parse_args(argv)
+    opts.online = opts.online or opts.record
+    opts.given = given
     for kind, value in opts.steps or []:
         if kind == "act":
             try:
@@ -171,10 +185,21 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
     options = context_options(pw, opts.device)
     if opts.video:
         options.update(record_video_dir=str(out / "video"), record_video_size=options["viewport"])
+    import helpers  # main() put tests/e2e on sys.path
+
     context = browser.new_context(**options)
     if not opts.online:
-        context.route("**/*", lambda route: route.continue_() if is_bundled(route.request.url, base_url) else route.abort())
+        context.route("**/*", helpers.offline_route(base_url))
     page = context.new_page()
+    missing = helpers.track_missing_recordings(page, base_url)
+    api_modes: dict[str, str] = {}
+
+    def note_api_mode(response) -> None:
+        path = response.url.removeprefix(base_url)
+        if ROUTE.match(path):
+            api_modes[path] = response.headers.get(helpers.PROVIDERS_HEADER, "live")
+
+    page.on("response", note_api_mode)
     console: list[str] = []
     page_errors: list[str] = []
     page.on("console", lambda message: console.append(f"[{message.type}] {message.text}"))
@@ -237,6 +262,14 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
     finally:
         context.close()  # also finishes the video
 
+    want = "record" if opts.record else None if opts.online else "replay"
+    stray = sorted(path for path, mode in api_modes.items() if want and mode != want)
+    if stray and status < 2:
+        how = ("start it with TERRA_PROVIDERS=record, or leave out --url so drive starts one" if opts.record
+               else "drive's own server (leave out --url) or npm run dev can replay them")
+        problem = f"the server answered {stray[0]} with {api_modes[stray[0]]} providers, not {want}: {how}"
+        status = 2
+
     videos = sorted((out / "video").glob("*.webm"))
     if videos:
         videos[-1].rename(out / "video.webm")
@@ -248,6 +281,8 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
                 "url": f"{base_url}/?debug",
                 "device": opts.device,
                 "online": opts.online,
+                "providers": sorted(set(api_modes.values())),
+                "missing_recordings": {api: sorted(urls) for api, urls in sorted(missing.items())},
                 "freeze": opts.freeze,
                 "hash": opts.hash,
                 "status": status,
@@ -260,7 +295,7 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
         )
         + "\n"
     )
-    report(base_url, opts, out, records, status, problem)
+    report(base_url, opts, out, records, status, problem, helpers.missing_recordings_report(missing, record_command(opts.given)))
     return status
 
 
@@ -268,12 +303,22 @@ def first_line(exc: Exception) -> str:
     return (str(exc).splitlines() or [""])[0]
 
 
-def is_bundled(url: str, base_url: str) -> bool:
-    return url.startswith(base_url + "/") and "/api/" not in url
+def record_command(argv: list[str]) -> str:
+    """The command that runs these steps again online and records what the providers answer."""
+    kept: list[str] = []
+    skip = False
+    for arg in argv:
+        if skip or arg in ("--online", "--record") or arg.startswith("--url="):
+            skip = False
+        elif arg == "--url":
+            skip = True
+        else:
+            kept.append(arg)
+    return shlex.join(["npm", "run", "drive", "--", "--record", *kept])
 
 
-def report(base_url, opts, out, records, status, problem) -> None:
-    mode = "online" if opts.online else "offline"
+def report(base_url, opts, out, records, status, problem, missing) -> None:
+    mode = "online, recording providers" if opts.record else "online" if opts.online else "offline, recorded providers"
     frozen = f"  frozen at {opts.freeze}" if opts.freeze else ""
     print(f"drive: {base_url}/?debug  {opts.device}  {mode}{frozen}")
     for index, record in enumerate(records):
@@ -281,6 +326,8 @@ def report(base_url, opts, out, records, status, problem) -> None:
         print(f"  {index:>2}  {record['step']:<48} {'ok' if not failures else 'FAIL  ' + failures[0]}")
         for failure in failures[1:]:
             print(f"  {'':>2}  {'':<48} FAIL  {failure}")
+    if missing:
+        print(missing)
     if problem:
         print(f"could not run: {problem}")
     broken = sum(len(record.get("failures", [])) for record in records)

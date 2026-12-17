@@ -19,6 +19,8 @@ ARTIFACTS = E2E_DIR / "artifacts"
 SCREENSHOTS = ARTIFACTS / "screenshots"
 
 BASE_URL = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:4173").rstrip("/")
+# Offline by default: deterministic, and the same checks CI runs. E2E_OFFLINE=0 adds live providers.
+OFFLINE = os.environ.get("E2E_OFFLINE", "1") != "0"
 APP_READY_TIMEOUT_MS = int(os.environ.get("E2E_APP_READY_TIMEOUT_MS", "90000"))
 NET_TIMEOUT_MS = int(os.environ.get("E2E_NET_TIMEOUT_MS", "20000"))
 
@@ -194,14 +196,64 @@ def click(page: Page, selector: str, timeout: int = 5000) -> Locator:
 
 
 # App lifecycle ----------------------------------------------------------------
-def bundled_only(route):
-    # Also block same-origin functions that would reach out to a live service.
-    # Per-test page routes take precedence, so fixtures can supply known responses.
-    url = route.request.url
-    if url.startswith(BASE_URL + "/") and "/api/" not in url:
-        route.continue_()
-    else:
-        route.abort()
+# Offline runs reach the app's own files and its /api/ routes. The local server runs those routes with
+# provider answers recorded in tests/fixtures/providers/ (scripts/localApi.ts); anything else is aborted.
+PROVIDERS_HEADER = "x-terra-providers"
+MISSING_RECORDINGS_HEADER = "x-terra-missing-recordings"
+RECORDINGS = E2E_DIR.parent / "fixtures" / "providers"
+
+
+def offline_route(base_url: str = BASE_URL):
+    """A context route handler for offline runs. A test's own page routes take precedence over it."""
+
+    def handle(route):
+        request = route.request
+        if not request.url.startswith(base_url + "/"):
+            route.abort()
+        elif "/api/" in request.url:
+            route.continue_(headers={**request.headers, PROVIDERS_HEADER: "replay"})
+        else:
+            route.continue_()
+
+    return handle
+
+
+def track_missing_recordings(page: Page, base_url: str = BASE_URL) -> dict[str, set[str]]:
+    """Collect, per /api/ request, the provider URLs its route had no recording for. Returns the live dict."""
+    missing: dict[str, set[str]] = {}
+
+    def on_response(response) -> None:
+        urls = response.headers.get(MISSING_RECORDINGS_HEADER)
+        if urls:
+            missing.setdefault(response.url.removeprefix(base_url), set()).update(urls.split())
+
+    page.on("response", on_response)
+    return missing
+
+
+def missing_recordings_report(missing: dict[str, set[str]], rerun: str) -> str:
+    """Says which provider answers were missing and how to record them, or "" when none were."""
+    if not missing:
+        return ""
+    lines = ["These /api/ requests found no recording for some provider URLs, so the app saw them as unavailable:"]
+    for api_url, urls in sorted(missing.items()):
+        lines.append(f"  {api_url}")
+        lines += [f"    {url}" for url in sorted(urls)]
+    lines += [
+        "Record them by running the same steps online against a recording server, then commit the new files",
+        f"in tests/fixtures/providers/:  {rerun}",
+    ]
+    return "\n".join(lines)
+
+
+def recording(url_prefix: str) -> dict:
+    """The one provider recording whose URL starts with `url_prefix` (see tests/fixtures/providers/)."""
+    import json
+
+    found = [r for r in (json.loads(f.read_text()) for f in sorted(RECORDINGS.rglob("*.json")))
+             if r["url"].startswith(url_prefix)]
+    assert len(found) == 1, f"want one recording for {url_prefix}, found {[r['url'] for r in found]}"
+    return found[0]
 
 
 def open_app(page: Page, path: str = "/") -> None:

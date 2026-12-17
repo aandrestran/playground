@@ -28,6 +28,25 @@ Chromium is launched with `--use-angle=swiftshader --enable-unsafe-swiftshader -
 for WebGL2. The runner stops if `npm run build` fails. It builds into `tests/e2e/artifacts/dist/`
 to leave the shared `dist/` alone.
 
+## Recorded provider answers
+
+Offline runs, the default and what CI runs, abort every request that leaves the app's own server.
+The `/api/` routes still run: `npm run dev` and `vite preview` serve each file in `api/` the way
+Vercel does (`scripts/localApi.ts`), and offline those routes get their provider answers from
+`tests/fixtures/providers/`. A provider URL with no recording fails like an unreachable host, so the
+app shows that value as unavailable. A failing test lists those URLs under "provider answers with no
+recording", and `npm run drive` lists them under `missing_recordings` in `state.json`.
+
+To record, run the same steps online against a recording server, then commit the new files:
+
+```bash
+TERRA_PROVIDERS=record E2E_OFFLINE=0 npm run e2e -- -k TestRecordedPlaceFlow
+npm run drive -- --record --act "focusLocation tokyo" --shot
+```
+
+The live event and aurora feeds are never recorded, so offline they read as unavailable; a test that
+needs feed data supplies it with `page.route`.
+
 ## Drive the app
 
 `npm run drive` builds and serves the app like `npm run e2e`, opens it with `?debug`, and runs each
@@ -43,10 +62,10 @@ npm run drive -- --device "iPhone SE" --act "focusLocation paris" --shot
 npm run drive -- --url http://127.0.0.1:4173 --recipe places   # an app you already serve
 ```
 
-Each run writes `state.json` (every rule checked, and the state and broken rules after each
-step), `console.log` (with the requests blocked offline), `step-NN.png` with `--shot` and
-`video.webm` with `--video` to `artifacts/drive/<recipe or time>/`. `test_features.py` runs every
-recipe in `features.json`.
+Each run writes `state.json` (every rule checked, the state and broken rules after each step, and
+any provider URL with no recording), `console.log` (with the requests blocked offline),
+`step-NN.png` with `--shot` and `video.webm` with `--video` to `artifacts/drive/<recipe or time>/`.
+`test_features.py` runs every recipe in `features.json`.
 
 ## Rendering benchmark
 
@@ -70,7 +89,8 @@ and the platform libraries for WebKit.
 
 | Env var | Meaning |
 |---|---|
-| `E2E_OFFLINE` | `1` (default): omit tests marked `live` and block requests for external assets and live APIs. `0`: include them |
+| `E2E_OFFLINE` | `1` (default): omit tests marked `live`, abort requests that leave the app's server, and answer `/api/` routes' providers from `tests/fixtures/providers/`. `0`: include them, all live |
+| `TERRA_PROVIDERS` | for the server: `record` saves every provider answer the `/api/` routes get into `tests/fixtures/providers/`; `replay` answers every request from there; `live` (default) |
 | `E2E_BASE_URL` | test an already running server (no build/preview) |
 | `E2E_SKIP_BUILD=1` | reuse last build in `artifacts/dist/` |
 | `E2E_PORT` | fixed preview port (default: random free port) |

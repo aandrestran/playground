@@ -16,8 +16,15 @@ source "$(dirname "$DRIVE")/lib.sh"
 e2e_python
 for arg in "$@"; do
   case "$arg" in
-    --url | --url=*) exec "$PYTHON" "$DRIVE" "$@" ;;
+    --url | --url=*)
+      if [[ " $* " == *" --record "* ]]; then
+        echo "drive: --record saves what the server drive starts receives; leave out --url" >&2
+        exit 2
+      fi
+      exec "$PYTHON" "$DRIVE" "$@" ;;
   esac
 done
+# The server saves each provider answer its /api/ routes get (scripts/localApi.ts).
+[[ " $* " == *" --record "* ]] && export TERRA_PROVIDERS=record
 e2e_serve
 "$PYTHON" "$DRIVE" --url "$E2E_BASE_URL" "$@"

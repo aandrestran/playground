@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from collections import defaultdict
 
@@ -14,8 +13,7 @@ import helpers as H
 TIERS = ("selfcheck", "tier1", "tier2", "tier3", "tier4")
 _TIER_ORDER = {t: i for i, t in enumerate(TIERS)}
 _VP_ORDER = {k: i for i, k in enumerate(H.VIEWPORTS)}
-# Offline by default: deterministic, and the same checks CI runs. E2E_OFFLINE=0 adds live providers.
-OFFLINE = os.environ.get("E2E_OFFLINE", "1") != "0"
+OFFLINE = H.OFFLINE
 
 
 def pytest_configure(config):
@@ -99,11 +97,12 @@ class _PagePool:
             locale="en-US",
         )
         if OFFLINE:
-            ctx.route("**/*", H.bundled_only)
+            ctx.route("**/*", H.offline_route())
         page = ctx.new_page()
         page.set_default_timeout(10000)
         page.console_errors = []
         page.page_errors = []
+        page.missing_recordings = H.track_missing_recordings(page)
         page.on("console", lambda m: m.type == "error" and page.console_errors.append(m.text))
         page.on("pageerror", lambda e: page.page_errors.append(str(e)))
         return ctx, page
@@ -124,6 +123,7 @@ class _PagePool:
             if not self.page.page_errors and H.reset_to_idle(self.page):
                 self.page.console_errors.clear()
                 self.page.page_errors.clear()
+                self.page.missing_recordings.clear()
                 return self.ctx, self.page, True
 
         # Close previous WebGL2 context first to avoid SwiftShader CPU contention during boot.
@@ -148,11 +148,13 @@ def _pool(browser):
 def make_page(_pool, request):
     """Factory: make_page(width, height, mobile=False, load=True, path='/', fresh=False) -> Page.
 
-    Each page records console errors in `page.console_errors` and uncaught
-    exceptions in `page.page_errors`. A failure screenshot is saved on teardown.
+    Each page records console errors in `page.console_errors`, uncaught exceptions
+    in `page.page_errors` and provider URLs its /api/ calls had no recording for in
+    `page.missing_recordings`. A failure saves a screenshot and reports those URLs.
     """
     extra_contexts = []
     pages = []
+    request.node.terra_pages = pages
     used_pool = False
 
     def _make(width=1440, height=900, mobile=False, load=True, path="/", fresh=False):
@@ -215,6 +217,15 @@ def pytest_runtest_makereport(item, call):
     outcome = yield
     rep = outcome.get_result()
     setattr(item, f"rep_{rep.when}", rep)
+    if rep.when == "call" and rep.failed:
+        missing: dict[str, set[str]] = {}
+        for page in getattr(item, "terra_pages", []):
+            for api_url, urls in getattr(page, "missing_recordings", {}).items():
+                missing.setdefault(api_url, set()).update(urls)
+        rerun = f"TERRA_PROVIDERS=record E2E_OFFLINE=0 npm run e2e -- -k '{getattr(item, 'originalname', item.name)}'"
+        report = H.missing_recordings_report(missing, rerun)
+        if report:
+            rep.sections.append(("provider answers with no recording", report))
     tier = _tier_of(item)
     if rep.when == "call" or (rep.when == "setup" and not rep.passed):
         if hasattr(rep, "wasxfail"):

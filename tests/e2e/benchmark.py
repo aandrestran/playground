@@ -57,7 +57,7 @@ def sample(browser, width, height, touch):
     )
     try:
         page = context.new_page()
-        page.route("**/*", H.bundled_only)
+        page.route("**/*", H.offline_route())
         page.add_init_script(INSTRUMENT_WEBGL)
         page.goto(H.BASE_URL, wait_until="domcontentloaded")
         page.wait_for_function("() => window.terraBenchmarkFrames.length >= 36", timeout=H.APP_READY_TIMEOUT_MS)

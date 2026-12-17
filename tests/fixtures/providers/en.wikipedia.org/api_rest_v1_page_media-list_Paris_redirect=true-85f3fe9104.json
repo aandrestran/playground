@@ -1,0 +1,1403 @@
+{
+  "url": "https://en.wikipedia.org/api/rest_v1/page/media-list/Paris?redirect=true",
+  "recordedAt": "2026-12-17T14:21:29.314Z",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8; profile=\"https://www.mediawiki.org/wiki/Specs/MediaList/1.1.0\"",
+  "body": {
+    "revision": "1391730550",
+    "tid": "6fe5c83c-f8be-11f1-ae4a-7633e68f8a68",
+    "items": [
+      {
+        "title": "File:La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques,_Paris_août_2014_(2).jpg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/4b/La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques%2C_Paris_ao%C3%BBt_2014_%282%29.jpg/500px-La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques%2C_Paris_ao%C3%BBt_2014_%282%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/4b/La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques%2C_Paris_ao%C3%BBt_2014_%282%29.jpg/1280px-La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques%2C_Paris_ao%C3%BBt_2014_%282%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Notre-Dame_de_Paris_2013-07-24.jpg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/a/af/Notre-Dame_de_Paris_2013-07-24.jpg/500px-Notre-Dame_de_Paris_2013-07-24.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/a/af/Notre-Dame_de_Paris_2013-07-24.jpg/1280px-Notre-Dame_de_Paris_2013-07-24.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Basilique_du_Sacré-Cœur_de_Montmartre,_Paris_18e_140223_2.jpg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/47/Basilique_du_Sacr%C3%A9-C%C5%93ur_de_Montmartre%2C_Paris_18e_140223_2.jpg/500px-Basilique_du_Sacr%C3%A9-C%C5%93ur_de_Montmartre%2C_Paris_18e_140223_2.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/47/Basilique_du_Sacr%C3%A9-C%C5%93ur_de_Montmartre%2C_Paris_18e_140223_2.jpg/1280px-Basilique_du_Sacr%C3%A9-C%C5%93ur_de_Montmartre%2C_Paris_18e_140223_2.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Panthéon_-_Paris_V_(FR75)_-_2025-03-29_-_1.jpg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/76/Panth%C3%A9on_-_Paris_V_%28FR75%29_-_2025-03-29_-_1.jpg/500px-Panth%C3%A9on_-_Paris_V_%28FR75%29_-_2025-03-29_-_1.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/76/Panth%C3%A9on_-_Paris_V_%28FR75%29_-_2025-03-29_-_1.jpg/1280px-Panth%C3%A9on_-_Paris_V_%28FR75%29_-_2025-03-29_-_1.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Arc_de_Triomphe_HDR_2007.jpg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/6d/Arc_de_Triomphe_HDR_2007.jpg/500px-Arc_de_Triomphe_HDR_2007.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/6d/Arc_de_Triomphe_HDR_2007.jpg/1280px-Arc_de_Triomphe_HDR_2007.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Palais_Garnier_-_Paris_IX_(FR75)_-_2022-01-22_-_1.jpg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/72/Palais_Garnier_-_Paris_IX_%28FR75%29_-_2022-01-22_-_1.jpg/500px-Palais_Garnier_-_Paris_IX_%28FR75%29_-_2022-01-22_-_1.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/72/Palais_Garnier_-_Paris_IX_%28FR75%29_-_2022-01-22_-_1.jpg/1280px-Palais_Garnier_-_Paris_IX_%28FR75%29_-_2022-01-22_-_1.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Louvre_Courtyard,_Looking_West.jpg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/a/a2/Louvre_Courtyard%2C_Looking_West.jpg/500px-Louvre_Courtyard%2C_Looking_West.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/a/a2/Louvre_Courtyard%2C_Looking_West.jpg/1280px-Louvre_Courtyard%2C_Looking_West.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Drapeau_des_armes_de_la_ville_de_Paris.svg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/ea/Drapeau_des_armes_de_la_ville_de_Paris.svg/500px-Drapeau_des_armes_de_la_ville_de_Paris.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:Armoiries_de_la_ville_de_Paris_(1949).svg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/51/Armoiries_de_la_ville_de_Paris_%281949%29.svg/500px-Armoiries_de_la_ville_de_Paris_%281949%29.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:Ville_de_Paris_logo.svg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/55/Ville_de_Paris_logo.svg/500px-Ville_de_Paris_logo.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:France_relief_location_map.jpg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/f/f7/France_relief_location_map.jpg/500px-France_relief_location_map.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/f/f7/France_relief_location_map.jpg/1280px-France_relief_location_map.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Ile-de-France_region_relief_location_map.jpg",
+        "leadImage": false,
+        "section_id": 0,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/2/22/Ile-de-France_region_relief_location_map.jpg/500px-Ile-de-France_region_relief_location_map.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/2/22/Ile-de-France_region_relief_location_map.jpg/1280px-Ile-de-France_region_relief_location_map.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:ParisiiCoins.jpg",
+        "leadImage": false,
+        "section_id": 3,
+        "type": "image",
+        "caption": {
+          "html": "Gold coins minted by the <a rel=\"mw:WikiLink\" href=\"./Parisii_(Gaul)\" title=\"Parisii (Gaul)\" id=\"mw9A\">Parisii</a>, 1st century BC",
+          "text": "Gold coins minted by the Parisii, 1st century BC"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/b/b9/ParisiiCoins.jpg/500px-ParisiiCoins.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:FranceEnglandCard2_052.jpg",
+        "leadImage": false,
+        "section_id": 3,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Wall_of_Philip_II_Augustus\" title=\"Wall of Philip II Augustus\" id=\"mwAS8\">Wall of Philippe Auguste</a>, oldest city wall in Paris",
+          "text": "The Wall of Philippe Auguste, oldest city wall in Paris"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/FranceEnglandCard2_052.jpg/500px-FranceEnglandCard2_052.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/FranceEnglandCard2_052.jpg/1280px-FranceEnglandCard2_052.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Palais_de_la_Cite.jpg",
+        "leadImage": false,
+        "section_id": 4,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Palais_de_la_Cité\" title=\"Palais de la Cité\" id=\"mwAVU\">Palais de la Cité</a> and <a rel=\"mw:WikiLink\" href=\"./Sainte-Chapelle\" title=\"Sainte-Chapelle\" id=\"mwAVY\">Sainte-Chapelle</a>, viewed from the Left Bank, from the <a rel=\"mw:WikiLink\" href=\"./Très_Riches_Heures_du_duc_de_Berry\" title=\"Très Riches Heures du duc de Berry\" class=\"mw-redirect\" id=\"mwAVc\">Très Riches Heures du duc de Berry</a>, June 1410",
+          "text": "The Palais de la Cité and Sainte-Chapelle, viewed from the Left Bank, from the Très Riches Heures du duc de Berry, June 1410"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/ec/Palais_de_la_Cite.jpg/500px-Palais_de_la_Cite.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:P1030887_Paris_IV_hôtel_de_Sens_rwk.JPG",
+        "leadImage": false,
+        "section_id": 4,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Hôtel_de_Sens\" title=\"Hôtel de Sens\" id=\"mwAZI\">Hôtel de Sens</a> (<abbr title=\"circa\" about=\"#mwt180\" typeof=\"mw:Transclusion\" id=\"mwAZM\" data-mw=\"{&quot;parts&quot;:[{&quot;template&quot;:{&quot;target&quot;:{&quot;wt&quot;:&quot;Circa&quot;,&quot;href&quot;:&quot;./Template:Circa&quot;},&quot;params&quot;:{},&quot;i&quot;:0}}]}\">c.</abbr> 15th–16th), former residence of the Archbishop of Sens",
+          "text": "The Hôtel de Sens (c. 15th–16th), former residence of the Archbishop of Sens"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/3/30/P1030887_Paris_IV_h%C3%B4tel_de_Sens_rwk.JPG/500px-P1030887_Paris_IV_h%C3%B4tel_de_Sens_rwk.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/3/30/P1030887_Paris_IV_h%C3%B4tel_de_Sens_rwk.JPG/1280px-P1030887_Paris_IV_h%C3%B4tel_de_Sens_rwk.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Plan_de_Paris_en_1657.JPG",
+        "leadImage": false,
+        "section_id": 4,
+        "type": "image",
+        "caption": {
+          "html": "Lutetia Parisiorum vulgo Paris, Plan de Paris en 1657, <a rel=\"mw:WikiLink\" href=\"./Jan_Janssonius\" title=\"Jan Janssonius\" id=\"mwAcU\">Jan Janssonius</a>",
+          "text": "Lutetia Parisiorum vulgo Paris, Plan de Paris en 1657, Jan Janssonius"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/Plan_de_Paris_en_1657.JPG/500px-Plan_de_Paris_en_1657.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/Plan_de_Paris_en_1657.JPG/1280px-Plan_de_Paris_en_1657.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Prise_de_la_Bastille.jpg",
+        "leadImage": false,
+        "section_id": 5,
+        "type": "image",
+        "caption": {
+          "html": "The storming of the <a rel=\"mw:WikiLink\" href=\"./Bastille\" title=\"Bastille\" id=\"mwAgg\">Bastille</a> on 14 July 1789, by <a rel=\"mw:WikiLink\" href=\"./Jean-Pierre_Houël\" title=\"Jean-Pierre Houël\" id=\"mwAgk\">Jean-Pierre Houël</a>",
+          "text": "The storming of the Bastille on 14 July 1789, by Jean-Pierre Houël"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/4e/Prise_de_la_Bastille.jpg/500px-Prise_de_la_Bastille.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/4e/Prise_de_la_Bastille.jpg/1280px-Prise_de_la_Bastille.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Louis-Emile_Durandelle,_The_Eiffel_Tower_-_State_of_the_Construction,_1888.jpg",
+        "leadImage": false,
+        "section_id": 5,
+        "type": "image",
+        "caption": {
+          "html": "The Eiffel Tower, under construction in November 1888, startled Parisians—and the world—with its modernity.",
+          "text": "The Eiffel Tower, under construction in November 1888, startled Parisians—and the world—with its modernity."
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/1/14/Louis-Emile_Durandelle%2C_The_Eiffel_Tower_-_State_of_the_Construction%2C_1888.jpg/500px-Louis-Emile_Durandelle%2C_The_Eiffel_Tower_-_State_of_the_Construction%2C_1888.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/1/14/Louis-Emile_Durandelle%2C_The_Eiffel_Tower_-_State_of_the_Construction%2C_1888.jpg/1280px-Louis-Emile_Durandelle%2C_The_Eiffel_Tower_-_State_of_the_Construction%2C_1888.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:The_Liberation_of_Paris,_25_-_26_August_1944_HU66477.jpg",
+        "leadImage": false,
+        "section_id": 6,
+        "type": "image",
+        "caption": {
+          "html": "General <a rel=\"mw:WikiLink\" href=\"./Charles_de_Gaulle\" title=\"Charles de Gaulle\" id=\"mwAsM\">Charles de Gaulle</a> on the Champs-Élysées celebrating the liberation of Paris, 26 August 1944",
+          "text": "General Charles de Gaulle on the Champs-Élysées celebrating the liberation of Paris, 26 August 1944"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/0/08/The_Liberation_of_Paris%2C_25_-_26_August_1944_HU66477.jpg/500px-The_Liberation_of_Paris%2C_25_-_26_August_1944_HU66477.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/0/08/The_Liberation_of_Paris%2C_25_-_26_August_1944_HU66477.jpg/1280px-The_Liberation_of_Paris%2C_25_-_26_August_1944_HU66477.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Marche_hommage_Charlie_hebdo_et_aux_victimes_des_attentats_de_janvier_2015_(17).jpg",
+        "leadImage": false,
+        "section_id": 6,
+        "type": "image",
+        "caption": {
+          "html": "Demonstrators at the <a rel=\"mw:WikiLink\" href=\"./Place_de_la_République\" title=\"Place de la République\" id=\"mwAzM\">Place de la République</a>, Paris, 11 January 2015, during the <a rel=\"mw:WikiLink\" href=\"./Republican_marches\" title=\"Republican marches\" id=\"mwAzQ\">Republican marches</a> after the <a rel=\"mw:WikiLink\" href=\"./Charlie_Hebdo_shooting\" title=\"Charlie Hebdo shooting\" id=\"mwAzU\"><i id=\"mwAzY\">Charlie Hebdo</i> shooting</a>",
+          "text": "Demonstrators at the Place de la République, Paris, 11 January 2015, during the Republican marches after the Charlie Hebdo shooting"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e9/Marche_hommage_Charlie_hebdo_et_aux_victimes_des_attentats_de_janvier_2015_%2817%29.jpg/500px-Marche_hommage_Charlie_hebdo_et_aux_victimes_des_attentats_de_janvier_2015_%2817%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e9/Marche_hommage_Charlie_hebdo_et_aux_victimes_des_attentats_de_janvier_2015_%2817%29.jpg/1280px-Marche_hommage_Charlie_hebdo_et_aux_victimes_des_attentats_de_janvier_2015_%2817%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Paris,_France_ESA24382977.jpeg",
+        "leadImage": false,
+        "section_id": 7,
+        "type": "image",
+        "caption": {
+          "html": "A 2022 satellite image of Paris, by ESA's <a rel=\"mw:WikiLink\" href=\"./Sentinel-2\" title=\"Sentinel-2\" id=\"mwA50\">Sentinel-2</a> mission",
+          "text": "A 2022 satellite image of Paris, by ESA's Sentinel-2 mission"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/b/b4/Paris%2C_France_ESA24382977.jpeg/500px-Paris%2C_France_ESA24382977.jpeg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/b/b4/Paris%2C_France_ESA24382977.jpeg/1280px-Paris%2C_France_ESA24382977.jpeg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Paris_raining_autumn_cityscape_(8252181936).jpg",
+        "leadImage": false,
+        "section_id": 8,
+        "type": "image",
+        "caption": {
+          "html": "Autumn in <a rel=\"mw:WikiLink\" href=\"./Avenue_Raphaël?action=edit&amp;redlink=1\" title=\"Avenue Raphaël\" about=\"#mwt401\" typeof=\"mw:Transclusion mw:LocalizedAttrs\" class=\"new\" id=\"mwA8w\" data-mw=\"{&quot;parts&quot;:[{&quot;template&quot;:{&quot;target&quot;:{&quot;wt&quot;:&quot;interlanguage link&quot;,&quot;href&quot;:&quot;./Template:Interlanguage_link&quot;},&quot;params&quot;:{&quot;1&quot;:{&quot;wt&quot;:&quot;Avenue Raphaël&quot;},&quot;2&quot;:{&quot;wt&quot;:&quot;fr&quot;}},&quot;i&quot;:0}}]}\" data-mw-i18n=\"{&quot;title&quot;:{&quot;lang&quot;:&quot;x-page&quot;,&quot;key&quot;:&quot;red-link-title&quot;,&quot;params&quot;:[&quot;Avenue Raphaël&quot;]}}\">Avenue Raphaël</a><span class=\"noprint\" style=\"font-style: normal;font-size:85%;\" about=\"#mwt401\" id=\"mwA80\"><span typeof=\"mw:Entity\">&nbsp;</span><span typeof=\"mw:Entity\">[</span><a rel=\"mw:WikiLink/Interwiki\" href=\"https://fr.wikipedia.org/wiki/Avenue%20Raphaël\" title=\"fr:Avenue Raphaël\" class=\"extiw\">fr</a><span typeof=\"mw:Entity\">]</span></span>, Paris",
+          "text": "Autumn in Avenue Raphaël [fr], Paris"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e3/Paris_raining_autumn_cityscape_%288252181936%29.jpg/500px-Paris_raining_autumn_cityscape_%288252181936%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e3/Paris_raining_autumn_cityscape_%288252181936%29.jpg/1280px-Paris_raining_autumn_cityscape_%288252181936%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Paris_plan_jms.png",
+        "leadImage": false,
+        "section_id": 10,
+        "type": "image",
+        "caption": {
+          "html": "A map of the <a rel=\"mw:WikiLink\" href=\"./Arrondissements_of_Paris\" title=\"Arrondissements of Paris\" id=\"mwBCc\">arrondissements of Paris</a>",
+          "text": "A map of the arrondissements of Paris"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/d/d7/Paris_plan_jms.png/500px-Paris_plan_jms.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/d/d7/Paris_plan_jms.png/1280px-Paris_plan_jms.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Paris,_Hôtel_de_Ville_--_2014_--_1714.jpg",
+        "leadImage": false,
+        "section_id": 10,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Hôtel_de_Ville,_Paris\" title=\"Hôtel de Ville, Paris\" id=\"mwBDk\">Hôtel de Ville</a>, or city hall",
+          "text": "The Hôtel de Ville, or city hall"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/50/Paris%2C_H%C3%B4tel_de_Ville_--_2014_--_1714.jpg/500px-Paris%2C_H%C3%B4tel_de_Ville_--_2014_--_1714.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/50/Paris%2C_H%C3%B4tel_de_Ville_--_2014_--_1714.jpg/1280px-Paris%2C_H%C3%B4tel_de_Ville_--_2014_--_1714.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Établissements_publics_territoriaux_du_Grand_Paris_et_trois_départements.svg",
+        "leadImage": false,
+        "section_id": 11,
+        "type": "image",
+        "caption": {
+          "html": "A map of the Greater Paris Metropolis and its governing territories",
+          "text": "A map of the Greater Paris Metropolis and its governing territories"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/%C3%89tablissements_publics_territoriaux_du_Grand_Paris_et_trois_d%C3%A9partements.svg/500px-%C3%89tablissements_publics_territoriaux_du_Grand_Paris_et_trois_d%C3%A9partements.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/f/f8/%C3%89tablissements_publics_territoriaux_du_Grand_Paris_et_trois_d%C3%A9partements.svg/1280px-%C3%89tablissements_publics_territoriaux_du_Grand_Paris_et_trois_d%C3%A9partements.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Secretary_Pompeo_Arrives_to_Meet_with_French_Foreign_Minister_Le_Drian_in_Paris_(50610423656).jpg",
+        "leadImage": false,
+        "section_id": 13,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Élysée_Palace\" title=\"Élysée Palace\" id=\"mwBJo\">Élysée Palace</a>, official residence of the <a rel=\"mw:WikiLink\" href=\"./President_of_France\" title=\"President of France\" id=\"mwBJs\">President of France</a>",
+          "text": "The Élysée Palace, official residence of the President of France"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/48/Secretary_Pompeo_Arrives_to_Meet_with_French_Foreign_Minister_Le_Drian_in_Paris_%2850610423656%29.jpg/500px-Secretary_Pompeo_Arrives_to_Meet_with_French_Foreign_Minister_Le_Drian_in_Paris_%2850610423656%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/48/Secretary_Pompeo_Arrives_to_Meet_with_French_Foreign_Minister_Le_Drian_in_Paris_%2850610423656%29.jpg/1280px-Secretary_Pompeo_Arrives_to_Meet_with_French_Foreign_Minister_Le_Drian_in_Paris_%2850610423656%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Conseil_d'Etat_Paris_WA.jpg",
+        "leadImage": false,
+        "section_id": 13,
+        "type": "image",
+        "caption": {
+          "html": "The Palais-Royal, residence of the <a rel=\"mw:WikiLink\" href=\"./Conseil_d'État_(France)\" title=\"Conseil d'État (France)\" class=\"mw-redirect\" id=\"mwBMI\">Conseil d'État</a>",
+          "text": "The Palais-Royal, residence of the Conseil d'État"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Conseil_d%27Etat_Paris_WA.jpg/500px-Conseil_d%27Etat_Paris_WA.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/85/Conseil_d%27Etat_Paris_WA.jpg/1280px-Conseil_d%27Etat_Paris_WA.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Gendarmerie_BMW_R1100RT.jpg",
+        "leadImage": false,
+        "section_id": 14,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./National_Gendarmerie\" title=\"National Gendarmerie\" id=\"mwBOk\">Gendarmerie</a> motorcyclists",
+          "text": "Gendarmerie motorcyclists"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/f/ff/Gendarmerie_BMW_R1100RT.jpg/500px-Gendarmerie_BMW_R1100RT.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/f/ff/Gendarmerie_BMW_R1100RT.jpg/1280px-Gendarmerie_BMW_R1100RT.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Tour_Eiffel_360_Panorama.jpg",
+        "leadImage": false,
+        "section_id": 15,
+        "type": "image",
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/a/ae/Tour_Eiffel_360_Panorama.jpg/500px-Tour_Eiffel_360_Panorama.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/a/ae/Tour_Eiffel_360_Panorama.jpg/1280px-Tour_Eiffel_360_Panorama.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Rue_de_Rivoli_at_night,_Paris_August_2013.jpg",
+        "leadImage": false,
+        "section_id": 16,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Rue_de_Rivoli\" title=\"Rue de Rivoli\" id=\"mwBRQ\">Rue de Rivoli</a>",
+          "text": "The Rue de Rivoli"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/9/97/Rue_de_Rivoli_at_night%2C_Paris_August_2013.jpg/500px-Rue_de_Rivoli_at_night%2C_Paris_August_2013.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/9/97/Rue_de_Rivoli_at_night%2C_Paris_August_2013.jpg/1280px-Rue_de_Rivoli_at_night%2C_Paris_August_2013.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Paris_Place_des_Vosges_02.jpg",
+        "leadImage": false,
+        "section_id": 16,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Place_des_Vosges\" title=\"Place des Vosges\" id=\"mwBRk\">Place des Vosges</a>, the oldest planned square in Paris",
+          "text": "The Place des Vosges, the oldest planned square in Paris"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/43/Paris_Place_des_Vosges_02.jpg/500px-Paris_Place_des_Vosges_02.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/43/Paris_Place_des_Vosges_02.jpg/1280px-Paris_Place_des_Vosges_02.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Front_de_Seine_-_Paris_15.jpg",
+        "leadImage": false,
+        "section_id": 17,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Front_de_Seine\" title=\"Front de Seine\" id=\"mwBUc\">Front de Seine</a> development along the river <a rel=\"mw:WikiLink\" href=\"./Seine\" title=\"Seine\" id=\"mwBUg\">Seine</a>",
+          "text": "Front de Seine development along the river Seine"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/68/Front_de_Seine_-_Paris_15.jpg/500px-Front_de_Seine_-_Paris_15.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/68/Front_de_Seine_-_Paris_15.jpg/1280px-Front_de_Seine_-_Paris_15.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Paris,_France,_September_24,_2016_SkySat.jpg",
+        "leadImage": false,
+        "section_id": 18,
+        "type": "image",
+        "caption": {
+          "html": "Western Paris in 2016, photographed by a <a rel=\"mw:WikiLink\" href=\"./SkySat\" title=\"SkySat\" id=\"mwBW4\">SkySat</a> satellite",
+          "text": "Western Paris in 2016, photographed by a SkySat satellite"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/d/da/Paris%2C_France%2C_September_24%2C_2016_SkySat.jpg/500px-Paris%2C_France%2C_September_24%2C_2016_SkySat.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/d/da/Paris%2C_France%2C_September_24%2C_2016_SkySat.jpg/1280px-Paris%2C_France%2C_September_24%2C_2016_SkySat.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:West_of_Paris_seen_from_Tour_Montparnasse_-_2019-09-18.jpg",
+        "leadImage": false,
+        "section_id": 18,
+        "type": "image",
+        "caption": {
+          "html": "West of Paris seen from <a rel=\"mw:WikiLink\" href=\"./Tour_Montparnasse\" title=\"Tour Montparnasse\" id=\"mwBXM\">Tour Montparnasse</a>, 2019",
+          "text": "West of Paris seen from Tour Montparnasse, 2019"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/56/West_of_Paris_seen_from_Tour_Montparnasse_-_2019-09-18.jpg/500px-West_of_Paris_seen_from_Tour_Montparnasse_-_2019-09-18.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/56/West_of_Paris_seen_from_Tour_Montparnasse_-_2019-09-18.jpg/1280px-West_of_Paris_seen_from_Tour_Montparnasse_-_2019-09-18.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Paris_population_pyramid.svg",
+        "leadImage": false,
+        "section_id": 19,
+        "type": "image",
+        "caption": {
+          "html": "City of Paris population pyramid in 2022",
+          "text": "City of Paris population pyramid in 2022"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/f/fb/Paris_population_pyramid.svg/500px-Paris_population_pyramid.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/f/fb/Paris_population_pyramid.svg/1280px-Paris_population_pyramid.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Le_sacre_coeur.jpg",
+        "leadImage": false,
+        "section_id": 21,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Sacré-Cœur,_Paris\" title=\"Sacré-Cœur, Paris\" id=\"mwBmU\">Sacré-Cœur</a> in <a rel=\"mw:WikiLink\" href=\"./Montmartre\" title=\"Montmartre\" id=\"mwBmY\">Montmartre</a>",
+          "text": "Sacré-Cœur in Montmartre"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/c/c5/Le_sacre_coeur.jpg/500px-Le_sacre_coeur.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/c/c5/Le_sacre_coeur.jpg/1280px-Le_sacre_coeur.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:La_Défense_depuis_l'Arc_de_Triomphe_Janvier_2023_(cropped).jpg",
+        "leadImage": false,
+        "section_id": 22,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./La_Défense\" title=\"La Défense\" id=\"mwBo0\">La Défense</a>, the largest dedicated business district in Europe, located to the west of Paris<sup about=\"#mwt698\" class=\"mw-ref reference\" id=\"cite_ref-France.fr_181-0\" rel=\"dc:references\" typeof=\"mw:Extension/ref\" data-mw=\"{&quot;name&quot;:&quot;ref&quot;,&quot;attrs&quot;:{&quot;name&quot;:&quot;France.fr&quot;},&quot;body&quot;:{&quot;id&quot;:&quot;mw-reference-text-cite_note-France.fr-181&quot;}}\"><a href=\"./Paris#cite_note-France.fr-181\" class=\"mw-selflink-fragment\" id=\"mwBo4\"><span class=\"mw-reflink-text\" id=\"mwBo8\"><span class=\"cite-bracket\" id=\"mwBpA\">[</span>178<span class=\"cite-bracket\" id=\"mwBpE\">]</span></span></a></sup>",
+          "text": "La Défense, the largest dedicated business district in Europe, located to the west of Paris[178]"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/b/bf/La_D%C3%A9fense_depuis_l%27Arc_de_Triomphe_Janvier_2023_%28cropped%29.jpg/500px-La_D%C3%A9fense_depuis_l%27Arc_de_Triomphe_Janvier_2023_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/b/bf/La_D%C3%A9fense_depuis_l%27Arc_de_Triomphe_Janvier_2023_%28cropped%29.jpg/1280px-La_D%C3%A9fense_depuis_l%27Arc_de_Triomphe_Janvier_2023_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Italiens12.jpg",
+        "leadImage": false,
+        "section_id": 22,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Headquarters\" title=\"Headquarters\" id=\"mwBpY\">headquarters</a> of <a rel=\"mw:WikiLink\" href=\"./BNP_Paribas\" title=\"BNP Paribas\" id=\"mwBpc\">BNP Paribas</a>, the largest banking group in Europe, in the <a rel=\"mw:WikiLink\" href=\"./Boulevard_des_Italiens\" title=\"Boulevard des Italiens\" id=\"mwBpg\">Boulevard des Italiens</a><sup about=\"#mwt701\" class=\"mw-ref reference\" id=\"cite_ref-182\" rel=\"dc:references\" typeof=\"mw:Extension/ref\" data-mw=\"{&quot;name&quot;:&quot;ref&quot;,&quot;attrs&quot;:{},&quot;body&quot;:{&quot;id&quot;:&quot;mw-reference-text-cite_note-182&quot;}}\"><a href=\"./Paris#cite_note-182\" class=\"mw-selflink-fragment\" id=\"mwBpk\"><span class=\"mw-reflink-text\" id=\"mwBpo\"><span class=\"cite-bracket\" id=\"mwBps\">[</span>179<span class=\"cite-bracket\" id=\"mwBpw\">]</span></span></a></sup>",
+          "text": "The headquarters of BNP Paribas, the largest banking group in Europe, in the Boulevard des Italiens[179]"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/3/34/Italiens12.jpg/500px-Italiens12.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/3/34/Italiens12.jpg/1280px-Italiens12.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Hotel_de_la_vaupaliere54.jpg",
+        "leadImage": false,
+        "section_id": 22,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Axa\" title=\"Axa\" id=\"mwBqE\">Axa</a> headquarters at Hôtel de La Vaupalière",
+          "text": "Axa headquarters at Hôtel de La Vaupalière"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/89/Hotel_de_la_vaupaliere54.jpg/500px-Hotel_de_la_vaupaliere54.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/89/Hotel_de_la_vaupaliere54.jpg/1280px-Hotel_de_la_vaupaliere54.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Campus_Evergreen.jpg",
+        "leadImage": false,
+        "section_id": 22,
+        "type": "image",
+        "caption": {
+          "html": "The <span title=\"French-language text\" about=\"#mwt702\" typeof=\"mw:Transclusion\" id=\"mwBqY\" data-mw=\"{&quot;parts&quot;:[{&quot;template&quot;:{&quot;target&quot;:{&quot;wt&quot;:&quot;lang&quot;,&quot;href&quot;:&quot;./Template:Lang&quot;},&quot;params&quot;:{&quot;1&quot;:{&quot;wt&quot;:&quot;fr&quot;},&quot;2&quot;:{&quot;wt&quot;:&quot;[[Crédit Agricole]]&quot;},&quot;italic&quot;:{&quot;wt&quot;:&quot;no&quot;}},&quot;i&quot;:0}}]}\"><span lang=\"fr\" style=\"font-style: normal;\"><a rel=\"mw:WikiLink\" href=\"./Crédit_Agricole\" title=\"Crédit Agricole\">Crédit Agricole</a></span></span><link rel=\"mw:PageProp/Category\" href=\"./Category:Articles_containing_French-language_text\" about=\"#mwt702\" id=\"mwBqc\"> headquarters in <a rel=\"mw:WikiLink\" href=\"./Montrouge\" title=\"Montrouge\" id=\"mwBqg\">Montrouge</a>, south of Paris<sup about=\"#mwt705\" class=\"mw-ref reference\" id=\"cite_ref-sieges_183-0\" rel=\"dc:references\" typeof=\"mw:Extension/ref\" data-mw=\"{&quot;name&quot;:&quot;ref&quot;,&quot;attrs&quot;:{&quot;name&quot;:&quot;sieges&quot;},&quot;body&quot;:{&quot;id&quot;:&quot;mw-reference-text-cite_note-sieges-183&quot;}}\"><a href=\"./Paris#cite_note-sieges-183\" class=\"mw-selflink-fragment\" id=\"mwBqk\"><span class=\"mw-reflink-text\" id=\"mwBqo\"><span class=\"cite-bracket\" id=\"mwBqs\">[</span>180<span class=\"cite-bracket\" id=\"mwBqw\">]</span></span></a></sup>",
+          "text": "The Crédit Agricole headquarters in Montrouge, south of Paris[180]"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/c/c4/Campus_Evergreen.jpg/500px-Campus_Evergreen.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:Median_income_of_Paris_and_inner_ring_(2018)_named.svg",
+        "leadImage": false,
+        "section_id": 23,
+        "type": "image",
+        "caption": {
+          "html": "The median income in Paris and its nearest departments, 2018. High income in red, low income in yellow.",
+          "text": "The median income in Paris and its nearest departments, 2018. High income in red, low income in yellow."
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/5e/Median_income_of_Paris_and_inner_ring_%282018%29_named.svg/500px-Median_income_of_Paris_and_inner_ring_%282018%29_named.svg.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:Visiter_le_Louvre_en_été_!_(4787187477).jpg",
+        "leadImage": false,
+        "section_id": 24,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Louvre\" title=\"Louvre\" id=\"mwB4Q\">Louvre</a>, the <a rel=\"mw:WikiLink\" href=\"./List_of_most-visited_art_museums\" title=\"List of most-visited art museums\" id=\"mwB4U\">most-visited art museum in the world</a>",
+          "text": "The Louvre, the most-visited art museum in the world"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/b/bf/Visiter_le_Louvre_en_%C3%A9t%C3%A9_%21_%284787187477%29.jpg/500px-Visiter_le_Louvre_en_%C3%A9t%C3%A9_%21_%284787187477%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:Renoir,_Pierre-Auguste_-_Dance_at_Le_Moulin_de_la_Galette,_1876.jpg",
+        "leadImage": false,
+        "section_id": 26,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Auguste_Renoir\" title=\"Auguste Renoir\" class=\"mw-redirect\" id=\"mwB9s\">Auguste Renoir</a>, <i id=\"mwB9w\"><a rel=\"mw:WikiLink\" href=\"./Bal_du_moulin_de_la_Galette\" title=\"Bal du moulin de la Galette\" id=\"mwB90\">Bal du moulin de la Galette</a></i>, 1876, oil on canvas, <span about=\"#mwt811\" typeof=\"mw:Transclusion\" id=\"mwB94\" data-mw=\"{&quot;parts&quot;:[{&quot;template&quot;:{&quot;target&quot;:{&quot;wt&quot;:&quot;cvt&quot;,&quot;href&quot;:&quot;./Template:Cvt&quot;},&quot;params&quot;:{&quot;1&quot;:{&quot;wt&quot;:&quot;131&quot;},&quot;2&quot;:{&quot;wt&quot;:&quot;x&quot;},&quot;3&quot;:{&quot;wt&quot;:&quot;175&quot;},&quot;4&quot;:{&quot;wt&quot;:&quot;cm&quot;},&quot;5&quot;:{&quot;wt&quot;:&quot;0&quot;}},&quot;i&quot;:0}}]}\">131</span><span typeof=\"mw:Entity\" about=\"#mwt811\">&nbsp;</span><span about=\"#mwt811\">cm ×</span><span typeof=\"mw:Entity\" about=\"#mwt811\">&nbsp;</span><span about=\"#mwt811\">175</span><span typeof=\"mw:Entity\" about=\"#mwt811\">&nbsp;</span><span about=\"#mwt811\">cm (52</span><span typeof=\"mw:Entity\" about=\"#mwt811\">&nbsp;</span><span about=\"#mwt811\">in ×</span><span typeof=\"mw:Entity\" about=\"#mwt811\">&nbsp;</span><span about=\"#mwt811\">69</span><span typeof=\"mw:Entity\" about=\"#mwt811\">&nbsp;</span><span about=\"#mwt811\">in)</span>, <a rel=\"mw:WikiLink\" href=\"./Musée_d'Orsay\" title=\"Musée d'Orsay\" id=\"mwB98\">Musée d'Orsay</a>",
+          "text": "Auguste Renoir, Bal du moulin de la Galette, 1876, oil on canvas, 131 cm × 175 cm (52 in × 69 in), Musée d'Orsay"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/Renoir%2C_Pierre-Auguste_-_Dance_at_Le_Moulin_de_la_Galette%2C_1876.jpg/500px-Renoir%2C_Pierre-Auguste_-_Dance_at_Le_Moulin_de_la_Galette%2C_1876.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/6f/Renoir%2C_Pierre-Auguste_-_Dance_at_Le_Moulin_de_la_Galette%2C_1876.jpg/1280px-Renoir%2C_Pierre-Auguste_-_Dance_at_Le_Moulin_de_la_Galette%2C_1876.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:MuseeOrsay_20070324.jpg",
+        "leadImage": false,
+        "section_id": 27,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Musée_d'Orsay\" title=\"Musée d'Orsay\" id=\"mwCCk\">Musée d'Orsay</a>",
+          "text": "Musée d'Orsay"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/80/MuseeOrsay_20070324.jpg/500px-MuseeOrsay_20070324.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/80/MuseeOrsay_20070324.jpg/1280px-MuseeOrsay_20070324.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Musée_du_quai_Branly.jpg",
+        "leadImage": false,
+        "section_id": 27,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Musée_du_Quai_Branly_–_Jacques_Chirac\" title=\"Musée du Quai Branly – Jacques Chirac\" id=\"mwCC4\">Musée du quai Branly</a>",
+          "text": "Musée du quai Branly"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/84/Mus%C3%A9e_du_quai_Branly.jpg/500px-Mus%C3%A9e_du_quai_Branly.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:Bastille_Opera_House_-_Paris,_2011.jpg",
+        "leadImage": false,
+        "section_id": 28,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Opéra_Bastille\" title=\"Opéra Bastille\" id=\"mwCHc\">Opéra Bastille</a>",
+          "text": "The Opéra Bastille"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/en/thumb/1/11/Bastille_Opera_House_-_Paris%2C_2011.jpg/500px-Bastille_Opera_House_-_Paris%2C_2011.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/en/thumb/1/11/Bastille_Opera_House_-_Paris%2C_2011.jpg/1280px-Bastille_Opera_House_-_Paris%2C_2011.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:CFfacadePlacedelOpera.png",
+        "leadImage": false,
+        "section_id": 28,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Comédie_Française\" title=\"Comédie Française\" class=\"mw-redirect\" id=\"mwCI0\">Comédie Française</a> (Salle Richelieu)",
+          "text": "The Comédie Française (Salle Richelieu)"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/42/CFfacadePlacedelOpera.png/500px-CFfacadePlacedelOpera.png?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:Victor_Hugo_by_Étienne_Carjat_1876_-_full.jpg",
+        "leadImage": false,
+        "section_id": 29,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Victor_Hugo\" title=\"Victor Hugo\" id=\"mwCLk\">Victor Hugo</a>",
+          "text": "Victor Hugo"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Victor_Hugo_by_%C3%89tienne_Carjat_1876_-_full.jpg/500px-Victor_Hugo_by_%C3%89tienne_Carjat_1876_-_full.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/Victor_Hugo_by_%C3%89tienne_Carjat_1876_-_full.jpg/1280px-Victor_Hugo_by_%C3%89tienne_Carjat_1876_-_full.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Olympia_facade.jpg",
+        "leadImage": false,
+        "section_id": 30,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Olympia_(Paris)\" title=\"Olympia (Paris)\" id=\"mwCRI\">Olympia</a> music hall",
+          "text": "Olympia music hall"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/7e/Olympia_facade.jpg/500px-Olympia_facade.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/7e/Olympia_facade.jpg/1280px-Olympia_facade.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Moulin_Rouge,_Paris_April_2011.jpg",
+        "leadImage": false,
+        "section_id": 30,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Moulin_Rouge\" title=\"Moulin Rouge\" id=\"mwCXE\">Moulin Rouge</a> has hosted many singers including Parisian <a rel=\"mw:WikiLink\" href=\"./Édith_Piaf\" title=\"Édith Piaf\" id=\"mwCXI\">Édith Piaf</a>",
+          "text": "The Moulin Rouge has hosted many singers including Parisian Édith Piaf"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/78/Moulin_Rouge%2C_Paris_April_2011.jpg/500px-Moulin_Rouge%2C_Paris_April_2011.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/78/Moulin_Rouge%2C_Paris_April_2011.jpg/1280px-Moulin_Rouge%2C_Paris_April_2011.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Cinématographe_Lumière_Poster.jpg",
+        "leadImage": false,
+        "section_id": 31,
+        "type": "image",
+        "caption": {
+          "html": "A poster for the <a rel=\"mw:WikiLink\" href=\"./Auguste_and_Louis_Lumière\" title=\"Auguste and Louis Lumière\" class=\"mw-redirect\" id=\"mwCas\">Lumière brothers</a> 1895 film <i id=\"mwCaw\"><a rel=\"mw:WikiLink\" href=\"./L'Arroseur_Arrosé\" title=\"L'Arroseur Arrosé\" id=\"mwCa0\">L'Arroseur Arrosé</a></i>, the earliest comedy, and the first film to portray a fictional story",
+          "text": "A poster for the Lumière brothers 1895 film L'Arroseur Arrosé, the earliest comedy, and the first film to portray a fictional story"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/Cin%C3%A9matographe_Lumi%C3%A8re_Poster.jpg/500px-Cin%C3%A9matographe_Lumi%C3%A8re_Poster.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/Cin%C3%A9matographe_Lumi%C3%A8re_Poster.jpg/1280px-Cin%C3%A9matographe_Lumi%C3%A8re_Poster.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Le_Zimmer,_restaurant_in_Paris.jpg",
+        "leadImage": false,
+        "section_id": 32,
+        "type": "image",
+        "caption": {
+          "html": "Le Zimmer, on the <a rel=\"mw:WikiLink\" href=\"./Place_du_Châtelet\" title=\"Place du Châtelet\" id=\"mwCc8\">Place du Châtelet</a>",
+          "text": "Le Zimmer, on the Place du Châtelet"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/2/21/Le_Zimmer%2C_restaurant_in_Paris.jpg/500px-Le_Zimmer%2C_restaurant_in_Paris.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/2/21/Le_Zimmer%2C_restaurant_in_Paris.jpg/1280px-Le_Zimmer%2C_restaurant_in_Paris.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Lesdeuxmagots.jpg",
+        "leadImage": false,
+        "section_id": 32,
+        "type": "image",
+        "caption": {
+          "html": "<span title=\"French-language text\" about=\"#mwt962\" typeof=\"mw:Transclusion\" id=\"mwCgA\" data-mw=\"{&quot;parts&quot;:[{&quot;template&quot;:{&quot;target&quot;:{&quot;wt&quot;:&quot;lang&quot;,&quot;href&quot;:&quot;./Template:Lang&quot;},&quot;params&quot;:{&quot;1&quot;:{&quot;wt&quot;:&quot;fr&quot;},&quot;2&quot;:{&quot;wt&quot;:&quot;[[Les Deux Magots]]&quot;},&quot;italic&quot;:{&quot;wt&quot;:&quot;no&quot;}},&quot;i&quot;:0}}]}\"><span lang=\"fr\" style=\"font-style: normal;\"><a rel=\"mw:WikiLink\" href=\"./Les_Deux_Magots\" title=\"Les Deux Magots\">Les Deux Magots</a></span></span><link rel=\"mw:PageProp/Category\" href=\"./Category:Articles_containing_French-language_text\" about=\"#mwt962\" id=\"mwCgE\"> café on Boulevard Saint-Germain",
+          "text": "Les Deux Magots café on Boulevard Saint-Germain"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/64/Lesdeuxmagots.jpg/500px-Lesdeuxmagots.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/6/64/Lesdeuxmagots.jpg/1280px-Lesdeuxmagots.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Magdalena_Frackowiak.jpg",
+        "leadImage": false,
+        "section_id": 33,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Magdalena_Frackowiak\" title=\"Magdalena Frackowiak\" class=\"mw-redirect\" id=\"mwCiE\">Magdalena Frackowiak</a> at <a rel=\"mw:WikiLink\" href=\"./Paris_Fashion_Week\" title=\"Paris Fashion Week\" id=\"mwCiI\">Paris Fashion Week</a>, Autumn 2011",
+          "text": "Magdalena Frackowiak at Paris Fashion Week, Autumn 2011"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/3/3d/Magdalena_Frackowiak.jpg/500px-Magdalena_Frackowiak.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:Siège_Figaro,_14_boulevard_Haussmann,_Paris_9e.jpg",
+        "leadImage": false,
+        "section_id": 35,
+        "type": "image",
+        "caption": {
+          "html": "Founded in 1826, <i id=\"mwCnk\"><a rel=\"mw:WikiLink\" href=\"./Le_Figaro\" title=\"Le Figaro\" id=\"mwCno\">Le Figaro</a></i> is still considered a <a rel=\"mw:WikiLink\" href=\"./Newspaper_of_record\" title=\"Newspaper of record\" id=\"mwCns\">newspaper of record</a>.<sup about=\"#mwt1003\" class=\"mw-ref reference\" id=\"cite_ref-260\" rel=\"dc:references\" typeof=\"mw:Extension/ref\" data-mw=\"{&quot;name&quot;:&quot;ref&quot;,&quot;attrs&quot;:{},&quot;body&quot;:{&quot;id&quot;:&quot;mw-reference-text-cite_note-260&quot;}}\"><a href=\"./Paris#cite_note-260\" class=\"mw-selflink-fragment\" id=\"mwCnw\"><span class=\"mw-reflink-text\" id=\"mwCn0\"><span class=\"cite-bracket\" id=\"mwCn4\">[</span>257<span class=\"cite-bracket\" id=\"mwCn8\">]</span></span></a></sup>",
+          "text": "Founded in 1826, Le Figaro is still considered a newspaper of record.[257]"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/2/2a/Si%C3%A8ge_Figaro%2C_14_boulevard_Haussmann%2C_Paris_9e.jpg/500px-Si%C3%A8ge_Figaro%2C_14_boulevard_Haussmann%2C_Paris_9e.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/2/2a/Si%C3%A8ge_Figaro%2C_14_boulevard_Haussmann%2C_Paris_9e.jpg/1280px-Si%C3%A8ge_Figaro%2C_14_boulevard_Haussmann%2C_Paris_9e.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Agence_France_Presse.JPG",
+        "leadImage": false,
+        "section_id": 35,
+        "type": "image",
+        "caption": {
+          "html": "Agence France-Presse Headquarters in Paris",
+          "text": "Agence France-Presse Headquarters in Paris"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/en/thumb/3/38/Agence_France_Presse.JPG/500px-Agence_France_Presse.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/en/thumb/3/38/Agence_France_Presse.JPG/1280px-Agence_France_Presse.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Salle_de_lecture_Bibliotheque_Sainte-Genevieve_n01.jpg",
+        "leadImage": false,
+        "section_id": 37,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Sainte-Geneviève_Library\" title=\"Sainte-Geneviève Library\" id=\"mwCvc\">Sainte-Geneviève Library</a>",
+          "text": "Sainte-Geneviève Library"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Salle_de_lecture_Bibliotheque_Sainte-Genevieve_n01.jpg/500px-Salle_de_lecture_Bibliotheque_Sainte-Genevieve_n01.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Salle_de_lecture_Bibliotheque_Sainte-Genevieve_n01.jpg/1280px-Salle_de_lecture_Bibliotheque_Sainte-Genevieve_n01.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Paris_Le_Parc_des_Princes_(cropped).jpg",
+        "leadImage": false,
+        "section_id": 38,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Parc_des_Princes\" title=\"Parc des Princes\" id=\"mwCyQ\">Parc des Princes</a>, the stadium of Paris Saint-Germain",
+          "text": "Parc des Princes, the stadium of Paris Saint-Germain"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/en/thumb/8/8b/Paris_Le_Parc_des_Princes_%28cropped%29.jpg/500px-Paris_Le_Parc_des_Princes_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/en/thumb/8/8b/Paris_Le_Parc_des_Princes_%28cropped%29.jpg/1280px-Paris_Le_Parc_des_Princes_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Tour_de_france_2010_-_Champs_Elysées_n10.jpg",
+        "leadImage": false,
+        "section_id": 38,
+        "type": "image",
+        "caption": {
+          "html": "The 2010 Tour de France, <a rel=\"mw:WikiLink\" href=\"./Champs_Élysées\" title=\"Champs Élysées\" class=\"mw-redirect\" id=\"mwC2Y\">Champs Élysées</a>",
+          "text": "The 2010 Tour de France, Champs Élysées"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/Tour_de_france_2010_-_Champs_Elys%C3%A9es_n10.jpg/500px-Tour_de_france_2010_-_Champs_Elys%C3%A9es_n10.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/5/5f/Tour_de_france_2010_-_Champs_Elys%C3%A9es_n10.jpg/1280px-Tour_de_france_2010_-_Champs_Elys%C3%A9es_n10.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Eurostar_Paris_Gare_du_Nord_Station,_8_October_2011.jpg",
+        "leadImage": false,
+        "section_id": 40,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Gare_du_Nord\" title=\"Gare du Nord\" id=\"mwC7o\">Gare du Nord</a> railway station is the busiest in Europe.",
+          "text": "The Gare du Nord railway station is the busiest in Europe."
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/3/31/Eurostar_Paris_Gare_du_Nord_Station%2C_8_October_2011.jpg/500px-Eurostar_Paris_Gare_du_Nord_Station%2C_8_October_2011.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/3/31/Eurostar_Paris_Gare_du_Nord_Station%2C_8_October_2011.jpg/1280px-Eurostar_Paris_Gare_du_Nord_Station%2C_8_October_2011.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Paris_-_Station_de_métro_Abbesses_-_PA00086748_-_001.jpg",
+        "leadImage": false,
+        "section_id": 42,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Paris_Métro\" title=\"Paris Métro\" class=\"mw-redirect\" id=\"mwDAg\">Paris Métro</a> is the busiest subway network in the European Union.",
+          "text": "The Paris Métro is the busiest subway network in the European Union."
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/4d/Paris_-_Station_de_m%C3%A9tro_Abbesses_-_PA00086748_-_001.jpg/500px-Paris_-_Station_de_m%C3%A9tro_Abbesses_-_PA00086748_-_001.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/4/4d/Paris_-_Station_de_m%C3%A9tro_Abbesses_-_PA00086748_-_001.jpg/1280px-Paris_-_Station_de_m%C3%A9tro_Abbesses_-_PA00086748_-_001.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:CDG_P1020431.JPG",
+        "leadImage": false,
+        "section_id": 43,
+        "type": "image",
+        "caption": {
+          "html": "In 2023, <a rel=\"mw:WikiLink\" href=\"./Charles_de_Gaulle_Airport\" title=\"Charles de Gaulle Airport\" class=\"mw-redirect\" id=\"mwDDI\">Charles de Gaulle Airport</a> was the third-busiest airport in Europe and the eleventh-busiest airport in the world.<sup about=\"#mwt1161\" class=\"mw-ref reference\" id=\"cite_ref-305\" rel=\"dc:references\" typeof=\"mw:Extension/ref\" data-mw=\"{&quot;name&quot;:&quot;ref&quot;,&quot;attrs&quot;:{},&quot;body&quot;:{&quot;id&quot;:&quot;mw-reference-text-cite_note-305&quot;}}\"><a href=\"./Paris#cite_note-305\" class=\"mw-selflink-fragment\" id=\"mwDDM\"><span class=\"mw-reflink-text\" id=\"mwDDQ\"><span class=\"cite-bracket\" id=\"mwDDU\">[</span>302<span class=\"cite-bracket\" id=\"mwDDY\">]</span></span></a></sup>",
+          "text": "In 2023, Charles de Gaulle Airport was the third-busiest airport in Europe and the eleventh-busiest airport in the world.[302]"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/9/95/CDG_P1020431.JPG/500px-CDG_P1020431.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/9/95/CDG_P1020431.JPG/1280px-CDG_P1020431.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Boulevard_Périphérique_vu_depuis_Boulevard_Auteuil_-_Paris_XVI_(FR75)_-_2021-08-11_-_3.jpg",
+        "leadImage": false,
+        "section_id": 44,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Boulevard_Périphérique\" title=\"Boulevard Périphérique\" id=\"mwDF8\">Boulevard Périphérique</a>",
+          "text": "The Boulevard Périphérique"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/1/15/Boulevard_P%C3%A9riph%C3%A9rique_vu_depuis_Boulevard_Auteuil_-_Paris_XVI_%28FR75%29_-_2021-08-11_-_3.jpg/500px-Boulevard_P%C3%A9riph%C3%A9rique_vu_depuis_Boulevard_Auteuil_-_Paris_XVI_%28FR75%29_-_2021-08-11_-_3.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/1/15/Boulevard_P%C3%A9riph%C3%A9rique_vu_depuis_Boulevard_Auteuil_-_Paris_XVI_%28FR75%29_-_2021-08-11_-_3.jpg/1280px-Boulevard_P%C3%A9riph%C3%A9rique_vu_depuis_Boulevard_Auteuil_-_Paris_XVI_%28FR75%29_-_2021-08-11_-_3.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Station_Velib_DSC_3497.JPG",
+        "leadImage": false,
+        "section_id": 46,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./Vélib'\" title=\"Vélib'\" id=\"mwDH0\">Vélib'</a> at the <a rel=\"mw:WikiLink\" href=\"./Place_de_la_Bastille\" title=\"Place de la Bastille\" id=\"mwDH4\">Place de la Bastille</a>",
+          "text": "Vélib' at the Place de la Bastille"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/Station_Velib_DSC_3497.JPG/500px-Station_Velib_DSC_3497.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/a/ad/Station_Velib_DSC_3497.JPG/1280px-Station_Velib_DSC_3497.JPG?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Ile_de_la_Cite_from_Pont_de_la_Tournelle.jpg",
+        "leadImage": false,
+        "section_id": 48,
+        "type": "image",
+        "caption": {
+          "html": "The Seine, the <a rel=\"mw:WikiLink\" href=\"./Île_de_la_Cité\" title=\"Île de la Cité\" id=\"mwDKo\">Île de la Cité</a> and a <a rel=\"mw:WikiLink\" href=\"./Bateau_Mouche\" title=\"Bateau Mouche\" class=\"mw-redirect\" id=\"mwDKs\">Bateau Mouche</a>",
+          "text": "The Seine, the Île de la Cité and a Bateau Mouche"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/84/Ile_de_la_Cite_from_Pont_de_la_Tournelle.jpg/500px-Ile_de_la_Cite_from_Pont_de_la_Tournelle.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          }
+        ]
+      },
+      {
+        "title": "File:Parc_des_Buttes-Chaumont,_22_April_2007.jpg",
+        "leadImage": false,
+        "section_id": 49,
+        "type": "image",
+        "caption": {
+          "html": "The lawns of the <a rel=\"mw:WikiLink\" href=\"./Parc_des_Buttes-Chaumont\" title=\"Parc des Buttes-Chaumont\" class=\"mw-redirect\" id=\"mwDNM\">Parc des Buttes-Chaumont</a> on a sunny day",
+          "text": "The lawns of the Parc des Buttes-Chaumont on a sunny day"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/3/3f/Parc_des_Buttes-Chaumont%2C_22_April_2007.jpg/500px-Parc_des_Buttes-Chaumont%2C_22_April_2007.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/3/3f/Parc_des_Buttes-Chaumont%2C_22_April_2007.jpg/1280px-Parc_des_Buttes-Chaumont%2C_22_April_2007.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Catacombes_De_Paris.jpg",
+        "leadImage": false,
+        "section_id": 50,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Catacombs_of_Paris\" title=\"Catacombs of Paris\" id=\"mwDQc\">Paris Catacombs</a> hold the remains of approximately 6 million people.",
+          "text": "The Paris Catacombs hold the remains of approximately 6 million people."
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e1/Catacombes_De_Paris.jpg/500px-Catacombes_De_Paris.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e1/Catacombes_De_Paris.jpg/1280px-Catacombes_De_Paris.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Chapelle_Sainte-Ursule_de_la_Sorbonne,_Paris_001.jpg",
+        "leadImage": false,
+        "section_id": 51,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Sorbonne_University\" title=\"Sorbonne University\" id=\"mwDTk\">Sorbonne University</a>",
+          "text": "The Sorbonne University"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/81/Chapelle_Sainte-Ursule_de_la_Sorbonne%2C_Paris_001.jpg/500px-Chapelle_Sainte-Ursule_de_la_Sorbonne%2C_Paris_001.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/8/81/Chapelle_Sainte-Ursule_de_la_Sorbonne%2C_Paris_001.jpg/1280px-Chapelle_Sainte-Ursule_de_la_Sorbonne%2C_Paris_001.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Chateau,_HEC_Paris,_Jouy-en-Josas,_Southwest_view_20160501_2.jpg",
+        "leadImage": false,
+        "section_id": 51,
+        "type": "image",
+        "caption": {
+          "html": "<a rel=\"mw:WikiLink\" href=\"./HEC_Paris\" title=\"HEC Paris\" id=\"mwDT4\">HEC Paris</a>",
+          "text": "HEC Paris"
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e8/Chateau%2C_HEC_Paris%2C_Jouy-en-Josas%2C_Southwest_view_20160501_2.jpg/500px-Chateau%2C_HEC_Paris%2C_Jouy-en-Josas%2C_Southwest_view_20160501_2.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/e/e8/Chateau%2C_HEC_Paris%2C_Jouy-en-Josas%2C_Southwest_view_20160501_2.jpg/1280px-Chateau%2C_HEC_Paris%2C_Jouy-en-Josas%2C_Southwest_view_20160501_2.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      },
+      {
+        "title": "File:Hôtel-Dieu_de_Paris,_February_7,_2013.jpg",
+        "leadImage": false,
+        "section_id": 52,
+        "type": "image",
+        "caption": {
+          "html": "The <a rel=\"mw:WikiLink\" href=\"./Hôtel-Dieu_de_Paris\" title=\"Hôtel-Dieu de Paris\" id=\"mwDY0\">Hôtel-Dieu de Paris</a> is the oldest hospital in Paris.",
+          "text": "The Hôtel-Dieu de Paris is the oldest hospital in Paris."
+        },
+        "showInGallery": true,
+        "srcset": [
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/71/H%C3%B4tel-Dieu_de_Paris%2C_February_7%2C_2013.jpg/500px-H%C3%B4tel-Dieu_de_Paris%2C_February_7%2C_2013.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "1x"
+          },
+          {
+            "src": "//thumb.wikimedia.org/wikipedia/commons/thumb/7/71/H%C3%B4tel-Dieu_de_Paris%2C_February_7%2C_2013.jpg/1280px-H%C3%B4tel-Dieu_de_Paris%2C_February_7%2C_2013.jpg?utm_source=en.wikipedia.org&utm_campaign=parser&utm_content=thumbnail",
+            "scale": "2x"
+          }
+        ]
+      }
+    ]
+  }
+}
