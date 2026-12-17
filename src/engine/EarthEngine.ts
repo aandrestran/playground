@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { computeAstronomyState, computeSurfaceSolarInfo, type AstronomyState } from './AstronomySystem';
 import { AuroraLayer } from './AuroraLayer';
 import { captureViewState, resolveViewState, type CameraViewState } from './viewState';
-import { CameraController, earthMoonFrame, orbitalDistance, PlaceFraming } from './CameraController';
+import { CameraController, earthMoonFrame, orbitalDistance, PlaceFraming, type CameraMotion } from './CameraController';
 import type { CountryBorders } from './CountryBorders';
 import { LandmarkLayer } from './LandmarkLayer';
 import {
@@ -31,6 +31,7 @@ import {
   type SelectionView,
 } from './selection';
 import { finishSync, itemsToShow, NOT_LOADED, startSync } from './eventFeeds';
+import type { SceneReadout } from './selectionRules';
 import { Starfield } from './Starfield';
 import { SunSystem } from './SunSystem';
 import { textureOptions } from './textureQuality';
@@ -91,6 +92,23 @@ export const DEFAULT_LAYERS: LayerSettings = {
   trueMoonScale: false,
   eclipticTilt: true,
 };
+
+/** What the engine shows now. Reading it changes nothing. The debug hook checks rules against it. */
+export interface EngineObservation {
+  /** Textures are loaded and frames are being drawn. */
+  readonly ready: boolean;
+  readonly telemetry: TelemetrySnapshot;
+  readonly layers: LayerSettings;
+  readonly camera: {
+    readonly view: CameraViewState;
+    /** Distance from Earth's center in Earth radii. Under 1, the camera is inside the planet. */
+    readonly distance: number;
+    readonly motion: CameraMotion;
+    /** The view is still gliding to clear the place card. */
+    readonly framing: boolean;
+  };
+  readonly scene: SceneReadout;
+}
 
 const CLOUD_RADIUS = 1.0085;
 const ATMO_RADIUS = 1.055;
@@ -972,11 +990,15 @@ export class EarthEngine {
   }
 
   private emitTelemetry(astro: AstronomyState): void {
+    this.onTelemetry(this.buildTelemetry(astro));
+  }
+
+  private buildTelemetry(astro: AstronomyState): TelemetrySnapshot {
     const simDate = new Date(this.simulationDateMs);
     const inspection = this.refreshInspection(simDate, astro);
     const camAltitudeKm = Math.max(0, (this.camera.position.length() - 1.0) * EARTH_RADIUS_KM);
 
-    this.onTelemetry({
+    return {
       simulationDateMs: this.simulationDateMs,
       isLiveUtc: this.isLiveUtc,
       isPlaying: this.isPlaying,
@@ -1007,7 +1029,7 @@ export class EarthEngine {
       geomagneticScale: this.geomagneticScale,
       auroraMaxProb: this.auroraMaxProb,
       auroraObservationIso: this.auroraObservationIso,
-    });
+    };
   }
 
   private emitTelemetryNow(): void {
@@ -1421,6 +1443,28 @@ export class EarthEngine {
   public toggleFollowSatellite(noradId: number): void {
     this.dispatch({ type: 'toggleFollow', noradId });
     this.emitTelemetryNow();
+  }
+
+  /** Read what the engine shows, for checks such as the debug hook. Changes nothing. */
+  public observe(): EngineObservation {
+    return {
+      ready: this.textures !== null && (this.rafId !== null || this.frameTimerId !== null),
+      telemetry: this.buildTelemetry(computeAstronomyState(new Date(this.simulationDateMs))),
+      layers: { ...this.layers },
+      camera: {
+        view: this.getCameraViewState(),
+        distance: this.camera.position.length(),
+        motion: this.cameraController?.motion ?? 'still',
+        framing: this.placeFraming.moving,
+      },
+      scene: {
+        following: this.cameraController?.following ?? false,
+        highlight: this.satelliteSystem?.getSelected() ?? null,
+        pin: this.landmarkLayer?.getPin() ?? null,
+        measured: this.measurementLayer?.getEndpoints() ?? [],
+        eventLayers: this.planetaryEventsLayer?.getVisibility() ?? { earthquakes: false, naturalEvents: false, wildfires: false },
+      },
+    };
   }
 
   public getCameraViewState(): CameraViewState {

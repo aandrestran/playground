@@ -8,27 +8,17 @@ import {
   selectedEvent,
   selectedSatellite,
   syncSelectionView,
-  type EventLayer,
   type SelectionAction,
-  type SelectionLayers,
   type SelectionModel,
   type SelectionView,
 } from '@/engine/selection';
-import type { MeasurementEndpoint } from '@/types/terra';
-import { ACTIONS, explore, formatFailure, START_LAYERS, type System } from './selectionRules';
-
-/** The scene as the engine's SelectionView leaves it. */
-interface Scene {
-  readonly following: boolean;
-  readonly highlight: number | null;
-  readonly pin: { readonly lat: number; readonly lon: number } | null;
-  readonly measured: readonly MeasurementEndpoint[];
-  readonly eventLayers: Pick<SelectionLayers, EventLayer>;
-}
+import { observeSelection, type SceneReadout } from '@/engine/selectionRules';
+import { ACTIONS, explore, formatFailure, START_LAYERS, type System } from './selectionExplorer';
 
 interface World {
   readonly model: SelectionModel;
-  readonly scene: Scene;
+  /** The scene as the engine's SelectionView leaves it. */
+  readonly scene: SceneReadout;
 }
 
 type Reduce = (model: SelectionModel, action: SelectionAction) => SelectionModel;
@@ -60,28 +50,19 @@ function engineSelection({ reduce = reduceSelection, sync = syncSelectionView }:
       });
       return { model: next, scene: shown };
     },
+    // The same reading of telemetry and scene that the debug hook applies to the running app.
     observe({ model: { selection, layers }, scene }) {
-      return {
+      return observeSelection(
         layers,
-        satellite: selectedSatellite(selection),
-        following: followedSatellite(selection),
-        surface:
-          selection.kind === 'surface'
-            ? {
-                lat: selection.lat,
-                lon: selection.lon,
-                place: selection.matchedLocation?.id ?? null,
-                keepClearOfCard: selection.keepClearOfCard,
-              }
-            : null,
-        event: selectedEvent(selection),
-        measuring: isMeasuring(selection),
-        cameraFollowing: scene.following,
-        highlight: scene.highlight,
-        pin: scene.pin,
-        measured: scene.measured,
-        eventLayersShown: scene.eventLayers,
-      };
+        {
+          selectedSatelliteId: selectedSatellite(selection),
+          followingSatelliteId: followedSatellite(selection),
+          inspection: selection.kind === 'surface' ? selection : null,
+          selectedEvent: selectedEvent(selection),
+          isMeasuring: isMeasuring(selection),
+        },
+        scene,
+      );
     },
   };
 }

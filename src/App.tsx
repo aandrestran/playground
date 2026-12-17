@@ -4,6 +4,7 @@ import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
 import { NOT_LOADED } from '@/engine/eventFeeds';
 import { eventLayer } from '@/engine/selection';
 import { formatViewHash, parseViewHash } from '@/engine/viewState';
+import type { AppActions } from '@/debug/terraDebug';
 import { fetchSurfaceWeather } from '@/services/weatherService';
 import type {
   CameraPresetId,
@@ -122,6 +123,7 @@ interface LightboxState {
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<EarthEngine | null>(null);
+  const appActionsRef = useRef<AppActions | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const [progress, setProgress] = useState<LoadProgress>(INITIAL_PROGRESS);
@@ -219,7 +221,16 @@ export function App() {
     };
     window.addEventListener('hashchange', onHashChange);
 
+    // ?debug installs window.__terra, which the browser tests drive the app through.
+    let removeDebugHook: (() => void) | null = null;
+    if (new URLSearchParams(window.location.search).has('debug')) {
+      void import('@/debug/terraDebug').then(({ installDebugHook }) => {
+        if (engineRef.current === engine) removeDebugHook = installDebugHook(engine, () => appActionsRef.current);
+      });
+    }
+
     return () => {
+      removeDebugHook?.();
       window.removeEventListener('hashchange', onHashChange);
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -518,6 +529,17 @@ export function App() {
     setLayers((prev) => (prev[layer] ? prev : { ...prev, [layer]: true }));
     engineRef.current?.selectPlanetaryEvent(selection, true);
   }, [revealSelection]);
+
+  // The debug hook runs these actions the way the HUD does.
+  useLayoutEffect(() => {
+    appActionsRef.current = {
+      updateLayers: handleUpdateLayers,
+      selectSatellite: handleSelectSatellite,
+      selectPlanetaryEvent: handleSelectEvent,
+      applyCameraPreset: handleSelectPreset,
+      focusLocation: handleSelectLocation,
+    };
+  });
 
   const handleHome = useCallback(() => {
     setOverlay('none');

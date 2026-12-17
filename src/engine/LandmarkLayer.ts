@@ -148,6 +148,11 @@ export class LandmarkLayer {
     this.markers.visible = visible;
   }
 
+  /** Where the pin shows, or null when it is hidden. */
+  public getPin(): { lat: number; lon: number } | null {
+    return this.pinVisible && this.pinCoords ? { ...this.pinCoords } : null;
+  }
+
   public setPin(latDeg: number, lonDeg: number): void {
     this.pinCoords = { lat: latDeg, lon: lonDeg };
     this.positionPinAt(latDeg, lonDeg);

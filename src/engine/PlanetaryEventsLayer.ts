@@ -248,6 +248,10 @@ export class PlanetaryEventsLayer {
     this.applyVisibility();
   }
 
+  public getVisibility(): EventLayerVisibility {
+    return { ...this.visibility };
+  }
+
   public setVisibility(vis: EventLayerVisibility): void {
     this.visibility = { ...vis };
     this.applyVisibility();

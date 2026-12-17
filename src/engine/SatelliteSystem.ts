@@ -256,6 +256,11 @@ export class SatelliteSystem {
     return applied;
   }
 
+  /** The highlighted satellite. */
+  public getSelected(): number | null {
+    return this.selectedNoradId;
+  }
+
   public setSelected(noradId: number | null): void {
     this.selectedNoradId = noradId;
     for (const [id, state] of this.sats.entries()) {

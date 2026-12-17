@@ -168,6 +168,12 @@ export class MeasurementLayer {
     };
   }
 
+  /** The placed points: none, the start, or the start and the end. */
+  public getEndpoints(): MeasurementEndpoint[] {
+    if (!this.start) return [];
+    return this.end ? [{ ...this.start }, { ...this.end }] : [{ ...this.start }];
+  }
+
   public setStart(endpoint: MeasurementEndpoint): void {
     this.start = { ...endpoint };
     this.end = null;

@@ -1,23 +1,13 @@
 /**
  * The rules of selecting things on the globe, written against what a person sees.
  *
- * explore() tries every sequence of ACTIONS from a fresh start, breadth first, and checks the
- * rules after every step. A broken rule comes back with the shortest sequence that breaks it.
- * When you add a way to select something, add its action here, and a rule if it needs one.
+ * Two checks hold the code to them. The model check (src/engine/__tests__/selection.test.ts)
+ * tries every sequence of actions on the selection reducer. The debug hook
+ * (src/debug/terraDebug.ts) checks the state rules in the running app, so a browser test
+ * reports a broken rule. Add a rule here when you add a way to select something.
  */
-import {
-  eventLayer,
-  type EventLayer,
-  type SelectionAction,
-  type SelectionLayers,
-} from '@/engine/selection';
-import type {
-  GeoLocation,
-  LiveEarthquake,
-  LiveNaturalEvent,
-  MeasurementEndpoint,
-  PlanetaryEventSelection,
-} from '@/types/terra';
+import { eventLayer, type EventLayer, type SelectionAction, type SelectionLayers } from '@/engine/selection';
+import type { MeasurementEndpoint, PlanetaryEventSelection, SurfaceInspection } from '@/types/terra';
 
 /** What a person can see: the telemetry the HUD reads, then the scene. */
 export interface Observation {
@@ -39,99 +29,57 @@ export interface Observation {
   readonly eventLayersShown: Pick<SelectionLayers, EventLayer>;
 }
 
-/** Something that handles selection actions, such as the engine or a model of it. */
-export interface System<S> {
-  readonly initial: S;
-  step(state: S, action: SelectionAction): S;
-  observe(state: S): Observation;
+/** The parts of the HUD's telemetry that describe the selection. */
+export interface SelectionTelemetry {
+  readonly selectedSatelliteId: number | null;
+  readonly followingSatelliteId: number | null;
+  readonly inspection: Pick<SurfaceInspection, 'lat' | 'lon' | 'matchedLocation' | 'keepClearOfCard'> | null;
+  readonly selectedEvent: PlanetaryEventSelection | null;
+  readonly isMeasuring: boolean;
 }
 
-export interface LabeledAction {
-  readonly label: string;
-  readonly action: SelectionAction;
+/** What the scene shows of the selection. */
+export interface SceneReadout {
+  /** The camera follows a satellite, or is flying in to follow one. */
+  readonly following: boolean;
+  readonly highlight: number | null;
+  readonly pin: { readonly lat: number; readonly lon: number } | null;
+  readonly measured: readonly MeasurementEndpoint[];
+  readonly eventLayers: Pick<SelectionLayers, EventLayer>;
 }
 
-export const ISS = 25544;
-export const HUBBLE = 20580;
-export const PARIS: MeasurementEndpoint = { lat: 48.8566, lon: 2.3522 };
-export const SYDNEY: MeasurementEndpoint = { lat: -33.8688, lon: 151.2093 };
-export const START_LAYERS: SelectionLayers = { satellites: true, earthquakes: true, naturalEvents: true, wildfires: false };
+/** See the selection as a person does: through the HUD's telemetry and the scene. */
+export function observeSelection(layers: SelectionLayers, telemetry: SelectionTelemetry, scene: SceneReadout): Observation {
+  const { inspection } = telemetry;
+  return {
+    layers: {
+      satellites: layers.satellites,
+      earthquakes: layers.earthquakes,
+      naturalEvents: layers.naturalEvents,
+      wildfires: layers.wildfires,
+    },
+    satellite: telemetry.selectedSatelliteId,
+    following: telemetry.followingSatelliteId,
+    surface: inspection
+      ? {
+          lat: inspection.lat,
+          lon: inspection.lon,
+          place: inspection.matchedLocation?.id ?? null,
+          keepClearOfCard: inspection.keepClearOfCard,
+        }
+      : null,
+    event: telemetry.selectedEvent,
+    measuring: telemetry.isMeasuring,
+    cameraFollowing: scene.following,
+    highlight: scene.highlight,
+    pin: scene.pin,
+    measured: scene.measured,
+    eventLayersShown: scene.eventLayers,
+  };
+}
 
-const PARIS_PLACE: GeoLocation = {
-  id: 'paris',
-  name: 'Paris',
-  country: 'France',
-  region: 'Île-de-France',
-  category: 'city',
-  ...PARIS,
-  elevationM: 35,
-  summary: '',
-};
-const QUAKE: LiveEarthquake = {
-  id: 'quake',
-  mag: 6.1,
-  depthKm: 10,
-  lat: 38.3,
-  lon: 142.4,
-  place: 'off Honshu',
-  timeMs: 0,
-  tsunami: false,
-  url: '',
-};
-const VOLCANO: LiveNaturalEvent = {
-  id: 'volcano',
-  category: 'volcanoes',
-  title: 'Etna',
-  lat: 37.75,
-  lon: 14.99,
-  dateIso: '2026-12-01',
-  sourceUrl: '',
-};
-const WILDFIRE: LiveNaturalEvent = { ...VOLCANO, id: 'wildfire', category: 'wildfires', title: 'Fire', lat: 34.1, lon: -118.3 };
-
-/**
- * Ordered roughly as people reach them: the globe first, then the HUD, then switches and feeds.
- * "inspect" is a click on the globe outside a measurement, a landmark, or a search result.
- */
-export const ACTIONS: readonly LabeledAction[] = [
-  { label: 'inspect Paris', action: { type: 'inspect', ...PARIS } },
-  { label: 'inspect Sydney', action: { type: 'inspect', ...SYDNEY } },
-  { label: 'search for Paris', action: { type: 'inspect', ...PARIS, matchedLocation: PARIS_PLACE } },
-  { label: 'inspect lat 95, lon 190', action: { type: 'inspect', lat: 95, lon: 190 } },
-  { label: 'inspect an invalid point', action: { type: 'inspect', lat: Number.NaN, lon: 0 } },
-  { label: 'select the earthquake', action: { type: 'selectEvent', event: { kind: 'earthquake', event: QUAKE } } },
-  { label: 'select the volcano', action: { type: 'selectEvent', event: { kind: 'natural', event: VOLCANO } } },
-  { label: 'select the wildfire', action: { type: 'selectEvent', event: { kind: 'natural', event: WILDFIRE } } },
-  { label: 'follow the ISS', action: { type: 'selectSatellite', noradId: ISS, follow: true } },
-  { label: 'select the ISS', action: { type: 'selectSatellite', noradId: ISS, follow: false } },
-  { label: 'select Hubble', action: { type: 'selectSatellite', noradId: HUBBLE, follow: false } },
-  { label: 'toggle follow on the ISS', action: { type: 'toggleFollow', noradId: ISS } },
-  { label: 'toggle follow on Hubble', action: { type: 'toggleFollow', noradId: HUBBLE } },
-  { label: 'Shift+click Paris', action: { type: 'dropMeasurementPoint', endpoint: PARIS } },
-  { label: 'Shift+click Sydney', action: { type: 'dropMeasurementPoint', endpoint: SYDNEY } },
-  { label: 'press Measure', action: { type: 'startMeasurement' } },
-  { label: 'measure from Paris', action: { type: 'startMeasurement', start: PARIS } },
-  { label: 'cancel the measurement', action: { type: 'clearMeasurement' } },
-  { label: 'press Esc', action: { type: 'clear' } },
-  { label: 'zoom closer', action: { type: 'zoomCloser' } },
-  { label: 'fly to a preset or shared view', action: { type: 'cameraFlight' } },
-  ...(['satellites', 'earthquakes', 'naturalEvents', 'wildfires'] as const).flatMap((layer) => [
-    { label: `hide ${layer}`, action: { type: 'setLayers', layers: layerSwitch(layer, false) } } as const,
-    { label: `show ${layer}`, action: { type: 'setLayers', layers: layerSwitch(layer, true) } } as const,
-  ]),
-  {
-    label: 'feeds refresh unchanged',
-    action: { type: 'eventsRefreshed', earthquakes: [QUAKE], naturalEvents: [VOLCANO, WILDFIRE] },
-  },
-  {
-    label: 'feeds refresh with the earthquake relocated',
-    action: { type: 'eventsRefreshed', earthquakes: [{ ...QUAKE, lat: 38.6, lon: 142.9 }], naturalEvents: [VOLCANO, WILDFIRE] },
-  },
-  { label: 'feeds refresh after every event ended', action: { type: 'eventsRefreshed', earthquakes: [], naturalEvents: [] } },
-];
-
-type StateRule = (seen: Observation) => string | null;
-type StepRule = (before: Observation, action: SelectionAction, after: Observation) => string | null;
+export type StateRule = (seen: Observation) => string | null;
+export type StepRule = (before: Observation, action: SelectionAction, after: Observation) => string | null;
 
 export const STATE_RULES: Readonly<Record<string, StateRule>> = {
   'one thing is selected at a time': (o) => {
@@ -184,6 +132,14 @@ export const STATE_RULES: Readonly<Record<string, StateRule>> = {
       : `markers ${JSON.stringify(o.eventLayersShown)}, switches ${JSON.stringify(switches)}`;
   },
 };
+
+/** Each state rule the observation breaks, as "rule: what is wrong". */
+export function brokenRules(seen: Observation): string[] {
+  return Object.entries(STATE_RULES).flatMap(([rule, check]) => {
+    const message = check(seen);
+    return message ? [`${rule}: ${message}`] : [];
+  });
+}
 
 export const STEP_RULES: Readonly<Record<string, StepRule>> = {
   'Esc clears everything': (_, action, o) =>
@@ -272,87 +228,8 @@ export const STEP_RULES: Readonly<Record<string, StepRule>> = {
   },
 };
 
-export interface Failure {
-  readonly rule: string;
-  readonly message: string;
-  readonly trace: readonly string[];
-}
-
-export interface Exploration {
-  readonly states: number;
-  readonly transitions: number;
-  readonly failure: Failure | null;
-  /** Labels of the actions that changed what a person sees at least once. */
-  readonly effective: ReadonlySet<string>;
-}
-
-export function explore<S>(system: System<S>, actions: readonly LabeledAction[] = ACTIONS): Exploration {
-  const states = new Map<string, S>();
-  const reachedBy = new Map<string, { from: string; label: string }>();
-  const effective = new Set<string>();
-  let transitions = 0;
-  const traceTo = (key: string): string[] => {
-    const labels: string[] = [];
-    for (let step = reachedBy.get(key); step; step = reachedBy.get(step.from)) labels.unshift(step.label);
-    return labels;
-  };
-  const stop = (failure: Failure): Exploration => ({ states: states.size, transitions, failure, effective });
-
-  const startKey = JSON.stringify(system.initial);
-  states.set(startKey, system.initial);
-  for (const [rule, check] of Object.entries(STATE_RULES)) {
-    const message = check(system.observe(system.initial));
-    if (message) return stop({ rule, message, trace: [] });
-  }
-
-  const queue = [startKey];
-  for (let index = 0; index < queue.length; index++) {
-    const key = queue[index];
-    const state = states.get(key)!;
-    const before = system.observe(state);
-    for (const { label, action } of actions) {
-      transitions++;
-      const trace = () => [...traceTo(key), label];
-      let next: S;
-      try {
-        next = system.step(state, action);
-      } catch (error) {
-        return stop({ rule: 'every step completes', message: String(error), trace: trace() });
-      }
-      const after = system.observe(next);
-      if (!same(before, after)) effective.add(label);
-      for (const [rule, check] of Object.entries(STATE_RULES)) {
-        const message = check(after);
-        if (message) return stop({ rule, message, trace: trace() });
-      }
-      for (const [rule, check] of Object.entries(STEP_RULES)) {
-        const message = check(before, action, after);
-        if (message) return stop({ rule, message, trace: trace() });
-      }
-      const nextKey = JSON.stringify(next);
-      if (!states.has(nextKey)) {
-        if (states.size >= 100_000) throw new Error('over 100,000 states: the model no longer stays finite');
-        states.set(nextKey, next);
-        reachedBy.set(nextKey, { from: key, label });
-        queue.push(nextKey);
-      }
-    }
-  }
-  return { states: states.size, transitions, failure: null, effective };
-}
-
-export function formatFailure({ rule, message, trace }: Failure): string {
-  const steps = trace.map((label, index) => `  ${index + 1}. ${label}`).join('\n');
-  return `"${rule}" breaks after:\n${steps}\n${message}`;
-}
-
-function layerSwitch(layer: keyof SelectionLayers, visible: boolean): Partial<SelectionLayers> {
-  const patch: Partial<SelectionLayers> = {};
-  patch[layer] = visible;
-  return patch;
-}
-
-function selected(o: Observation): string {
+/** What is selected, in words. */
+export function selected(o: Observation): string {
   if (o.satellite !== null) return `satellite ${o.satellite}`;
   if (o.event) return `the ${o.event.event.id}`;
   if (o.surface) return `the point ${point(o.surface)}`;
@@ -360,10 +237,11 @@ function selected(o: Observation): string {
   return 'nothing';
 }
 
-function point(at: { lat: number; lon: number } | null): string {
+export function point(at: { lat: number; lon: number } | null): string {
   return at ? `${at.lat.toFixed(2)}, ${at.lon.toFixed(2)}` : 'nowhere';
 }
 
-function same(a: unknown, b: unknown): boolean {
+/** Equal as JSON: the same values, in the same order. */
+export function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
