@@ -29,17 +29,20 @@ npm ci
 npm run dev
 ```
 
+The Node.js version is set by `engines` in `package.json`. Vercel and CI both read it.
+
 ## Testing & Production Build
 
 ```bash
-npm run test
+npm run check     # type check + unit and static tests, in seconds
+npm run e2e       # production build + offline browser tests (minutes)
 npm run build
 npm run preview
 ```
 
-Use Node.js 24 for development. The [browser test guide](./tests/e2e/README.md) covers the Playwright suite and the services it exercises.
+The [browser test guide](./tests/e2e/README.md) covers the Playwright suite and the services it exercises.
 
-GitHub Actions runs the unit tests, type check, production build, and offline Chromium tests on pull requests and pushes to `main`. To include real provider responses, choose **TERRA checks → Run workflow** and enable the live tests. Failed runs retain test reports and failure screenshots for seven days.
+GitHub Actions runs `npm run check`, the production build, and the offline Chromium tests on pull requests and pushes to `main`. To include real provider responses, choose **TERRA checks → Run workflow** and enable the live tests. Failed runs retain test reports and failure screenshots for seven days.
 
 On a touch screen, drag to rotate and pinch to zoom. The Orbital and Earth–Moon presets fit the screen on rotation until you take control. Tap TERRA to reset the view.
 

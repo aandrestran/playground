@@ -373,7 +373,7 @@ describe('Vercel API route handlers & client fallbacks', () => {
 });
 
 // ---------------------------------------------------------------------------
-// M1: /api/weather upgrade, /api/place-search, /api/place-details
+// /api/weather, /api/place-search, /api/place-details
 // ---------------------------------------------------------------------------
 
 type RouteTable = Array<[RegExp, () => Response | Promise<Response>]>;
@@ -411,7 +411,7 @@ const WIKI_SEARCH_TOKYO = {
   },
 };
 
-describe('M1 place & weather API routes', () => {
+describe('place & weather API routes', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.mocked(metric).mockClear();

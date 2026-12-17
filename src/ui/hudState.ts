@@ -119,7 +119,7 @@ export function shouldShowInspector({
 
 export interface EscapeContext {
   zenMode: boolean;
-  /** Reserved for the M3 photo lightbox (closes before anything else inside the HUD). */
+  /** The photo lightbox closes before anything else inside the HUD. */
   lightboxOpen?: boolean;
   searchOpen: boolean;
   overlay: ActiveHudOverlay;

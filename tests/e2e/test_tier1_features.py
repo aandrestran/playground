@@ -1,4 +1,4 @@
-"""Tier 1 — feature coverage, one block per selector-contract area (PROJECT.md §3)."""
+"""Tier 1 — feature coverage, one block per area of the HUD."""
 import re
 
 import pytest

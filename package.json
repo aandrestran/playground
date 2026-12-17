@@ -3,11 +3,16 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": "26.x"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "check": "tsc --noEmit && vitest run",
+    "e2e": "tests/e2e/run.sh",
     "fetch-textures": "python3 scripts/fetch-textures.py"
   },
   "dependencies": {
@@ -28,6 +33,7 @@
     "@types/topojson-client": "^3.1.5",
     "@types/topojson-specification": "^1.0.5",
     "@vitejs/plugin-react": "^6.3.1",
+    "postcss": "^8.5.35",
     "sharp": "^0.35.6",
     "typescript": "^5.9.3",
     "vite": "^8.4.2",

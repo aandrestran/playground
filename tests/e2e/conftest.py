@@ -14,7 +14,8 @@ import helpers as H
 TIERS = ("selfcheck", "tier1", "tier2", "tier3", "tier4")
 _TIER_ORDER = {t: i for i, t in enumerate(TIERS)}
 _VP_ORDER = {k: i for i, k in enumerate(H.VIEWPORTS)}
-OFFLINE = os.environ.get("E2E_OFFLINE") == "1"
+# Offline by default: deterministic, and the same checks CI runs. E2E_OFFLINE=0 adds live providers.
+OFFLINE = os.environ.get("E2E_OFFLINE", "1") != "0"
 
 
 def pytest_configure(config):
@@ -57,7 +58,7 @@ def pw():
 
 @pytest.fixture(scope="session")
 def browser(pw):
-    b = pw.chromium.launch(args=H.LAUNCH_ARGS)
+    b = H.launch_chromium(pw.chromium)
     yield b
     b.close()
 
@@ -67,8 +68,7 @@ class _PagePool:
 
     SwiftShader WebGL2 renders on CPU; running two contexts concurrently causes
     ~10x slowdown. Reusing the active context for consecutive same-viewport tests
-    with a strict `reset_to_idle` check keeps the full 150+ test suite fast and
-    deterministic.
+    with a strict `reset_to_idle` check keeps the suite fast and deterministic.
     """
 
     def __init__(self, browser):
@@ -246,7 +246,6 @@ def pytest_terminal_summary(terminalreporter):
             {
                 "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "baseUrl": H.BASE_URL,
-                "strict": H.STRICT,
                 "tiers": {t: dict(v) for t, v in _results.items()},
                 "failures": _failures,
             },

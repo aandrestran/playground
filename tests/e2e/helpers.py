@@ -1,25 +1,24 @@
-"""Shared helpers for the TERRA opaque-box Playwright E2E suite.
+"""Shared helpers for the TERRA browser tests.
 
-Everything here talks to the app only through the canonical DOM selector
-contract (PROJECT.md §3) and the public HTTP API contracts (§2).
+Tests reach the app the way a person or client would: through its DOM (ids,
+roles and data-testid attributes) and its public HTTP API.
 """
 from __future__ import annotations
 
 import os
 import pathlib
 import re
+import sys
 from typing import Iterable, Optional
 
 import pytest
-from playwright.sync_api import Locator, Page, TimeoutError as PWTimeout
+from playwright.sync_api import Error as PlaywrightError, Locator, Page, TimeoutError as PWTimeout
 
 E2E_DIR = pathlib.Path(__file__).resolve().parent
 ARTIFACTS = E2E_DIR / "artifacts"
 SCREENSHOTS = ARTIFACTS / "screenshots"
 
 BASE_URL = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:4173").rstrip("/")
-# M1/M2/M3 are all implemented: strict verification is on by default.
-STRICT = os.environ.get("E2E_STRICT", "1") == "1"
 APP_READY_TIMEOUT_MS = int(os.environ.get("E2E_APP_READY_TIMEOUT_MS", "90000"))
 NET_TIMEOUT_MS = int(os.environ.get("E2E_NET_TIMEOUT_MS", "20000"))
 
@@ -30,6 +29,53 @@ LAUNCH_ARGS = [
     "--ignore-gpu-blocklist",
     "--enable-webgl",
 ]
+
+
+def _installed_chromium_builds() -> list[pathlib.Path]:
+    """Chromium builds installed for any Playwright release, headless shells and newest first."""
+    roots = [pathlib.Path.home() / ".cache" / "ms-playwright"]
+    shared = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if shared and shared != "0":
+        roots.insert(0, pathlib.Path(shared))
+    patterns = {
+        "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell": 1,
+        "chromium-*/chrome-linux64/chrome": 0,
+        "chromium-*/chrome-linux/chrome": 0,
+    }
+    found = []
+    for root in roots:
+        for pattern, is_shell in patterns.items():
+            for exe in root.glob(pattern):
+                revision = exe.parent.parent.name.rsplit("-", 1)[-1]
+                if exe.is_file() and revision.isdigit():
+                    found.append((int(revision), is_shell, exe))
+    return [exe for _, _, exe in sorted(found, reverse=True)]
+
+
+def launch_chromium(browser_type, **kwargs):
+    """Launch Chromium with SwiftShader WebGL2.
+
+    Agent containers often ship a Chromium built for another Playwright release.
+    Use E2E_CHROMIUM_PATH when set. If Playwright's own build is missing, fall back
+    to the newest installed build instead of failing.
+    """
+    kwargs.setdefault("args", LAUNCH_ARGS)
+    explicit = os.environ.get("E2E_CHROMIUM_PATH")
+    if explicit:
+        return browser_type.launch(executable_path=explicit, **kwargs)
+    try:
+        return browser_type.launch(**kwargs)
+    except PlaywrightError as exc:
+        if "Executable doesn't exist" not in str(exc):
+            raise
+        builds = _installed_chromium_builds()
+        if not builds:
+            raise RuntimeError(
+                "No Chromium found for Playwright. Run `python3 -m playwright install --only-shell chromium` "
+                "or set E2E_CHROMIUM_PATH."
+            ) from exc
+        print(f"[e2e] Playwright's own Chromium is not installed; using {builds[0]}", file=sys.stderr)
+        return browser_type.launch(executable_path=str(builds[0]), **kwargs)
 
 VIEWPORTS = {
     "1440x900": (1440, 900),
