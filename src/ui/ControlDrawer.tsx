@@ -3,6 +3,7 @@ import { formatCoordDD } from '@/engine/math/geo';
 import { ExplorePanel, type ExplorePanelProps } from './explore/ExplorePanel';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import { itemsToShow } from '@/engine/eventFeeds';
+import { formatDepthKm } from '@/ui/place/placeFormatters';
 import type {
   EventFeed,
   EventFeedStatus,
@@ -634,7 +635,7 @@ export function ControlDrawer({
                           </span>
                         </span>
                         <span className="sat-row-metrics mono">
-                          <span>Depth {eq.depthKm.toFixed(0)} km</span>
+                          <span>Depth {formatDepthKm(eq.depthKm, 0)}</span>
                           <span>{formatCompactAge(eq.timeMs)}</span>
                           <span>
                             {formatCoordDD(eq.lat, 'N', 'S', 1)}, {formatCoordDD(eq.lon, 'E', 'W', 1)}

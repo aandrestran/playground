@@ -243,6 +243,30 @@ class TestEventFeeds:
         expect(quakes.locator(".status-badge")).to_have_text("OFFLINE")
         expect(quakes.locator(".toggle-sub")).to_have_text("Feed unavailable")
 
+    def test_values_a_provider_left_out_show_as_unknown(self, make_page):
+        """Before slice 3c a quake without a depth read "Depth 10 km" and an undated event read today's date."""
+        quake = {"id": "us1", "properties": {"mag": 5.8, "place": "Off Miyako, Japan", "time": 1765900000000},
+                 "geometry": {"type": "Point", "coordinates": [142.4, 39.6]}}
+        undated = {"events": [{**_ONE_VOLCANO["events"][0],
+                               "geometry": [{"type": "Point", "coordinates": [15.0, 37.75]}]}]}
+        page = make_page(load=False)
+        cors = {"access-control-allow-origin": "*"}
+        page.route(re.compile(r"/api/planetary-events"), lambda route: route.fulfill(status=502, json={"error": "down"}))
+        page.route(re.compile(r"^https://earthquake\.usgs\.gov/"),
+                   lambda route: route.fulfill(json={"features": [quake]}, headers=cors))
+        page.route(re.compile(r"^https://eonet\.gsfc\.nasa\.gov/"), lambda route: route.fulfill(
+            json=undated if "volcanoes" in route.request.url else {"events": []}, headers=cors))
+        H.open_app(page)
+        _open_drawer(page)
+        page.locator("#tab-events").click()
+        quake_row = page.locator(".sat-row", has_text="Off Miyako, Japan")
+        expect(quake_row.locator(".sat-row-metrics")).to_contain_text("Depth —", timeout=H.NET_TIMEOUT_MS)
+        expect(page.locator(".sat-row", has_text="Etna").locator(".sat-row-metrics")).to_contain_text("Active")
+        quake_row.click()
+        depth = page.locator(H.INSPECTOR).locator(".metric-cell", has_text="Focal Depth").locator(".metric-value")
+        expect(depth).to_have_text("—")
+        H.shot(page, "t1_event_values_left_out")
+
 
 # ---------------------------------------------------------- satellite follow
 class TestSatelliteFollow:

@@ -18,6 +18,7 @@ import type {
   PlaceQuickFacts,
   PlaceSearchResponse,
 } from '../../src/types/terra';
+import { sanitizeHttpsUrl } from './http.js';
 
 export const TERRA_USER_AGENT = 'TERRA-Earth/1.0 (https://github.com/aandrestran/playground; place explorer)';
 
@@ -257,19 +258,6 @@ export function sanitizeWikipediaUrl(raw: unknown): string | undefined {
     const parsed = new URL(raw.startsWith('//') ? `https:${raw}` : raw);
     if (parsed.protocol !== 'https:' || parsed.hostname !== 'en.wikipedia.org') return undefined;
     if (parsed.username || parsed.password || parsed.port) return undefined;
-    return parsed.toString();
-  } catch {
-    return undefined;
-  }
-}
-
-/** Accepts only absolute `https:` URLs (official websites from Wikidata P856). */
-export function sanitizeHttpsUrl(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || raw.length > 300) return undefined;
-  try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol !== 'https:' || !parsed.hostname.includes('.')) return undefined;
-    if (parsed.username || parsed.password) return undefined;
     return parsed.toString();
   } catch {
     return undefined;

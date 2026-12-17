@@ -190,7 +190,8 @@ export type NaturalEventCategory = 'volcanoes' | 'severeStorms' | 'wildfires' | 
 export interface LiveEarthquake {
   id: string;
   mag: number;
-  depthKm: number;
+  /** Null when USGS sent no depth. */
+  depthKm: number | null;
   lat: number;
   lon: number;
   place: string;
@@ -205,7 +206,8 @@ export interface LiveNaturalEvent {
   title: string;
   lat: number;
   lon: number;
-  dateIso: string;
+  /** The newest observation's time; null when EONET sent no usable date. */
+  dateIso: string | null;
   sourceUrl: string;
 }
 

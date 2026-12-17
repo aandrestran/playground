@@ -403,6 +403,11 @@ export function formatPercent(pct: number | null): string {
   return pct === null ? MISSING_VALUE : `${Math.round(pct)}%`;
 }
 
+/** A depth below the surface, or "—" when the feed left it out. */
+export function formatDepthKm(depthKm: number | null, digits: number): string {
+  return depthKm === null ? MISSING_VALUE : `${depthKm.toFixed(digits)} km`;
+}
+
 export function formatPressure(hpa: number | null): string {
   return `${hpa === null ? MISSING_VALUE : Math.round(hpa)} hPa`;
 }

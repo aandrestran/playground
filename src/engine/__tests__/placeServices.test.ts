@@ -8,14 +8,15 @@ import {
   parseMediaList,
   parseWikidataFacts,
   parseWikidataYear,
-  sanitizeHttpsUrl,
   sanitizeImageUrl,
   sanitizeWikipediaUrl,
   snapToStandardWidth,
   WIKIMEDIA_STANDARD_WIDTHS,
 } from '../../../api/_lib/placeCore';
 import { GET as getPlaceDetails } from '../../../api/place-details';
-import { normalizeUtcIso, parseDailyForecast } from '../../../api/_lib/weatherCore';
+import { sanitizeHttpsUrl } from '../../../api/_lib/http';
+import { normalizeUtcIso } from '../../../api/_lib/json';
+import { parseDailyForecast } from '../../../api/_lib/weatherCore';
 import { LruCache } from '@/services/lruCache';
 import {
   clearPlaceDetailsCache,

@@ -12,11 +12,11 @@ import {
   canonicalDetailsQueryString,
   createJsonFetcher,
   normalizeDetailsParams,
-  sanitizeHttpsUrl,
   sanitizeImageUrl,
   sanitizeWikipediaUrl,
   type PlaceDetailsParams,
 } from '../../api/_lib/placeCore.js';
+import { sanitizeHttpsUrl } from '../../api/_lib/http.js';
 import { LruCache } from './lruCache';
 
 /** Re-exported strict URL guards for UI consumers (https + host allowlist + Wikimedia standard widths). */

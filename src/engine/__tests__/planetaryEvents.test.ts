@@ -8,16 +8,13 @@ import {
 } from '@/engine/math/geo';
 import { MeasurementLayer } from '@/engine/MeasurementLayer';
 import { PlanetaryEventsLayer } from '@/engine/PlanetaryEventsLayer';
-import {
-  classifyMagnitudeTier,
-  parseEonetEvents,
-  parseUsgsGeoJson,
-} from '@/services/planetaryEventsService';
+import { parseEonetEvents, parseUsgsQuakes } from '../../../api/_lib/planetaryEventsCore';
+import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import { describeWmoWeatherCode } from '@/services/weatherService';
 
 describe('Planetary events & weather parsing', () => {
   it('parses and sorts USGS GeoJSON earthquakes while filtering invalid entries', () => {
-    const parsed = parseUsgsGeoJson({
+    const parsed = parseUsgsQuakes({
       features: [
         {
           id: 'eq-small',

@@ -16,6 +16,7 @@ import type {
   SurfaceWeather,
 } from '@/types/terra';
 import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
+import { formatDepthKm } from '@/ui/place/placeFormatters';
 import { BookmarkIcon } from '@/ui/explore/ExplorePanel';
 
 interface InspectorCardProps {
@@ -278,7 +279,7 @@ export function InspectorCard({
             </div>
             <div className="metric-cell">
               <span className="metric-label">Focal Depth</span>
-              <span className="metric-value mono">{eq.depthKm.toFixed(1)} km</span>
+              <span className="metric-value mono">{formatDepthKm(eq.depthKm, 1)}</span>
             </div>
             <div className="metric-cell">
               <span className="metric-label">Epicenter</span>

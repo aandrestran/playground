@@ -295,7 +295,7 @@ describe('Vercel API route handlers & client fallbacks', () => {
 
     vi.restoreAllMocks();
 
-    // Client retries only the failed EONET feed directly (2 category queries) and preserves proxy fetchedAtIso on failure
+    // Client retries only the failed EONET feed directly (2 category queries) and keeps it null when that fails too
     const clientFetch = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
@@ -315,7 +315,6 @@ describe('Vercel API route handlers & client fallbacks', () => {
     expect(clientFetch).toHaveBeenCalledTimes(3);
     expect(clientBundle?.earthquakes).toHaveLength(1);
     expect(clientBundle?.naturalEvents).toBeNull();
-    expect(clientBundle?.fetchedAtIso).toBe('2026-12-14T01:00:00Z');
   });
 
   it.each([

@@ -1,10 +1,11 @@
 /**
  * Open-Meteo forecast parsing shared by `api/weather.ts` (server) and `src/services/weatherService.ts`
- * (browser). No runtime imports.
+ * (browser). No runtime imports from `src/`.
  *
  * A value the provider did not send stays null, and nothing here reads the clock.
  */
 import type { DailyWeatherDay, SurfaceWeather } from '../../src/types/terra';
+import { normalizeUtcIso, optionalString, record, toFiniteNumber } from './json.js';
 
 /** `daily=` fields requested in the single Open-Meteo forecast call (3-day outlook). */
 export const DAILY_FIELDS =
@@ -72,43 +73,11 @@ export function describeWmoWeatherCode(code: number | null): string | null {
   }
 }
 
-export function toFiniteNumber(val: unknown): number | null {
-  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
-  if (typeof val === 'string' && val.trim() !== '') {
-    const parsed = Number(val);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
-}
-
-/**
- * Converts an Open-Meteo timestamp to a UTC ISO string, or null when that isn't possible. A zoned
- * input is used as-is. A zone-less local wall-clock input (`timezone=auto`) needs the location's
- * UTC offset, so without one it is null rather than read as UTC.
- */
-export function normalizeUtcIso(raw: unknown, utcOffsetSeconds: number | null): string | null {
-  if (typeof raw !== 'string' || !raw.trim()) return null;
-  const trimmed = raw.trim().replace(' ', 'T');
-  const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed);
-  if (!hasZone && (utcOffsetSeconds === null || !Number.isFinite(utcOffsetSeconds))) return null;
-  const parsed = Date.parse(hasZone ? trimmed : `${trimmed}Z`);
-  if (!Number.isFinite(parsed)) return null;
-  const offsetMs = hasZone ? 0 : (utcOffsetSeconds ?? 0) * 1000;
-  return new Date(parsed - offsetMs).toISOString();
-}
-
 /** Validates a location-local calendar date as `YYYY-MM-DD` (null otherwise). */
 function localDate(raw: unknown): string | null {
   return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
 }
 
-function optionalString(raw: unknown): string | null {
-  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
-}
-
-function record(raw: unknown): Record<string, unknown> | null {
-  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
-}
 
 /** Open-Meteo sends `is_day` as 1 or 0. */
 function dayFlag(raw: unknown): boolean | null {
