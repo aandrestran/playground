@@ -60,8 +60,10 @@ following one.
 
 Offline, as in CI, the app gets only its own files and its /api/ routes, whose providers answer
 from the recordings in tests/fixtures/providers/. A provider URL with no recording reads as
-unavailable and is listed under missing_recordings. --record runs the same steps online and saves
-each provider answer there, so they work offline afterwards; commit the new files. The live event
+unavailable and is listed under missing_recordings. Anything from other hosts, such as place
+photos, never loads offline. --record runs the same steps online with its own recording server
+and saves each provider answer there, replacing any earlier recording of the same URL, so they
+work offline afterwards; it lists the files under recorded, for you to commit. The live event
 and aurora feeds are never recorded, so offline they always read as unavailable.
 
 state.json lists every rule checked (rules) and, for each step, what a person sees:
@@ -70,8 +72,9 @@ state.json lists every rule checked (rules) and, for each step, what a person se
              highlight, pin, measured, cameraFollowing, eventLayersShown
   camera     lat, lon, altitudeKm, and motion: flying, approaching (to follow), following, still
   time, layers, feeds, and broken: each rule the step broke, as "rule: what is wrong"
-providers (how the /api/ answers got theirs: replay, record or live) and missing_recordings
-cover the whole run.
+  card       the open card's text, line by line, with what is scrolled out of view
+providers (how the /api/ answers got theirs: replay, record or live), missing_recordings and
+recorded cover the whole run.
 
 actions for --act (arguments are JSON values; k=v words become one object):
 {actions}
@@ -200,9 +203,21 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
             api_modes[path] = response.headers.get(helpers.PROVIDERS_HEADER, "live")
 
     page.on("response", note_api_mode)
+
+    def recording_files() -> dict[str, int]:
+        return {str(path.relative_to(helpers.RECORDINGS)): path.stat().st_mtime_ns for path in helpers.RECORDINGS.rglob("*.json")}
+
+    recordings_before = recording_files() if opts.record else {}
     console: list[str] = []
     page_errors: list[str] = []
-    page.on("console", lambda message: console.append(f"[{message.type}] {message.text}"))
+
+    def note_console(message) -> None:
+        url = (message.location or {}).get("url", "")
+        # Chromium names a resource that failed to load only in the message's location.
+        where = f" {url}" if url and message.text.startswith("Failed to load resource") else ""
+        console.append(f"[{message.type}] {message.text}{where}")
+
+    page.on("console", note_console)
     page.on("requestfailed", lambda request: console.append(f"[request failed] {request.method} {request.url}: {request.failure}"))
     page.on("pageerror", lambda error: (page_errors.append(str(error)), console.append(f"[pageerror] {error}")))
 
@@ -216,7 +231,9 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
         nonlocal status, reported_errors
         settled = page.evaluate("(ms) => window.__terra.idle(ms)", int(opts.timeout * 1000))
         state = page.evaluate("() => window.__terra.state()")
-        record = {"step": label, "settled": settled, "state": state}
+        card = page.evaluate("(selector) => document.querySelector(selector)?.innerText ?? null", helpers.INSPECTOR)
+        lines = None if card is None else [line.strip() for line in card.splitlines() if line.strip()]
+        record = {"step": label, "settled": settled, "state": state, "card": lines}
         failures = [*state["broken"]]
         if not settled:
             failures.append(f"the camera did not settle within {opts.timeout:g} s ({state['camera']['motion']})")
@@ -270,6 +287,7 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
         problem = f"the server answered {stray[0]} with {api_modes[stray[0]]} providers, not {want}: {how}"
         status = 2
 
+    recorded = sorted(name for name, mtime in recording_files().items() if recordings_before.get(name) != mtime) if opts.record else []
     videos = sorted((out / "video").glob("*.webm"))
     if videos:
         videos[-1].rename(out / "video.webm")
@@ -283,6 +301,7 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
                 "online": opts.online,
                 "providers": sorted(set(api_modes.values())),
                 "missing_recordings": {api: sorted(urls) for api, urls in sorted(missing.items())},
+                "recorded": recorded,
                 "freeze": opts.freeze,
                 "hash": opts.hash,
                 "status": status,
@@ -295,7 +314,7 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
         )
         + "\n"
     )
-    report(base_url, opts, out, records, status, problem, helpers.missing_recordings_report(missing, record_command(opts.given)))
+    report(base_url, opts, out, records, status, problem, missing, recorded)
     return status
 
 
@@ -317,7 +336,9 @@ def record_command(argv: list[str]) -> str:
     return shlex.join(["npm", "run", "drive", "--", "--record", *kept])
 
 
-def report(base_url, opts, out, records, status, problem, missing) -> None:
+def report(base_url, opts, out, records, status, problem, missing, recorded) -> None:
+    import helpers
+
     mode = "online, recording providers" if opts.record else "online" if opts.online else "offline, recorded providers"
     frozen = f"  frozen at {opts.freeze}" if opts.freeze else ""
     print(f"drive: {base_url}/?debug  {opts.device}  {mode}{frozen}")
@@ -327,11 +348,18 @@ def report(base_url, opts, out, records, status, problem, missing) -> None:
         for failure in failures[1:]:
             print(f"  {'':>2}  {'':<48} FAIL  {failure}")
     if missing:
-        print(missing)
+        print(helpers.missing_recordings_report(missing, record_command(opts.given)))
+    if opts.record:
+        print(f"saved {len(recorded)} provider recording(s) in tests/fixtures/providers/; commit them:" if recorded else "saved no provider recordings")
+        for name in recorded:
+            print(f"  {name}")
     if problem:
         print(f"could not run: {problem}")
     broken = sum(len(record.get("failures", [])) for record in records)
+    unrecorded = len({url for urls in missing.values() for url in urls})
     verdict = {0: "PASS", 1: f"FAIL: {broken} problem(s)", 2: "ERROR"}[status]
+    if status == 0 and unrecorded:
+        verdict += f", but {unrecorded} provider URL(s) had no recording (listed above)"
     files = ", ".join(sorted(path.name for path in out.iterdir()))
     print(f"{verdict}. Evidence in {display(out)}/ ({files})")
 

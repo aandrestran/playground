@@ -240,8 +240,9 @@ def missing_recordings_report(missing: dict[str, set[str]], rerun: str) -> str:
         lines.append(f"  {api_url}")
         lines += [f"    {url}" for url in sorted(urls)]
     lines += [
-        "Record them by running the same steps online against a recording server, then commit the new files",
-        f"in tests/fixtures/providers/:  {rerun}",
+        "To record them, run this. It runs the same steps online and starts its own recording server, which also",
+        "saves any URL a route asks for only once these answer. Then commit the new files in tests/fixtures/providers/:",
+        f"  {rerun}",
     ]
     return "\n".join(lines)
 

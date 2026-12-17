@@ -37,7 +37,9 @@ Vercel does (`scripts/localApi.ts`), and offline those routes get their provider
 app shows that value as unavailable. A failing test lists those URLs under "provider answers with no
 recording", and `npm run drive` lists them under `missing_recordings` in `state.json`.
 
-To record, run the same steps online against a recording server, then commit the new files:
+To record, run the same steps online with recording on. Each command starts its own recording server,
+which saves every provider answer and replaces any earlier recording of the same URL; `npm run drive`
+lists the files it saved. Commit them:
 
 ```bash
 TERRA_PROVIDERS=record E2E_OFFLINE=0 npm run e2e -- -k TestRecordedPlaceFlow
@@ -62,9 +64,10 @@ npm run drive -- --device "iPhone SE" --act "focusLocation paris" --shot
 npm run drive -- --url http://127.0.0.1:4173 --recipe places   # an app you already serve
 ```
 
-Each run writes `state.json` (every rule checked, the state and broken rules after each step, and
-any provider URL with no recording), `console.log` (with the requests blocked offline),
-`step-NN.png` with `--shot` and `video.webm` with `--video` to `artifacts/drive/<recipe or time>/`.
+Each run writes `state.json` (every rule checked; after each step the state, the broken rules and
+the open card's text; and any provider URL with no recording), `console.log` (with the requests
+blocked offline), `step-NN.png` with `--shot` and `video.webm` with `--video` to
+`artifacts/drive/<recipe or time>/`.
 `test_features.py` runs every recipe in `features.json`.
 
 ## Rendering benchmark
