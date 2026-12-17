@@ -121,7 +121,7 @@ export class PlanetaryEventsLayer {
     this.ownedMaterials.length = 0;
   }
 
-  public setData(earthquakes: LiveEarthquake[], naturalEvents: LiveNaturalEvent[]): void {
+  public setData(earthquakes: readonly LiveEarthquake[], naturalEvents: readonly LiveNaturalEvent[]): void {
     this.clearDynamicVisuals();
 
     // Shared core materials per earthquake severity tier

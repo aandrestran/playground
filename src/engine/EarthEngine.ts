@@ -30,6 +30,7 @@ import {
   type SelectionAction,
   type SelectionView,
 } from './selection';
+import { finishSync, itemsToShow, NOT_LOADED, startSync } from './eventFeeds';
 import { Starfield } from './Starfield';
 import { SunSystem } from './SunSystem';
 import { textureOptions } from './textureQuality';
@@ -56,6 +57,7 @@ import {
 import { fetchLiveTles } from '@/services/tleService';
 import type {
   CameraPresetId,
+  EventFeed,
   GeoLocation,
   LayerSettings,
   LiveEarthquake,
@@ -160,9 +162,8 @@ export class EarthEngine {
     setEventLayers: ({ earthquakes, naturalEvents, wildfires }) =>
       this.planetaryEventsLayer?.setVisibility({ earthquakes, naturalEvents, wildfires }),
   };
-  private earthquakes: LiveEarthquake[] = [];
-  private naturalEvents: LiveNaturalEvent[] = [];
-  private eventsSyncStatus: LiveFeedStatus = 'syncing';
+  private earthquakes: EventFeed<LiveEarthquake> = NOT_LOADED;
+  private naturalEvents: EventFeed<LiveNaturalEvent> = NOT_LOADED;
   private pendingInitialView: CameraViewState | null = null;
 
   private tleSyncStatus: LiveFeedStatus = 'syncing';
@@ -559,40 +560,22 @@ export class EarthEngine {
 
   private async syncLivePlanetaryEvents(): Promise<void> {
     const gen = ++this.eventsSyncGen;
-    if (this.earthquakes.length === 0 && this.naturalEvents.length === 0) {
-      this.eventsSyncStatus = 'syncing';
-    }
-    try {
-      const bundle = await fetchLivePlanetaryEvents();
-      if (this.disposed || !this.planetaryEventsLayer || gen !== this.eventsSyncGen) return;
+    this.earthquakes = startSync(this.earthquakes);
+    this.naturalEvents = startSync(this.naturalEvents);
+    const bundle = await fetchLivePlanetaryEvents().catch(() => null);
+    if (this.disposed || !this.planetaryEventsLayer || gen !== this.eventsSyncGen) return;
 
-      if (bundle) {
-        let updated = false;
-        if (bundle.earthquakes !== null) {
-          this.earthquakes = bundle.earthquakes;
-          updated = true;
-        }
-        if (bundle.naturalEvents !== null) {
-          this.naturalEvents = bundle.naturalEvents;
-          updated = true;
-        }
-        if (updated) {
-          this.planetaryEventsLayer.setData(this.earthquakes, this.naturalEvents);
-          this.dispatch({
-            type: 'eventsRefreshed',
-            earthquakes: this.earthquakes,
-            naturalEvents: this.naturalEvents,
-          });
-          this.eventsSyncStatus = 'live';
-        } else {
-          this.eventsSyncStatus = 'cached';
-        }
-      } else {
-        this.eventsSyncStatus = 'cached';
-      }
-    } catch {
-      if (this.disposed || gen !== this.eventsSyncGen) return;
-      this.eventsSyncStatus = 'cached';
+    const earthquakes = bundle?.earthquakes ?? null;
+    const naturalEvents = bundle?.naturalEvents ?? null;
+    this.earthquakes = finishSync(this.earthquakes, earthquakes);
+    this.naturalEvents = finishSync(this.naturalEvents, naturalEvents);
+    if (earthquakes !== null || naturalEvents !== null) {
+      this.planetaryEventsLayer.setData(itemsToShow(this.earthquakes), itemsToShow(this.naturalEvents));
+      this.dispatch({
+        type: 'eventsRefreshed',
+        earthquakes: itemsToShow(this.earthquakes),
+        naturalEvents: itemsToShow(this.naturalEvents),
+      });
     }
     this.emitTelemetryNow();
   }
@@ -1014,7 +997,6 @@ export class EarthEngine {
       selectedEvent: selectedEvent(this.selection),
       earthquakes: this.earthquakes,
       naturalEvents: this.naturalEvents,
-      eventsSyncStatus: this.eventsSyncStatus,
       measurement: this.measurementLayer?.getTelemetry() ?? null,
       isMeasuring: isMeasuring(this.selection),
       tleSyncStatus: this.tleSyncStatus,

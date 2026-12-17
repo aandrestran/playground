@@ -2,8 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatCoordDD } from '@/engine/math/geo';
 import { ExplorePanel, type ExplorePanelProps } from './explore/ExplorePanel';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
+import { itemsToShow } from '@/engine/eventFeeds';
 import type {
+  EventFeed,
+  EventFeedStatus,
   LayerSettings,
+  LiveNaturalEvent,
   NaturalEventCategory,
   PlanetaryEventSelection,
   SatelliteTelemetry,
@@ -22,6 +26,61 @@ interface ControlDrawerProps {
 
 type DrawerTab = 'layers' | 'explore' | 'events' | 'satellites';
 type EventFilter = 'all' | 'quakes' | 'storms' | 'volcanoes' | 'wildfires';
+type EventFeedKey = 'earthquakes' | 'naturalEvents';
+
+const isWildfire = (e: LiveNaturalEvent) => e.category === 'wildfires';
+const isNotWildfire = (e: LiveNaturalEvent) => e.category !== 'wildfires';
+const isStormOrIce = (e: LiveNaturalEvent) => e.category === 'severeStorms' || e.category === 'seaLakeIce';
+const isVolcano = (e: LiveNaturalEvent) => e.category === 'volcanoes';
+
+const FEED_BADGES: Record<EventFeedStatus, { text: string; isLive: boolean }> = {
+  live: { text: 'LIVE', isLive: true },
+  syncing: { text: 'SYNCING', isLive: false },
+  cached: { text: 'CACHED', isLive: false },
+  unavailable: { text: 'OFFLINE', isLive: false },
+};
+
+const FEED_NAMES: Record<EventFeedKey, string> = { earthquakes: 'USGS earthquake', naturalEvents: 'NASA EONET' };
+
+const FILTER_FEEDS: Record<EventFilter, readonly EventFeedKey[]> = {
+  all: ['earthquakes', 'naturalEvents'],
+  quakes: ['earthquakes'],
+  storms: ['naturalEvents'],
+  volcanoes: ['naturalEvents'],
+  wildfires: ['naturalEvents'],
+};
+
+/**
+ * Text about an event feed. Only a loaded feed has items to count: before that it is syncing or
+ * unavailable, which is not the same as having no events.
+ */
+function feedText<T>(
+  feed: EventFeed<T>,
+  text: { syncing: string; unavailable: string; loaded: (items: readonly T[], cached: boolean) => string },
+): string {
+  switch (feed.status) {
+    case 'syncing':
+      return text.syncing;
+    case 'unavailable':
+      return text.unavailable;
+    default:
+      return text.loaded(feed.items, feed.status === 'cached');
+  }
+}
+
+/** A filter button's count: a dash until the feed has loaded. */
+function feedTally<T>(feed: EventFeed<T>, keep: (item: T) => boolean = () => true): string {
+  return feedText(feed, { syncing: '…', unavailable: '—', loaded: (items) => String(items.filter(keep).length) });
+}
+
+function emptyEventsMessage(filter: EventFilter, telemetry: TelemetrySnapshot): string {
+  const feeds = FILTER_FEEDS[filter];
+  if (feeds.some((key) => telemetry[key].status === 'syncing')) return 'Syncing live planetary hazards…';
+  const down = feeds.filter((key) => telemetry[key].status === 'unavailable').map((key) => FEED_NAMES[key]);
+  if (down.length > 1) return 'The USGS and NASA EONET feeds are unavailable right now.';
+  if (down.length === 1) return `The ${down[0]} feed is unavailable right now.`;
+  return 'No active events in this filter.';
+}
 
 const DRAWER_TABS: { id: DrawerTab; label: string }[] = [
   { id: 'layers', label: 'Layers' },
@@ -124,8 +183,6 @@ export function ControlDrawer({
     onUpdateLayers({ [key]: !layers[key] } as Partial<LayerSettings>);
   };
 
-  const hasCachedEvents = telemetry.earthquakes.length > 0 || telemetry.naturalEvents.length > 0;
-
   const cloudBadge = !layers.liveClouds
     ? { text: 'NASA', isLive: false }
     : telemetry.cloudSyncStatus === 'live'
@@ -142,14 +199,7 @@ export function ControlDrawer({
         ? { text: 'SYNCING', isLive: false }
         : { text: 'FALLBACK', isLive: false };
 
-  const eventsBadge =
-    telemetry.eventsSyncStatus === 'live'
-      ? { text: 'LIVE', isLive: true }
-      : telemetry.eventsSyncStatus === 'syncing'
-        ? { text: 'SYNCING', isLive: false }
-        : hasCachedEvents
-          ? { text: 'CACHED', isLive: false }
-          : { text: 'OFFLINE', isLive: false };
+  const eventsBadge = FEED_BADGES[telemetry.earthquakes.status];
 
   const liveAuroraSub =
     layers.liveAurora && telemetry.auroraSyncStatus === 'live'
@@ -161,23 +211,12 @@ export function ControlDrawer({
       ? `${telemetry.cloudSourceLabel} · real-time weather`
       : 'EUMETSAT every 3h · NASA mosaic offline';
 
-  const { nonFireNatural, wildfireEvents, stormAndIceEvents, volcanoEvents } = useMemo(() => {
-    const nonFire = telemetry.naturalEvents.filter((e) => e.category !== 'wildfires');
-    const fires = telemetry.naturalEvents.filter((e) => e.category === 'wildfires');
-    const stormsIce = telemetry.naturalEvents.filter(
-      (e) => e.category === 'severeStorms' || e.category === 'seaLakeIce',
-    );
-    const volcanoes = telemetry.naturalEvents.filter((e) => e.category === 'volcanoes');
-    return {
-      nonFireNatural: nonFire,
-      wildfireEvents: fires,
-      stormAndIceEvents: stormsIce,
-      volcanoEvents: volcanoes,
-    };
-  }, [telemetry.naturalEvents]);
-
   const filteredEvents = useMemo<PlanetaryEventSelection[]>(() => {
-    const quakes: PlanetaryEventSelection[] = telemetry.earthquakes.map((event) => ({
+    const natural = itemsToShow(telemetry.naturalEvents);
+    const stormAndIceEvents = natural.filter(isStormOrIce);
+    const volcanoEvents = natural.filter(isVolcano);
+    const wildfireEvents = natural.filter(isWildfire);
+    const quakes: PlanetaryEventSelection[] = itemsToShow(telemetry.earthquakes).map((event) => ({
       kind: 'earthquake',
       event,
     }));
@@ -223,7 +262,7 @@ export function ControlDrawer({
         return interleaved;
       }
     }
-  }, [eventFilter, stormAndIceEvents, telemetry.earthquakes, volcanoEvents, wildfireEvents]);
+  }, [eventFilter, telemetry.earthquakes, telemetry.naturalEvents]);
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
     let nextIdx: number | null = null;
@@ -242,7 +281,6 @@ export function ControlDrawer({
   };
 
   const elevationFactorLabel = `${(layers.displacementScale / 0.018).toFixed(1)}×`;
-  const eventAgeWord = telemetry.eventsSyncStatus === 'live' ? 'live' : 'cached';
 
   return (
     <aside
@@ -369,13 +407,11 @@ export function ControlDrawer({
             <SwitchRow
               id="toggle-earthquakes"
               label="Earthquakes"
-              sublabel={
-                telemetry.earthquakes.length > 0
-                  ? `${telemetry.earthquakes.length} ${eventAgeWord} · USGS M2.5+ 24h`
-                  : telemetry.eventsSyncStatus === 'syncing'
-                    ? 'Syncing USGS feed…'
-                    : 'Feed unavailable'
-              }
+              sublabel={feedText(telemetry.earthquakes, {
+                syncing: 'Syncing USGS feed…',
+                unavailable: 'Feed unavailable',
+                loaded: (quakes, cached) => `${quakes.length} ${cached ? 'cached' : 'live'} · USGS M2.5+ 24h`,
+              })}
               checked={layers.earthquakes}
               onToggle={() => toggle('earthquakes')}
               badge={eventsBadge}
@@ -383,7 +419,12 @@ export function ControlDrawer({
             <SwitchRow
               id="toggle-natural-events"
               label="Storms, volcanoes & ice"
-              sublabel={`${nonFireNatural.length} active · NASA EONET`}
+              sublabel={feedText(telemetry.naturalEvents, {
+                syncing: 'Syncing NASA EONET feed…',
+                unavailable: 'Feed unavailable',
+                loaded: (events, cached) =>
+                  `${events.filter(isNotWildfire).length} ${cached ? 'cached' : 'active'} · NASA EONET`,
+              })}
               checked={layers.naturalEvents}
               onToggle={() => toggle('naturalEvents')}
             />
@@ -491,7 +532,12 @@ export function ControlDrawer({
                 <SwitchRow
                   id="toggle-wildfires"
                   label="Active wildfires"
-                  sublabel={`${wildfireEvents.length} open EONET hotspots (opt-in)`}
+                  sublabel={feedText(telemetry.naturalEvents, {
+                    syncing: 'Syncing NASA EONET feed…',
+                    unavailable: 'Feed unavailable',
+                    loaded: (events, cached) =>
+                      `${events.filter(isWildfire).length} ${cached ? 'cached' : 'open'} EONET hotspots (opt-in)`,
+                  })}
                   checked={layers.wildfires}
                   onToggle={() => toggle('wildfires')}
                 />
@@ -536,10 +582,10 @@ export function ControlDrawer({
               {(
                 [
                   { id: 'all', label: 'All' },
-                  { id: 'quakes', label: `Quakes (${telemetry.earthquakes.length})` },
-                  { id: 'storms', label: `Storms & Ice (${stormAndIceEvents.length})` },
-                  { id: 'volcanoes', label: `Volcanoes (${volcanoEvents.length})` },
-                  { id: 'wildfires', label: `Fires (${wildfireEvents.length})` },
+                  { id: 'quakes', label: `Quakes (${feedTally(telemetry.earthquakes)})` },
+                  { id: 'storms', label: `Storms & Ice (${feedTally(telemetry.naturalEvents, isStormOrIce)})` },
+                  { id: 'volcanoes', label: `Volcanoes (${feedTally(telemetry.naturalEvents, isVolcano)})` },
+                  { id: 'wildfires', label: `Fires (${feedTally(telemetry.naturalEvents, isWildfire)})` },
                 ] as { id: EventFilter; label: string }[]
               ).map((f) => (
                 <button
@@ -556,13 +602,7 @@ export function ControlDrawer({
             </div>
 
             {filteredEvents.length === 0 ? (
-              <div className="credits-block mono">
-                {telemetry.eventsSyncStatus === 'syncing'
-                  ? 'Syncing live planetary hazards…'
-                  : !hasCachedEvents
-                    ? 'Live USGS/EONET hazard feeds are currently unavailable.'
-                    : 'No active events in this filter.'}
-              </div>
+              <div className="credits-block mono">{emptyEventsMessage(eventFilter, telemetry)}</div>
             ) : (
               <div className="sat-list">
                 {filteredEvents.map((sel, idx) => {
@@ -736,21 +776,21 @@ export function ControlDrawer({
               <div className="metric-cell">
                 <span className="metric-label">Quakes (24h)</span>
                 <span id="telemetry-quakes" className="metric-value mono">
-                  {telemetry.eventsSyncStatus === 'syncing' && !hasCachedEvents
-                    ? 'Syncing…'
-                    : telemetry.earthquakes.length > 0 || telemetry.eventsSyncStatus === 'live'
-                      ? `${telemetry.earthquakes.length} M2.5+${telemetry.eventsSyncStatus === 'cached' ? ' (cached)' : ''}`
-                      : 'Offline'}
+                  {feedText(telemetry.earthquakes, {
+                    syncing: 'Syncing…',
+                    unavailable: 'Unavailable',
+                    loaded: (quakes, cached) => `${quakes.length} M2.5+${cached ? ' (cached)' : ''}`,
+                  })}
                 </span>
               </div>
               <div className="metric-cell">
                 <span className="metric-label">Active Hazards</span>
                 <span id="telemetry-hazards" className="metric-value mono">
-                  {telemetry.eventsSyncStatus === 'syncing' && !hasCachedEvents
-                    ? 'Syncing…'
-                    : telemetry.naturalEvents.length > 0 || telemetry.eventsSyncStatus === 'live'
-                      ? `${telemetry.naturalEvents.length} EONET${telemetry.eventsSyncStatus === 'cached' ? ' (cached)' : ''}`
-                      : 'Offline'}
+                  {feedText(telemetry.naturalEvents, {
+                    syncing: 'Syncing…',
+                    unavailable: 'Unavailable',
+                    loaded: (events, cached) => `${events.length} EONET${cached ? ' (cached)' : ''}`,
+                  })}
                 </span>
               </div>
             </div>

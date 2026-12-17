@@ -217,6 +217,33 @@ class TestControlDrawer:
         H.wait_hidden(page, H.DRAWER)
 
 
+# ------------------------------------------------------------ live event feeds
+_ONE_VOLCANO = {"events": [{
+    "id": "EONET_1", "title": "Etna", "categories": [{"id": "volcanoes"}],
+    "geometry": [{"date": "2026-12-15T00:00:00Z", "type": "Point", "coordinates": [15.0, 37.75]}],
+}]}
+
+
+class TestEventFeeds:
+    def test_a_feed_that_never_answered_is_unavailable_not_zero(self, make_page):
+        page = make_page(load=False)
+        cors = {"access-control-allow-origin": "*"}
+        page.route(re.compile(r"/api/planetary-events"), lambda route: route.fulfill(status=502, json={"error": "down"}))
+        page.route(re.compile(r"^https://earthquake\.usgs\.gov/"),
+                   lambda route: route.fulfill(status=503, body="down", headers=cors))
+        page.route(re.compile(r"^https://eonet\.gsfc\.nasa\.gov/"), lambda route: route.fulfill(
+            json=_ONE_VOLCANO if "volcanoes" in route.request.url else {"events": []}, headers=cors))
+        H.open_app(page)
+        _open_drawer(page)
+        page.locator("#drawer-info-btn").click()
+        expect(page.locator("#telemetry-hazards")).to_have_text("1 EONET", timeout=H.NET_TIMEOUT_MS)
+        expect(page.locator("#telemetry-quakes")).to_have_text("Unavailable")
+        page.locator("#drawer-info-btn").click()
+        quakes = page.locator(".toggle-row", has=page.locator("#toggle-earthquakes"))
+        expect(quakes.locator(".status-badge")).to_have_text("OFFLINE")
+        expect(quakes.locator(".toggle-sub")).to_have_text("Feed unavailable")
+
+
 # ---------------------------------------------------------- satellite follow
 class TestSatelliteFollow:
     def test_hiding_satellites_drops_the_followed_satellite(self, page):

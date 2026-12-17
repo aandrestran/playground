@@ -318,6 +318,43 @@ describe('Vercel API route handlers & client fallbacks', () => {
     expect(clientBundle?.fetchedAtIso).toBe('2026-12-14T01:00:00Z');
   });
 
+  it.each([
+    ['storms, volcanoes and ice', 'category=volcanoes'],
+    ['wildfires', 'category=wildfires'],
+  ])('counts natural events as failed when the EONET %s query fails, on the route and the fallback', async (_, failing) => {
+    const quake = {
+      id: 'eq3',
+      properties: { mag: 4.2, place: 'Test Trench', time: 1700000000000 },
+      geometry: { type: 'Point', coordinates: [142.0, 38.0, 30.0] },
+    };
+    const event = (id: string, category: string) => ({
+      id,
+      title: id,
+      categories: [{ id: category }],
+      geometry: [{ date: '2026-12-14T00:00:00Z', type: 'Point', coordinates: [10, 20] }],
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes(failing)) return new Response('eonet down', { status: 503 });
+      if (url.startsWith('/api/planetary-events')) return new Response('route down', { status: 502 });
+      if (url.includes('earthquake.usgs.gov')) return Response.json({ features: [quake] });
+      if (url.includes('category=wildfires')) return Response.json({ events: [event('wf2', 'wildfires')] });
+      if (url.includes('category=volcanoes')) return Response.json({ events: [event('ev2', 'volcanoes')] });
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    const viaRoute = (await (await getPlanetaryEvents(new Request('https://terra.local/api/planetary-events'))).json()) as {
+      earthquakes: unknown[] | null;
+      naturalEvents: unknown[] | null;
+    };
+    expect(viaRoute.earthquakes).toHaveLength(1);
+    expect(viaRoute.naturalEvents).toBeNull();
+
+    const direct = await fetchLivePlanetaryEvents();
+    expect(direct?.earthquakes).toHaveLength(1);
+    expect(direct?.naturalEvents).toBeNull();
+  });
+
   it('canonicalizes /api/space-weather queries, caps partial-bundle TTL at 30s, and selectively recovers missing OVATION on client', async () => {
     const redirectRes = await getSpaceWeather(
       new Request('https://terra.local/api/space-weather?extra=1'),

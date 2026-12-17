@@ -308,7 +308,19 @@ export type CameraPresetId =
   | 'himalayas'
   | 'earth-moon';
 
+/** A feed backed by bundled data: when a sync fails, the bundled copy is shown ('cached'). */
 export type LiveFeedStatus = 'syncing' | 'live' | 'cached';
+
+/**
+ * A live event feed (USGS earthquakes, NASA EONET events). There is no bundled copy: after a failed
+ * sync the feed keeps the copy from its last successful sync ('cached'), or has nothing ('unavailable').
+ * Only a feed that has loaded has items, so nothing can count a feed that never answered.
+ */
+export type EventFeed<T> =
+  | { readonly status: 'syncing' | 'unavailable' }
+  | { readonly status: 'live' | 'cached'; readonly items: readonly T[] };
+
+export type EventFeedStatus = EventFeed<unknown>['status'];
 
 export interface TelemetrySnapshot {
   simulationDateMs: number;
@@ -329,9 +341,8 @@ export interface TelemetrySnapshot {
   followingSatelliteId: number | null;
   inspection: SurfaceInspection | null;
   selectedEvent: PlanetaryEventSelection | null;
-  earthquakes: LiveEarthquake[];
-  naturalEvents: LiveNaturalEvent[];
-  eventsSyncStatus: LiveFeedStatus;
+  earthquakes: EventFeed<LiveEarthquake>;
+  naturalEvents: EventFeed<LiveNaturalEvent>;
   measurement: MeasurementTelemetry | null;
   isMeasuring: boolean;
   tleSyncStatus: LiveFeedStatus;

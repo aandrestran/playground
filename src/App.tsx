@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JourneyPosition } from '@/data/journeys';
 import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
+import { NOT_LOADED } from '@/engine/eventFeeds';
 import { eventLayer } from '@/engine/selection';
 import { formatViewHash, parseViewHash } from '@/engine/viewState';
 import { fetchSurfaceWeather } from '@/services/weatherService';
@@ -59,9 +60,8 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   followingSatelliteId: null,
   inspection: null,
   selectedEvent: null,
-  earthquakes: [],
-  naturalEvents: [],
-  eventsSyncStatus: 'syncing',
+  earthquakes: NOT_LOADED,
+  naturalEvents: NOT_LOADED,
   measurement: null,
   isMeasuring: false,
   tleSyncStatus: 'syncing',

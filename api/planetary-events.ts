@@ -263,15 +263,18 @@ function compactEonetEvents(raw: unknown): CompactNaturalEvent[] | null {
   return list;
 }
 
+/**
+ * One list from the two EONET queries, or null unless both answered: a list missing one query's
+ * categories would read as "no wildfires" or "no storms" rather than as a failed feed.
+ */
 function mergeNaturalEventLists(
   primary: CompactNaturalEvent[] | null,
   wildfires: CompactNaturalEvent[] | null,
 ): CompactNaturalEvent[] | null {
-  if (primary === null && wildfires === null) return null;
+  if (primary === null || wildfires === null) return null;
   const merged: CompactNaturalEvent[] = [];
   const seen = new Set<string>();
   for (const list of [primary, wildfires]) {
-    if (!list) continue;
     for (const ev of list) {
       if (seen.has(ev.id)) continue;
       seen.add(ev.id);
