@@ -200,6 +200,7 @@ def click(page: Page, selector: str, timeout: int = 5000) -> Locator:
 # provider answers recorded in tests/fixtures/providers/ (scripts/localApi.ts); anything else is aborted.
 PROVIDERS_HEADER = "x-terra-providers"
 MISSING_RECORDINGS_HEADER = "x-terra-missing-recordings"
+SERVER_ERROR_HEADER = "x-terra-error"  # on an answer the local server made itself: what failed
 RECORDINGS = E2E_DIR.parent / "fixtures" / "providers"
 
 

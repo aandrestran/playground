@@ -6,7 +6,7 @@
  * decides per request whether a route's providers are live, replayed or recorded.
  */
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { WIKIDATA_FACT_PROPERTIES } from '../api/_lib/placeCore.ts';
 
@@ -53,7 +53,13 @@ export function readRecordings(dir: string): Map<string, Recording> {
   }
   for (const name of names.filter((n) => n.endsWith('.json')).sort()) {
     const file = path.join(dir, name);
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    const text = readFileSync(file, 'utf8');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      throw new Error(`${file} is not valid JSON: ${(error as Error).message}`);
+    }
     if (!isRecording(parsed)) throw new Error(`${file} is not a provider recording: it needs url, status and contentType`);
     recordings.set(parsed.url, parsed);
   }
@@ -146,7 +152,10 @@ export function recordingFetch(
       };
       const file = recordingFile(dir, url);
       mkdirSync(path.dirname(file), { recursive: true });
-      writeFileSync(file, `${JSON.stringify(recording, null, 2)}\n`);
+      // Write the whole file under a name replay skips, then move it into place: a replay never reads half of it.
+      const partial = `${file}.${process.pid}.partial`;
+      writeFileSync(partial, `${JSON.stringify(recording, null, 2)}\n`);
+      renameSync(partial, file);
       report(`recorded ${live.status} ${url} -> ${file}`);
     } else {
       report(`not recorded: ${live.status} from ${url}; run the steps again to record it`);

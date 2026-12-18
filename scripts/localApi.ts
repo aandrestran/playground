@@ -7,13 +7,14 @@
  * offline) answers from the recordings in tests/fixtures/providers/ (scripts/providerRecordings.ts).
  * TERRA_PROVIDERS=replay or =record in the server's environment does the same for every request, or saves
  * each live answer there. Every /api/ answer names its mode in `x-terra-providers` and lists any provider
- * URL it had no recording for in `x-terra-missing-recordings`.
+ * URL it had no recording for in `x-terra-missing-recordings`. An answer the server makes itself, such as a
+ * 500 when a route throws or a recording cannot be read, says why in `x-terra-error` as well as in its body.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
-import { isRunnableDevEnvironment, runnerImport, type Logger, type Plugin } from 'vite';
+import { isRunnableDevEnvironment, runnerImport, type FSWatcher, type Logger, type Plugin } from 'vite';
 import {
   PROVIDER_MODES,
   RECORDINGS_DIR,
@@ -22,22 +23,23 @@ import {
   replayFetch,
   type FetchFn,
   type ProviderMode,
+  type Recording,
 } from './providerRecordings.ts';
 
 /** On a request, `replay` asks for recorded providers. On an answer, the mode that served it. */
 export const PROVIDERS_HEADER = 'x-terra-providers';
 /** On an answer: the provider URLs that had no recording, separated by spaces. */
 export const MISSING_HEADER = 'x-terra-missing-recordings';
+/** On an answer the server made itself: what went wrong. A browser may drop the body, never the headers. */
+export const ERROR_HEADER = 'x-terra-error';
 
 /**
- * Live feeds change by the minute and the app drops old events, so a recording would go stale. Offline,
- * these routes find their providers unreachable, as the browser tests always have; recording skips them.
+ * Live feeds change by the minute and the app drops old events, so a recording would go stale; recording skips
+ * them. Offline they answer as if their providers were unreachable, as the browser tests always have, without
+ * running the route: a feed route shares one provider fetch among the requests that arrive while it is
+ * pending, and a live request may have started it.
  */
 const LIVE_FEED_ROUTES = new Set(['planetary-events', 'space-weather']);
-
-const unreachable: FetchFn = async (input) => {
-  throw new TypeError(`fetch failed: ${String(input)} is a live feed, which is never recorded`);
-};
 
 const DEFAULT_LOCAL_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;
@@ -110,7 +112,15 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function apiMiddleware(root: string, load: LoadRoute, logger: Logger) {
+type Middleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => void;
+
+export interface ApiMiddleware extends Middleware {
+  /** Forget every cached answer, so the next request for any URL runs its route again. */
+  forgetAnswers(): void;
+}
+
+/** Answers /api/ requests from the routes in <root>/api/, which `load` imports. Exported for its tests. */
+export function apiMiddleware(root: string, load: LoadRoute, logger: Logger): ApiMiddleware {
   const apiDir = path.join(root, 'api');
   const recordingsDir = path.join(root, RECORDINGS_DIR);
   const serverMode = serverProviderMode();
@@ -118,6 +128,8 @@ function apiMiddleware(root: string, load: LoadRoute, logger: Logger) {
   const cache = new Map<string, Answer>();
   const inFlight = new Map<string, Promise<Answer>>();
   const reportedMissing = new Set<string>();
+  const requestMode = (req: IncomingMessage): ProviderMode =>
+    req.headers[PROVIDERS_HEADER] === 'replay' ? 'replay' : serverMode;
 
   const errorAnswer = (status: number, error: string, mode: ProviderMode): Answer => ({
     expiresAt: 0,
@@ -126,6 +138,7 @@ function apiMiddleware(root: string, load: LoadRoute, logger: Logger) {
       ['content-type', 'application/json'],
       ['cache-control', 'no-store'],
       [PROVIDERS_HEADER, mode],
+      [ERROR_HEADER, error.replace(/[^\x20-\x7e]+/g, ' ').slice(0, 500)], // header values are printable ASCII
     ],
     body: JSON.stringify({ error }),
   });
@@ -148,16 +161,25 @@ function apiMiddleware(root: string, load: LoadRoute, logger: Logger) {
     const handler = route.GET;
     if (typeof handler !== 'function') return errorAnswer(405, `${name} has no GET export`, mode);
 
-    const missing = new Set<string>();
     const feed = LIVE_FEED_ROUTES.has(path.relative(apiDir, file).replace(/\.ts$/, ''));
+    if (feed && mode === 'replay') {
+      return errorAnswer(502, `${name} is a live feed, which is never recorded, so offline its providers are unreachable`, mode);
+    }
+
+    const missing = new Set<string>();
     let providerFetch: FetchFn | undefined;
     if (mode === 'replay') {
-      providerFetch = feed
-        ? unreachable
-        : replayFetch(readRecordings(recordingsDir), (providerUrl) => {
-            missing.add(providerUrl);
-            reportMissing(providerUrl);
-          });
+      let recordings: Map<string, Recording>;
+      try {
+        recordings = readRecordings(recordingsDir);
+      } catch (error) {
+        logger.error(`[local-api] ${errorMessage(error)}`, { timestamp: true });
+        return errorAnswer(500, `the provider recordings could not be read: ${errorMessage(error)}`, mode);
+      }
+      providerFetch = replayFetch(recordings, (providerUrl) => {
+        missing.add(providerUrl);
+        reportMissing(providerUrl);
+      });
     } else if (mode === 'record' && !feed) {
       providerFetch = recordingFetch(fetches.live, recordingsDir, (message) =>
         logger.info(`[local-api] ${message}`, { timestamp: true }),
@@ -165,15 +187,16 @@ function apiMiddleware(root: string, load: LoadRoute, logger: Logger) {
     }
 
     let response: Response;
+    let body: string;
     try {
       const request = new Request(url.href, { method: 'GET' });
       response = await (providerFetch ? fetches.current.run(providerFetch, () => handler(request)) : handler(request));
+      body = await response.text();
     } catch (error) {
       logger.error(`[local-api] ${name} threw: ${(error as Error)?.stack ?? error}`, { timestamp: true });
       return errorAnswer(500, `${name} threw: ${errorMessage(error)}`, mode);
     }
 
-    const body = await response.text();
     const headers: [string, string][] = [];
     response.headers.forEach((value, key) => headers.push([key, value]));
     if (!response.headers.has('content-type') && body.length > 0) headers.push(['content-type', 'application/json']);
@@ -202,7 +225,7 @@ function apiMiddleware(root: string, load: LoadRoute, logger: Logger) {
       return;
     }
     const file = routeFile(apiDir, url.pathname);
-    const mode: ProviderMode = req.headers[PROVIDERS_HEADER] === 'replay' ? 'replay' : serverMode;
+    const mode = requestMode(req);
     const method = (req.method ?? 'GET').toUpperCase();
     const isHead = method === 'HEAD';
     if (!file) {
@@ -250,12 +273,24 @@ function apiMiddleware(root: string, load: LoadRoute, logger: Logger) {
     write(res, answer, isHead);
   }
 
-  return (req: IncomingMessage, res: ServerResponse, next: () => void): void => {
+  const middleware: Middleware = (req, res, next) => {
     handle(req, res, next).catch((error: unknown) => {
       logger.error(`[local-api] ${req.url}: ${(error as Error)?.stack ?? error}`, { timestamp: true });
-      if (!res.headersSent) write(res, errorAnswer(500, errorMessage(error), 'live'), false);
+      if (!res.headersSent) write(res, errorAnswer(500, errorMessage(error), requestMode(req)), false);
     });
   };
+  return Object.assign(middleware, { forgetAnswers: () => cache.clear() });
+}
+
+/**
+ * The dev server's module graph runs an edited route's new code on the next request, but a cached answer would
+ * hide it for the answer's s-maxage. Forget the cached answers whenever a file under <root>/api/ changes.
+ */
+export function forgetAnswersOnApiEdits(watcher: Pick<FSWatcher, 'on'>, root: string, api: ApiMiddleware): void {
+  const apiDir = path.resolve(root, 'api') + path.sep;
+  watcher.on('all', (_event: string, file: string) => {
+    if (path.resolve(file).startsWith(apiDir)) api.forgetAnswers();
+  });
 }
 
 export function localApi(): Plugin {
@@ -264,8 +299,9 @@ export function localApi(): Plugin {
     configureServer(server) {
       const ssr = server.environments.ssr;
       if (!isRunnableDevEnvironment(ssr)) throw new Error('terra-local-api: the dev server has no runnable ssr environment');
-      // The ssr environment's module graph sees edits to api/, so the next request runs the new code.
-      server.middlewares.use(apiMiddleware(server.config.root, (file) => ssr.runner.import(file), server.config.logger));
+      const api = apiMiddleware(server.config.root, (file) => ssr.runner.import(file), server.config.logger);
+      forgetAnswersOnApiEdits(server.watcher, server.config.root, api);
+      server.middlewares.use(api);
     },
     configurePreviewServer(server) {
       const loaded = new Map<string, Promise<RouteModule>>();

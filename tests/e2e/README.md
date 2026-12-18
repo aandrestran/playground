@@ -55,7 +55,8 @@ needs feed data supplies it with `page.route`.
 step through `window.__terra` (`src/debug/terraDebug.ts`) the way the HUD does. After loading and
 after each step it waits for the camera to settle, then checks the selection rules
 (`src/engine/selectionRules.ts`) and that the camera stays outside the planet. It exits 1 when a
-rule breaks, the camera never settles or the page throws, and 2 when it cannot run.
+rule breaks, the camera never settles, the page throws or an `/api/` route fails, and 2 when it
+cannot run.
 
 ```bash
 npm run drive -- --help                        # every action, recipe and option

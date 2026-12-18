@@ -7,8 +7,8 @@ it waits until the camera holds still or has followed a satellite steadily for 0
 state and checks the app's rules: the selection rules in src/engine/selectionRules.ts, and that
 the camera stays outside the planet.
 
-Exit status: 0 nothing broke; 1 a rule broke, the camera never settled, or the page threw an
-uncaught error; 2 the run could not start, or a step could not run.
+Exit status: 0 nothing broke; 1 a rule broke, the camera never settled, the page threw an
+uncaught error, or an /api/ route failed (500); 2 the run could not start, or a step could not run.
 """
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ actions for --act (arguments are JSON values; k=v words become one object):
 recipes (--features lists their files, tests and steps):
 {recipes}
 
-exit status: 0 nothing broke, 1 a rule broke or the page threw, 2 could not run.""",
+exit status: 0 nothing broke, 1 a rule broke, the page threw or an /api/ route failed, 2 could not run.""",
     )
     parser.set_defaults(steps=None)
     parser.add_argument("--act", action=Step, metavar='"NAME ARGS"', help="run an action; repeat for more steps")
@@ -196,11 +196,14 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
     page = context.new_page()
     missing = helpers.track_missing_recordings(page, base_url)
     api_modes: dict[str, str] = {}
+    server_errors: list = []  # /api/ answers with status 500: a route or the local server broke
 
     def note_api_mode(response) -> None:
         path = response.url.removeprefix(base_url)
         if ROUTE.match(path):
             api_modes[path] = response.headers.get(helpers.PROVIDERS_HEADER, "live")
+            if response.status == 500:
+                server_errors.append(response)
 
     page.on("response", note_api_mode)
 
@@ -226,9 +229,10 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
     status = 0
     problem = ""
     reported_errors = 0
+    reported_server_errors = 0
 
     def observe(label: str) -> None:
-        nonlocal status, reported_errors
+        nonlocal status, reported_errors, reported_server_errors
         settled = page.evaluate("(ms) => window.__terra.idle(ms)", int(opts.timeout * 1000))
         state = page.evaluate("() => window.__terra.state()")
         card = page.evaluate("(selector) => document.querySelector(selector)?.innerText ?? null", helpers.INSPECTOR)
@@ -239,6 +243,8 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
             failures.append(f"the camera did not settle within {opts.timeout:g} s ({state['camera']['motion']})")
         failures += [f"the page threw: {error}" for error in page_errors[reported_errors:]]
         reported_errors = len(page_errors)
+        failures += [server_failure(response, base_url) for response in server_errors[reported_server_errors:]]
+        reported_server_errors = len(server_errors)
         if failures:
             record["failures"] = failures
             status = max(status, 1)
@@ -316,6 +322,14 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
     )
     report(base_url, opts, out, records, status, problem, missing, recorded)
     return status
+
+
+def server_failure(response, base_url: str) -> str:
+    """What an /api/ answer with status 500 says went wrong (scripts/localApi.ts names it in a header)."""
+    import helpers
+
+    error = response.headers.get(helpers.SERVER_ERROR_HEADER)
+    return f"the server answered {response.url.removeprefix(base_url)} with 500" + (f": {error}" if error else "")
 
 
 def first_line(exc: Exception) -> str:
