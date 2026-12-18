@@ -18,6 +18,7 @@ import json
 import pathlib
 import re
 import shlex
+import shutil
 import sys
 
 E2E_DIR = pathlib.Path(__file__).resolve().parent
@@ -101,6 +102,7 @@ exit status: 0 nothing broke, 1 a rule broke, the page threw or an /api/ route f
     parser.add_argument("--out", type=pathlib.Path, metavar="DIR", help="write into DIR itself, replacing only an earlier run's files (default tests/e2e/artifacts/drive/<recipe or time>)")
     parser.add_argument("--features", action="store_true", help="print the feature map and exit")
     parser.add_argument("--actions", action="store_true", help="print the actions and exit")
+    parser.add_argument("--check", action="store_true", help="check the arguments and exit; npm run drive does this before it builds")
     return parser
 
 
@@ -175,17 +177,40 @@ def context_options(pw, device: str) -> dict:
     elif device in pw.devices:
         options = {k: v for k, v in pw.devices[device].items() if k != "default_browser_type"}
     else:
-        raise SystemExit(f'drive: unknown device "{device}"; use WIDTHxHEIGHT or a Playwright device name such as "iPhone SE"')
+        raise ValueError(f'unknown device "{device}"; use WIDTHxHEIGHT or a Playwright device name such as "iPhone SE"')
     return {**options, "timezone_id": "UTC", "locale": "en-US"}
 
 
-def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Path) -> int:
-    """Run the steps in a fresh context and write the evidence to out. Returns the exit status."""
+def quiet_playwright_exit() -> None:
+    """Playwright stopped before it launched a browser leaves asyncio a pending task, which asyncio reports as
+    the process exits. Call this once drive has said what went wrong, or checked what it needed."""
+    import logging
+
+    logging.getLogger("asyncio").setLevel(logging.CRITICAL)
+
+
+def check_device(device: str) -> int:
+    """--check: 0 when drive knows the device, else 2. A WIDTHxHEIGHT needs no browser; a name asks Playwright."""
+    if SIZE.match(device):
+        return 0
+    from playwright.sync_api import sync_playwright
+
+    quiet_playwright_exit()
+    try:
+        with sync_playwright() as pw:
+            context_options(pw, device)
+    except ValueError as exc:
+        print(f"drive: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def drive(browser, base_url: str, opts: argparse.Namespace, out: pathlib.Path, options: dict) -> int:
+    """Run the steps in a fresh context made with `options` and write the evidence to out. Returns the exit status."""
     out.mkdir(parents=True, exist_ok=True)
     for pattern in OUTPUTS:  # only what an earlier run wrote: --out may name a folder with other files
         for old in out.glob(pattern):
             old.unlink()
-    options = context_options(pw, opts.device)
     if opts.video:
         options.update(record_video_dir=str(out / "video"), record_video_size=options["viewport"])
     import helpers  # main() put tests/e2e on sys.path
@@ -294,10 +319,6 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
         status = 2
 
     recorded = sorted(name for name, mtime in recording_files().items() if recordings_before.get(name) != mtime) if opts.record else []
-    videos = sorted((out / "video").glob("*.webm"))
-    if videos:
-        videos[-1].rename(out / "video.webm")
-        (out / "video").rmdir()
     (out / "console.log").write_text("\n".join(console) + "\n")
     (out / "state.json").write_text(
         json.dumps(
@@ -320,6 +341,10 @@ def drive(pw, browser, base_url: str, opts: argparse.Namespace, out: pathlib.Pat
         )
         + "\n"
     )
+    if page.video:
+        # Every page of the context records one, a popup a step opened too: keep the app's own.
+        page.video.save_as(out / "video.webm")
+        shutil.rmtree(out / "video", ignore_errors=True)
     report(base_url, opts, out, records, status, problem, missing, recorded)
     return status
 
@@ -393,6 +418,8 @@ def main(argv: list[str]) -> int:
     if opts.actions:
         print_actions()
         return 0
+    if opts.check:
+        return check_device(opts.device)
     if not opts.url:
         print("drive: --url is required; `npm run drive` builds and serves the app and passes it", file=sys.stderr)
         return 2
@@ -403,12 +430,18 @@ def main(argv: list[str]) -> int:
 
     name = opts.recipe or datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = opts.out or DEFAULT_OUT / name
-    with sync_playwright() as pw:
-        browser = helpers.launch_chromium(pw.chromium)
-        try:
-            return drive(pw, browser, opts.url.rstrip("/"), opts, out)
-        finally:
-            browser.close()
+    try:
+        with sync_playwright() as pw:
+            options = context_options(pw, opts.device)  # before a browser starts or an earlier run's files go
+            browser = helpers.launch_chromium(pw.chromium)
+            try:
+                return drive(browser, opts.url.rstrip("/"), opts, out, options)
+            finally:
+                browser.close()
+    except Exception as exc:  # the device, Chromium, the browser context or the --out folder: nothing was driven
+        print(f"drive: could not run: {first_line(exc)}", file=sys.stderr)
+        quiet_playwright_exit()
+        return 2
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@
     "src/__tests__/",
     "src/engine/__tests__/fetchJson.test.ts",
     "tests/e2e/test_debug_hook.py",
+    "tests/e2e/test_drive.py",
     "tests/e2e/test_features.py",
     "tests/e2e/test_selfcheck.py",
     "tests/e2e/test_tier3_cross.py",

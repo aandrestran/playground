@@ -14,6 +14,9 @@ done
 # shellcheck source=tests/e2e/lib.sh
 source "$(dirname "$DRIVE")/lib.sh"
 e2e_python
+# A misspelled action, recipe or device fails here (exit 2), before the build.
+"$PYTHON" "$DRIVE" --check "$@"
+[[ " $* " == *" --check "* ]] && exit 0
 for arg in "$@"; do
   case "$arg" in
     --url | --url=*)
