@@ -174,7 +174,8 @@ def make_page(_pool, request):
     rep = getattr(request.node, "rep_call", None)
     if rep is not None and rep.failed:
         for i, p in enumerate(pages):
-            H.shot(p, f"FAIL_{request.node.name}_{i}")
+            if not p.is_closed():  # a test may close a page it is done with
+                H.shot(p, f"FAIL_{request.node.name}_{i}")
         if used_pool:
             _pool.dirty = True
     elif used_pool and any(getattr(p, "page_errors", None) for p in pages):

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JourneyPosition } from '@/data/journeys';
-import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
+import { EarthEngine } from '@/engine/EarthEngine';
+import { DEFAULT_LAYERS } from '@/engine/settings';
 import { NOT_LOADED } from '@/engine/eventFeeds';
 import { eventLayer } from '@/engine/selection';
-import { formatViewHash, parseViewHash, type CameraViewState } from '@/engine/viewState';
+import { formatShareLink, parseShareLink, type ParsedLink } from '@/engine/shareLink';
+import type { CameraViewState } from '@/engine/viewState';
 import type { DebugApp } from '@/debug/terraDebug';
 import { fetchSurfaceWeather } from '@/services/weatherService';
 import type {
@@ -181,11 +183,19 @@ export function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  /** Show a saved view, as a #lat,lon link does: it ends the journey or preset it replaces. */
+  /** Fly to a saved view: it ends the journey or preset it replaces. */
   const showSavedView = useCallback((view: CameraViewState) => {
     setJourney(null);
     setActivePreset(null);
     engineRef.current?.restoreViewState(view);
+  }, []);
+
+  /** Open a share link (engine/shareLink.ts), with the layer switches showing the link's layers. */
+  const openSharedLink = useCallback((link: ParsedLink) => {
+    setJourney(null);
+    setActivePreset(null);
+    setLayers({ ...link.state.layers });
+    engineRef.current?.openSharedLink(link);
   }, []);
 
   // A globe click, event, satellite, or dismissed inspection ends the current journey.
@@ -204,11 +214,16 @@ export function App() {
         setLayers((previous) => ({ ...previous, countryBorders: false }));
         showToast('Country borders unavailable');
       },
+      onLinkOpened: (problems) => {
+        if (problems.length === 0) return;
+        const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : '';
+        showToast(`Part of this link could not be shown: ${problems[0]}${more}`);
+      },
     });
     engineRef.current = engine;
 
-    const initialHashView = parseViewHash(window.location.hash);
-    if (initialHashView) showSavedView(initialHashView);
+    const initialLink = parseShareLink(window.location.hash);
+    if (initialLink) openSharedLink(initialLink);
 
     const onHashChange = () => {
       setJourney(null);
@@ -217,8 +232,8 @@ export function App() {
         engine.applyCameraPreset('orbital');
         return;
       }
-      const parsed = parseViewHash(window.location.hash);
-      if (parsed) showSavedView(parsed);
+      const link = parseShareLink(window.location.hash);
+      if (link) openSharedLink(link);
     };
     window.addEventListener('hashchange', onHashChange);
 
@@ -239,7 +254,7 @@ export function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [showSavedView, showToast]);
+  }, [openSharedLink, showToast]);
 
   // Hydrate live Open-Meteo surface weather whenever an inspected coordinate changes (0.1° quantized)
   const weatherLat = telemetry.inspection
@@ -548,6 +563,7 @@ export function App() {
         applyCameraPreset: handleSelectPreset,
         focusLocation: handleSelectLocation,
         restoreViewState: showSavedView,
+        openSharedLink,
       },
       layers,
     };
@@ -576,10 +592,9 @@ export function App() {
   }, []);
 
   const handleShareView = useCallback(() => {
-    const view = engineRef.current?.getCameraViewState();
-    if (!view) return;
-    const hash = formatViewHash(view);
-    window.history.replaceState(null, '', hash);
+    const state = engineRef.current?.getSharedState();
+    if (!state) return;
+    window.history.replaceState(null, '', formatShareLink(state));
     const fullUrl = window.location.href;
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       navigator.clipboard

@@ -17,6 +17,7 @@ import { MoonSystem } from './MoonSystem';
 import { PlanetaryEventsLayer } from './PlanetaryEventsLayer';
 import { PostProcessingPipeline } from './PostProcessing';
 import { SatelliteSystem } from './SatelliteSystem';
+import { DEFAULT_LAYERS, SETTING_LIMITS } from './settings';
 import {
   followedSatellite,
   isMeasuring,
@@ -31,6 +32,7 @@ import {
   type SelectionView,
 } from './selection';
 import { finishSync, itemsToShow, NOT_LOADED, startSync } from './eventFeeds';
+import { planSelection, shareSelection, type ParsedLink, type SharedSelection, type SharedState } from './shareLink';
 import type { SceneReadout } from './selectionRules';
 import { Starfield } from './Starfield';
 import { SunSystem } from './SunSystem';
@@ -44,7 +46,7 @@ import cloudsFrag from './shaders/clouds.frag.glsl?raw';
 import atmosphereVert from './shaders/atmosphere.vert.glsl?raw';
 import atmosphereFrag from './shaders/atmosphere.frag.glsl?raw';
 
-import { findNearestLocation } from '@/data/locations';
+import { findNearestLocation, getLocationById } from '@/data/locations';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { fetchLiveSatelliteClouds } from '@/services/liveCloudService';
 import { fetchLivePlanetaryEvents } from '@/services/planetaryEventsService';
@@ -71,28 +73,6 @@ import type {
   TelemetrySnapshot,
 } from '@/types/terra';
 
-export const DEFAULT_LAYERS: LayerSettings = {
-  atmosphere: true,
-  clouds: true,
-  liveClouds: true,
-  cloudShadows: true,
-  cityLights: true,
-  auroras: true,
-  liveAurora: true,
-  terrainRelief: true,
-  displacementScale: 0.018,
-  countryBorders: false,
-  graticule: false,
-  landmarks: true,
-  earthquakes: true,
-  naturalEvents: true,
-  wildfires: false,
-  satellites: true,
-  moon: true,
-  trueMoonScale: false,
-  eclipticTilt: true,
-};
-
 /** What the engine shows now. Reading it changes nothing. The debug hook checks rules against it. */
 export interface EngineObservation {
   /** Textures are loaded and frames are being drawn. */
@@ -108,7 +88,28 @@ export interface EngineObservation {
     readonly framing: boolean;
   };
   readonly scene: SceneReadout;
+  /** The last share link opened: whether its selection is still waiting to be shown, and what it could not show. */
+  readonly link: { readonly restoring: boolean; readonly problems: readonly string[] };
 }
+
+/**
+ * Whether an action is a person choosing what to select. It replaces a share link's selection
+ * that is still waiting for its feed, so a late feed cannot undo the person's choice.
+ */
+const CHOOSES_SELECTION: Readonly<Record<SelectionAction['type'], boolean>> = {
+  inspect: true,
+  selectEvent: true,
+  selectSatellite: true,
+  toggleFollow: true,
+  dropMeasurementPoint: true,
+  startMeasurement: true,
+  clearMeasurement: true,
+  clear: true,
+  zoomCloser: true,
+  cameraFlight: false,
+  setLayers: false,
+  eventsRefreshed: false,
+};
 
 const CLOUD_RADIUS = 1.0085;
 const ATMO_RADIUS = 1.055;
@@ -119,8 +120,8 @@ const PLANETARY_EVENTS_REFRESH_MS = 10 * 60 * 1000;
 const TLE_REFRESH_MS = 6 * 60 * 60 * 1000;
 const TLE_RETRY_MS = 10 * 60 * 1000;
 const SHADER_TIME_PERIOD_SEC = 3600;
-const MIN_SIM_DATE_MS = Date.UTC(1, 0, 1);
-const MAX_SIM_DATE_MS = Date.UTC(4000, 11, 31);
+const MIN_SIM_DATE_MS = SETTING_LIMITS.earliestTimeMs;
+const MAX_SIM_DATE_MS = SETTING_LIMITS.latestTimeMs;
 
 export class EarthEngine {
   private readonly container: HTMLElement;
@@ -240,6 +241,10 @@ export class EarthEngine {
   private resizeObserver: ResizeObserver | null = null;
   private readonly onTelemetry: (snapshot: TelemetrySnapshot) => void;
   private readonly onProgress: (progress: LoadProgress) => void;
+  private readonly onLinkOpened?: (problems: readonly string[]) => void;
+  /** A share link's selection, until the scene and its feed can show it. See openSharedLink. */
+  private pendingLinkSelection: SharedSelection | null = null;
+  private linkProblems: readonly string[] = [];
 
   private static detectSoftwareRenderer(renderer: THREE.WebGLRenderer): boolean {
     try {
@@ -262,12 +267,15 @@ export class EarthEngine {
       onTelemetry: (snapshot: TelemetrySnapshot) => void;
       onProgress: (progress: LoadProgress) => void;
       onBorderError?: () => void;
+      /** A share link has been shown, as much of it as could be. Each problem is a part it could not show. */
+      onLinkOpened?: (problems: readonly string[]) => void;
     },
   ) {
     this.container = container;
     this.onTelemetry = callbacks.onTelemetry;
     this.onProgress = callbacks.onProgress;
     this.onBorderError = callbacks.onBorderError;
+    this.onLinkOpened = callbacks.onLinkOpened;
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
@@ -382,6 +390,7 @@ export class EarthEngine {
       this.textures = textures;
       this.buildSceneObjects(textures);
       this.frameInitialOrbitalView();
+      this.showPendingLinkSelection();
       if (!this.contextLost) {
         this.startLoop();
       }
@@ -596,6 +605,7 @@ export class EarthEngine {
       });
     }
     this.emitTelemetryNow();
+    this.showPendingLinkSelection();
   }
 
   private scheduleNextTleSync(delayMs: number): void {
@@ -1275,7 +1285,7 @@ export class EarthEngine {
       if (value === undefined) continue;
       if (key === 'displacementScale') {
         if (typeof value === 'number' && Number.isFinite(value)) {
-          cleanPatch.displacementScale = THREE.MathUtils.clamp(value, 0, 0.06);
+          cleanPatch.displacementScale = THREE.MathUtils.clamp(value, 0, SETTING_LIMITS.maxDisplacementScale);
         }
       } else {
         (cleanPatch as Record<string, unknown>)[key] = value;
@@ -1343,10 +1353,21 @@ export class EarthEngine {
   public setTimeScale(scale: number): void {
     if (!Number.isFinite(scale)) return;
     this.settleSimulationClock();
-    const safeScale = THREE.MathUtils.clamp(scale, -100_000, 100_000);
+    const safeScale = THREE.MathUtils.clamp(scale, -SETTING_LIMITS.maxTimeScale, SETTING_LIMITS.maxTimeScale);
     this.timeScale = safeScale;
     this.isLiveUtc = safeScale === 1 && Math.abs(this.simulationDateMs - Date.now()) < 2000;
     this.isPlaying = true;
+    this.emitTelemetryNow();
+  }
+
+  /** Set the whole clock at once. Set part by part, a running clock moves between the parts. */
+  private setClock(dateMs: number, scale: number, playing: boolean): void {
+    this.settleSimulationClock();
+    this.isLiveUtc = false;
+    this.isPlaying = playing;
+    this.timeScale = THREE.MathUtils.clamp(scale, -SETTING_LIMITS.maxTimeScale, SETTING_LIMITS.maxTimeScale);
+    this.simulationDateMs = THREE.MathUtils.clamp(dateMs, MIN_SIM_DATE_MS, MAX_SIM_DATE_MS);
+    this.applyAstronomyFrame(computeAstronomyState(new Date(this.simulationDateMs)));
     this.emitTelemetryNow();
   }
 
@@ -1360,7 +1381,11 @@ export class EarthEngine {
   }
 
   /** The one place the selection changes. The rules live in selection.ts. */
-  private dispatch(action: SelectionAction): void {
+  private dispatch(action: SelectionAction, fromLink = false): void {
+    if (!fromLink && CHOOSES_SELECTION[action.type] && this.pendingLinkSelection) {
+      this.pendingLinkSelection = null;
+      this.onLinkOpened?.(this.linkProblems);
+    }
     const prev = { selection: this.selection, layers: this.layers };
     const next = reduceSelection(prev, action);
     this.selection = next.selection;
@@ -1464,7 +1489,54 @@ export class EarthEngine {
         measured: this.measurementLayer?.getEndpoints() ?? [],
         eventLayers: this.planetaryEventsLayer?.getVisibility() ?? { earthquakes: false, naturalEvents: false, wildfires: false },
       },
+      link: { restoring: this.pendingLinkSelection !== null, problems: this.linkProblems },
     };
+  }
+
+  /** What a share link records: see shareLink.ts. */
+  public getSharedState(): SharedState {
+    this.settleSimulationClock();
+    return {
+      view: this.getCameraViewState(),
+      layers: { ...this.layers },
+      time: this.isLiveUtc
+        ? { kind: 'live' }
+        : { kind: 'fixed', atMs: this.simulationDateMs, scale: this.timeScale, playing: this.isPlaying },
+      selection: shareSelection(this.selection),
+    };
+  }
+
+  /**
+   * Show a share link: its layers and time, then its camera, then its selection. The selection
+   * waits for the scene, and an event waits for its feed; onLinkOpened reports when it is shown.
+   */
+  public openSharedLink(link: ParsedLink): void {
+    const { layers, time, view, selection } = link.state;
+    this.updateLayers(layers);
+    if (time.kind === 'live') this.setLiveUtc();
+    else this.setClock(time.atMs, time.scale, time.playing);
+    this.restoreViewState(view);
+    this.pendingLinkSelection = selection;
+    this.linkProblems = link.problems;
+    this.showPendingLinkSelection();
+  }
+
+  private showPendingLinkSelection(): void {
+    const shared = this.pendingLinkSelection;
+    // The link's camera flight starts when the scene is built, and a flight ends a follow, so wait for it.
+    if (!shared || !this.textures) return;
+    const plan = planSelection(shared, {
+      place: getLocationById,
+      hasSatellite: (noradId) => TRACKED_SATELLITES.some((satellite) => satellite.noradId === noradId),
+      earthquakes: this.earthquakes,
+      naturalEvents: this.naturalEvents,
+    });
+    if (plan.status === 'wait') return;
+    this.pendingLinkSelection = null;
+    for (const action of plan.actions) this.dispatch(action, true);
+    if (plan.problem) this.linkProblems = [...this.linkProblems, plan.problem];
+    this.emitTelemetryNow();
+    this.onLinkOpened?.(this.linkProblems);
   }
 
   public getCameraViewState(): CameraViewState {

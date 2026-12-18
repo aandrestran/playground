@@ -1,4 +1,4 @@
-import type { EventFeed } from '@/types/terra';
+import type { EventFeed, LiveEarthquake, LiveNaturalEvent, PlanetaryEventSelection } from '@/types/terra';
 
 /** Where every event feed starts: nothing loaded yet. */
 export const NOT_LOADED = { status: 'syncing' } as const satisfies EventFeed<never>;
@@ -24,4 +24,15 @@ export function finishSync<T>(feed: EventFeed<T>, fetched: readonly T[] | null):
  */
 export function itemsToShow<T>(feed: EventFeed<T>): readonly T[] {
   return feed.status === 'live' || feed.status === 'cached' ? feed.items : [];
+}
+
+/** The event with this id in the loaded feeds, earthquakes first, or null when neither has it. */
+export function findEvent(
+  id: string,
+  feeds: { readonly earthquakes: EventFeed<LiveEarthquake>; readonly naturalEvents: EventFeed<LiveNaturalEvent> },
+): PlanetaryEventSelection | null {
+  const quake = itemsToShow(feeds.earthquakes).find((item) => item.id === id);
+  if (quake) return { kind: 'earthquake', event: quake };
+  const natural = itemsToShow(feeds.naturalEvents).find((item) => item.id === id);
+  return natural ? { kind: 'natural', event: natural } : null;
 }

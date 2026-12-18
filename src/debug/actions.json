@@ -64,7 +64,12 @@
     "restoreViewState": {
       "args": "lat=.. lon=.. [altKm=..]",
       "example": "restoreViewState lat=0 lon=-140 altKm=6000",
-      "does": "Open a shared view link."
+      "does": "Fly the camera to a view, as the camera part of a share link does."
+    },
+    "openSharedLink": {
+      "args": "LINK (a share link, or its part from #)",
+      "example": "openSharedLink #lat=48.85660&lon=2.35220&alt=1200&sel=place:paris&t=2026-03-20T12:00:00Z&paused=1",
+      "does": "Open a share link as pasting it does: layers, time, camera, then the selection. state().link names the parts it could not show. The format is in src/engine/shareLink.ts."
     },
     "setLiveUtc": {
       "args": "",

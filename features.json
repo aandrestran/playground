@@ -49,19 +49,25 @@
       "drive": ["--freeze", "2026-03-20T12:00:00Z", "--hash", "lat=20&lon=-40&alt=12000", "--shot"]
     },
     "views": {
-      "summary": "Camera presets in the Views menu, shared view links, and the share and snapshot tools.",
-      "files": ["src/engine/CameraController.ts", "src/engine/viewState.ts", "src/ui/TopBar.tsx"],
-      "tests": ["src/engine/__tests__/viewState.test.ts", "src/engine/__tests__/interaction.test.ts", "tests/e2e/test_tier1_features.py"],
+      "summary": "Camera presets in the Views menu, share links (camera, selection, layers and time), and the share and snapshot tools.",
+      "files": ["src/engine/CameraController.ts", "src/engine/viewState.ts", "src/engine/shareLink.ts", "src/ui/TopBar.tsx"],
+      "tests": [
+        "src/engine/__tests__/viewState.test.ts",
+        "src/engine/__tests__/shareLink.test.ts",
+        "src/engine/__tests__/interaction.test.ts",
+        "tests/e2e/test_share_link.py",
+        "tests/e2e/test_tier1_features.py"
+      ],
       "drive": [
         "--freeze", "2026-03-20T12:00:00Z",
         "--act", "applyCameraPreset iss",
-        "--act", "restoreViewState lat=20 lon=-40 altKm=6000",
+        "--act", "openSharedLink #lat=48.85660&lon=2.35220&alt=1800&sel=place:paris&hide=clouds&t=2026-03-20T18:00:00Z&paused=1",
         "--shot"
       ]
     },
     "time": {
       "summary": "The clock: live time, play and pause, speeds, and scrubbing, which move the Sun, Moon and satellites.",
-      "files": ["src/ui/TimeDeck.tsx", "src/engine/AstronomySystem.ts"],
+      "files": ["src/ui/TimeDeck.tsx", "src/engine/AstronomySystem.ts", "src/engine/settings.ts"],
       "tests": ["src/engine/__tests__/astronomy.test.ts", "tests/e2e/test_tier1_features.py"],
       "drive": [
         "--freeze", "2026-03-20T12:00:00Z",
@@ -73,7 +79,7 @@
     },
     "layers": {
       "summary": "The Layers drawer: clouds, borders, grid, landmarks, terrain relief and the other switches.",
-      "files": ["src/ui/ControlDrawer.tsx", "src/engine/CountryBorders.ts", "src/engine/LandmarkLayer.ts", "src/data/countries.ts"],
+      "files": ["src/ui/ControlDrawer.tsx", "src/engine/settings.ts", "src/engine/CountryBorders.ts", "src/engine/LandmarkLayer.ts", "src/data/countries.ts"],
       "tests": ["src/engine/__tests__/countryBorders.test.ts", "tests/e2e/test_tier1_features.py"],
       "drive": ["--freeze", "2026-03-20T12:00:00Z", "--act", "updateLayers countryBorders=true graticule=true clouds=false", "--shot"]
     },

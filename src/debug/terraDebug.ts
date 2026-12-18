@@ -4,14 +4,16 @@
  *
  *   __terra.state()             what a person sees, and the rules it breaks
  *   __terra.act(name, ...args)  run an action from actions.json the way the UI does
- *   __terra.idle()              wait until the camera settles
+ *   __terra.idle()              wait until the camera settles and an opened link's selection shows
  *   __terra.freeze(iso)         pin the simulated time and stop the clock
  *   __terra.actions()           each action, with its arguments and an example
  *   __terra.rules()             every rule state() checks
  */
 import { getLocationById } from '@/data/locations';
 import type { EarthEngine, EngineObservation } from '@/engine/EarthEngine';
+import { findEvent } from '@/engine/eventFeeds';
 import { brokenRules, observeSelection, STATE_RULES, type Observation } from '@/engine/selectionRules';
+import { parseShareLink } from '@/engine/shareLink';
 import type { EventFeed, LayerSettings, PlanetaryEventSelection } from '@/types/terra';
 import catalog from './actions.json';
 
@@ -20,7 +22,13 @@ type EngineMethod = {
 }[keyof EarthEngine];
 type ActionName = keyof typeof catalog.actions;
 /** Public engine methods that are not actions a person takes: readers, and calls the layout makes. */
-type NotAction = 'observe' | 'getCameraViewState' | 'captureCleanSnapshotDataUrl' | 'setPlaceCardSize' | 'dispose';
+type NotAction =
+  | 'observe'
+  | 'getCameraViewState'
+  | 'getSharedState'
+  | 'captureCleanSnapshotDataUrl'
+  | 'setPlaceCardSize'
+  | 'dispose';
 
 type Assert<T extends true> = T;
 type Unlisted = Exclude<EngineMethod, ActionName | NotAction>;
@@ -40,6 +48,7 @@ export type AppActions = Pick<
   | 'applyCameraPreset'
   | 'focusLocation'
   | 'restoreViewState'
+  | 'openSharedLink'
 >;
 
 /** What App.tsx gives the hook: the HUD's handlers for those actions, and what its own controls show. */
@@ -70,6 +79,8 @@ export interface DebugState {
   };
   /** Each broken rule, as "rule: what is wrong". */
   readonly broken: readonly string[];
+  /** The last share link opened: restoring while its selection waits for its feed; problems, the parts it could not show. */
+  readonly link: EngineObservation['link'];
 }
 
 interface FeedSummary {
@@ -174,6 +185,7 @@ function readState(engine: EarthEngine, app: DebugApp | null): DebugState {
       aurora: telemetry.auroraSyncStatus,
     },
     broken: seen.ready ? [...brokenRules(selection), ...broken] : [],
+    link: seen.link,
   };
 }
 
@@ -195,7 +207,12 @@ function resolveArgs(name: ActionName, args: unknown[], engine: EarthEngine): un
     if (!place) throw new Error(`No place "${first}". Ids are in src/data/locations.ts, or use coord-<lat>_<lon>.`);
     return [place, ...rest];
   }
-  if (name === 'selectPlanetaryEvent') return [findEvent(first, engine), ...rest];
+  if (name === 'selectPlanetaryEvent') return [findLoadedEvent(first, engine), ...rest];
+  if (name === 'openSharedLink') {
+    const link = first.includes('#') ? parseShareLink(first.slice(first.indexOf('#'))) : null;
+    if (!link) throw new Error(`Not a share link: "${first}". Give the link, or its part from #, with lat and lon.`);
+    return [link, ...rest];
+  }
   if (name === 'setSimulationDate') {
     const ms = Date.parse(first);
     if (!Number.isFinite(ms)) throw new Error(`Not a time: "${first}"`);
@@ -223,12 +240,10 @@ function checkedLayers(patch: unknown, layers: LayerSettings): Partial<LayerSett
   return patch as Partial<LayerSettings>;
 }
 
-function findEvent(id: string, engine: EarthEngine): PlanetaryEventSelection {
+function findLoadedEvent(id: string, engine: EarthEngine): PlanetaryEventSelection {
   const { earthquakes, naturalEvents } = engine.observe().telemetry;
-  const quake = 'items' in earthquakes ? earthquakes.items.find((item) => item.id === id) : undefined;
-  if (quake) return { kind: 'earthquake', event: quake };
-  const natural = 'items' in naturalEvents ? naturalEvents.items.find((item) => item.id === id) : undefined;
-  if (natural) return { kind: 'natural', event: natural };
+  const event = findEvent(id, { earthquakes, naturalEvents });
+  if (event) return event;
   throw new Error(`No event "${id}" in the feeds (earthquakes ${earthquakes.status}, natural events ${naturalEvents.status}).`);
 }
 
@@ -239,9 +254,9 @@ async function settle(engine: EarthEngine, timeoutMs: number): Promise<boolean> 
   const start = performance.now();
   let quietSince: number | null = null;
   while (performance.now() - start < timeoutMs) {
-    const { ready, camera } = engine.observe();
+    const { ready, camera, link } = engine.observe();
     const now = performance.now();
-    if (ready && !camera.framing && (camera.motion === 'still' || camera.motion === 'following')) {
+    if (ready && !link.restoring && !camera.framing && (camera.motion === 'still' || camera.motion === 'following')) {
       quietSince ??= now;
       if (now - quietSince >= quietMs) return true;
     } else {
