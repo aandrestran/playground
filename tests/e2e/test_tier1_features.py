@@ -242,6 +242,10 @@ class TestEventFeeds:
         quakes = page.locator(".toggle-row", has=page.locator("#toggle-earthquakes"))
         expect(quakes.locator(".status-badge")).to_have_text("OFFLINE")
         expect(quakes.locator(".toggle-sub")).to_have_text("Feed unavailable")
+        # The Events tab lists both feeds, so its header is live while either one is.
+        page.locator("#tab-events").click()
+        expect(page.locator("#events-status-badge")).to_have_text("LIVE")
+        expect(page.locator(".sat-row", has_text="Etna")).to_be_visible()
 
     def test_values_a_provider_left_out_show_as_unknown(self, make_page):
         """Before slice 3c a quake without a depth read "Depth 10 km" and an undated event read today's date."""

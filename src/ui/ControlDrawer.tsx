@@ -3,6 +3,7 @@ import { formatCoordDD } from '@/engine/math/geo';
 import { ExplorePanel, type ExplorePanelProps } from './explore/ExplorePanel';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import { itemsToShow } from '@/engine/eventFeeds';
+import { combinedFeedStatus } from '@/ui/feedStatus';
 import { formatDepthKm } from '@/ui/place/placeFormatters';
 import type {
   EventFeed,
@@ -200,7 +201,9 @@ export function ControlDrawer({
         ? { text: 'SYNCING', isLive: false }
         : { text: 'FALLBACK', isLive: false };
 
-  const eventsBadge = FEED_BADGES[telemetry.earthquakes.status];
+  const quakesBadge = FEED_BADGES[telemetry.earthquakes.status];
+  // The Events tab lists both feeds, so its header is live while either one is.
+  const eventsBadge = FEED_BADGES[combinedFeedStatus([telemetry.earthquakes.status, telemetry.naturalEvents.status])];
 
   const liveAuroraSub =
     layers.liveAurora && telemetry.auroraSyncStatus === 'live'
@@ -415,7 +418,7 @@ export function ControlDrawer({
               })}
               checked={layers.earthquakes}
               onToggle={() => toggle('earthquakes')}
-              badge={eventsBadge}
+              badge={quakesBadge}
             />
             <SwitchRow
               id="toggle-natural-events"
