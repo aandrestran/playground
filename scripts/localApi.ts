@@ -7,7 +7,8 @@
  * offline) answers from the recordings in tests/fixtures/providers/ (scripts/providerRecordings.ts).
  * TERRA_PROVIDERS=replay or =record in the server's environment does the same for every request, or saves
  * each live answer there. Every /api/ answer names its mode in `x-terra-providers` and lists any provider
- * URL it had no recording for in `x-terra-missing-recordings`. An answer the server makes itself, such as a
+ * URL it had no recording for in `x-terra-missing-recordings`, and the ones whose recordings it used or saved
+ * in `x-terra-recordings`, so a test can read exactly what the route read. An answer the server makes itself, such as a
  * 500 when a route throws or a recording cannot be read, says why in `x-terra-error` as well as in its body.
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -30,6 +31,8 @@ import {
 export const PROVIDERS_HEADER = 'x-terra-providers';
 /** On an answer: the provider URLs that had no recording, separated by spaces. */
 export const MISSING_HEADER = 'x-terra-missing-recordings';
+/** On an answer: the provider URLs whose recordings it was made from (replay) or saved (record), separated by spaces. */
+export const RECORDINGS_HEADER = 'x-terra-recordings';
 /** On an answer the server made itself: what went wrong. A browser may drop the body, never the headers. */
 export const ERROR_HEADER = 'x-terra-error';
 
@@ -167,6 +170,10 @@ export function apiMiddleware(root: string, load: LoadRoute, logger: Logger): Ap
     }
 
     const missing = new Set<string>();
+    const used = new Set<string>();
+    const use = (providerUrl: string): void => {
+      used.add(providerUrl);
+    };
     let providerFetch: FetchFn | undefined;
     if (mode === 'replay') {
       let recordings: Map<string, Recording>;
@@ -176,13 +183,20 @@ export function apiMiddleware(root: string, load: LoadRoute, logger: Logger): Ap
         logger.error(`[local-api] ${errorMessage(error)}`, { timestamp: true });
         return errorAnswer(500, `the provider recordings could not be read: ${errorMessage(error)}`, mode);
       }
-      providerFetch = replayFetch(recordings, (providerUrl) => {
-        missing.add(providerUrl);
-        reportMissing(providerUrl);
-      });
+      providerFetch = replayFetch(
+        recordings,
+        (providerUrl) => {
+          missing.add(providerUrl);
+          reportMissing(providerUrl);
+        },
+        use,
+      );
     } else if (mode === 'record' && !feed) {
-      providerFetch = recordingFetch(fetches.live, recordingsDir, (message) =>
-        logger.info(`[local-api] ${message}`, { timestamp: true }),
+      providerFetch = recordingFetch(
+        fetches.live,
+        recordingsDir,
+        (message) => logger.info(`[local-api] ${message}`, { timestamp: true }),
+        use,
       );
     }
 
@@ -202,6 +216,7 @@ export function apiMiddleware(root: string, load: LoadRoute, logger: Logger): Ap
     if (!response.headers.has('content-type') && body.length > 0) headers.push(['content-type', 'application/json']);
     headers.push([PROVIDERS_HEADER, mode]);
     if (missing.size > 0) headers.push([MISSING_HEADER, [...missing].join(' ')]);
+    if (used.size > 0) headers.push([RECORDINGS_HEADER, [...used].join(' ')]);
     const ttlMs = parseCacheTtlMs(response.headers.get('cache-control'));
     return { expiresAt: Date.now() + ttlMs, status: response.status, headers, body };
   }

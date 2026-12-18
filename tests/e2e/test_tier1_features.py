@@ -437,12 +437,13 @@ class TestRecordedPlaceFlow:
     """
 
     def test_card_shows_what_the_providers_sent(self, page):
-        with page.expect_response(re.compile(r"/api/weather\?"), timeout=H.NET_TIMEOUT_MS) as weather_answer:
+        with (page.expect_response(re.compile(r"/api/weather\?"), timeout=H.NET_TIMEOUT_MS) as weather_answer,
+              page.expect_response(re.compile(r"/api/place-details\?"), timeout=H.NET_TIMEOUT_MS) as details_answer):
             card = H.open_place(page, "Paris")
         if weather_answer.value.headers.get(H.PROVIDERS_HEADER) not in ("replay", "record"):
             pytest.skip("the providers answered live, so there is no recording to compare with")
-        forecast = H.recording("https://api.open-meteo.com/v1/forecast?latitude=48.9&longitude=2.4&")["body"]
-        summary = H.recording("https://en.wikipedia.org/api/rest_v1/page/summary/Paris")["body"]
+        forecast = H.recording_used(weather_answer.value, "https://api.open-meteo.com/v1/forecast?")["body"]
+        summary = H.recording_used(details_answer.value, "https://en.wikipedia.org/api/rest_v1/page/summary/")["body"]
         now = forecast["current"]
 
         strip = card.locator("#weather-strip")

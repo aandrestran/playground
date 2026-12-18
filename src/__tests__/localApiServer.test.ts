@@ -19,6 +19,7 @@ import {
   forgetAnswersOnApiEdits,
   MISSING_HEADER,
   PROVIDERS_HEADER,
+  RECORDINGS_HEADER,
   type ApiMiddleware,
 } from '../../scripts/localApi';
 import { recordingFetch } from '../../scripts/providerRecordings';
@@ -106,6 +107,7 @@ function get(api: ApiMiddleware, url: string, headers: Record<string, string> = 
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -158,6 +160,41 @@ describe('provider recordings that cannot be read', () => {
   });
 });
 
+describe('the recordings an answer names', () => {
+  const PARIS = 'https://provider.example/page/Paris?redirect=true';
+  const recordingOf = (url: string, name: string) => JSON.stringify({ url, status: 200, contentType: 'application/json', body: { name } });
+  /** A route that reads Paris's page, then one URL that fails, as a route with an optional provider does. */
+  const probe: RouteModule = {
+    GET: async () => {
+      const page: unknown = await (await fetch(PARIS)).json();
+      const other = await fetch('https://provider.example/busy').catch(() => null);
+      return Response.json({ page, other: other?.status ?? null });
+    },
+  };
+
+  it('in replay mode are exactly the recordings the route read, whatever else is recorded', async () => {
+    const root = project({
+      'api/probe.ts': '',
+      'tests/fixtures/providers/provider.example/paris.json': recordingOf(PARIS, 'Paris'),
+      'tests/fixtures/providers/provider.example/paris-texas.json': recordingOf('https://provider.example/page/Paris%2C_Texas?redirect=true', 'Paris, Texas'),
+    });
+    const reply = await get(server(root, { 'probe.ts': probe }), '/api/probe', REPLAY);
+    expect(reply.status, reply.body).toBe(200);
+    expect(reply.headers[RECORDINGS_HEADER]).toBe(PARIS);
+    expect(reply.headers[MISSING_HEADER]).toBe('https://provider.example/busy');
+  });
+
+  it('in record mode are the recordings saved before the answer was sent, and not a provider error', async () => {
+    vi.stubEnv('TERRA_PROVIDERS', 'record');
+    liveProviders = async (url) => (url === PARIS ? Response.json({ name: 'Paris' }) : new Response('busy', { status: 503 }));
+    const root = project({ 'api/probe.ts': '' });
+    const reply = await get(server(root, { 'probe.ts': probe }), '/api/probe');
+    expect(reply.headers[PROVIDERS_HEADER]).toBe('record');
+    expect(reply.headers[RECORDINGS_HEADER]).toBe(PARIS);
+    expect(readdirSync(path.join(root, 'tests/fixtures/providers/provider.example'))).toEqual([expect.stringMatching(/^page_Paris_redirect=true-/)]);
+  });
+});
+
 describe('cached answers', () => {
   it('are forgotten when a file under api/ changes, so the next request runs the edited route', async () => {
     let version = 1;
@@ -185,6 +222,7 @@ describe('headers', () => {
     const helpers = readFileSync(path.join(REPO, 'tests/e2e/helpers.py'), 'utf8');
     expect(helpers).toContain(`PROVIDERS_HEADER = "${PROVIDERS_HEADER}"`);
     expect(helpers).toContain(`MISSING_RECORDINGS_HEADER = "${MISSING_HEADER}"`);
+    expect(helpers).toContain(`RECORDINGS_HEADER = "${RECORDINGS_HEADER}"`);
     expect(helpers).toContain(`SERVER_ERROR_HEADER = "${ERROR_HEADER}"`);
   });
 });

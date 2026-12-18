@@ -21,17 +21,21 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const API_DIR = path.join(ROOT, 'api');
 const RECORDINGS = path.join(ROOT, RECORDINGS_DIR);
 
-/** Replays the recordings into the global fetch the routes use; returns the URLs that had none. */
-function replayProviders(): string[] {
+/** Replays `recordings` into the global fetch the routes use; collects the URLs replayed and those with none. */
+function replayProviders(recordings = readRecordings(RECORDINGS)): { missing: string[]; replayed: string[] } {
   const missing: string[] = [];
-  vi.stubGlobal('fetch', replayFetch(readRecordings(RECORDINGS), (url) => missing.push(url)));
-  return missing;
+  const replayed: string[] = [];
+  vi.stubGlobal('fetch', replayFetch(recordings, (url) => missing.push(url), (url) => replayed.push(url)));
+  return { missing, replayed };
 }
 
-function recorded(urlPrefix: string): Recording {
-  const found = [...readRecordings(RECORDINGS).values()].filter((r) => r.url.startsWith(urlPrefix));
-  expect(found.map((r) => r.url)).toHaveLength(1);
-  return found[0];
+/** The recording a route read whose URL starts with `urlPrefix`: the one it asked for, whatever else is recorded. */
+function recordingRead(replayed: string[], urlPrefix: string): Recording {
+  const urls = replayed.filter((url) => url.startsWith(urlPrefix));
+  expect(urls).toHaveLength(1);
+  const recording = readRecordings(RECORDINGS).get(urls[0]);
+  if (!recording) throw new Error(`no recording for ${urls[0]}`);
+  return recording;
 }
 
 describe('local API routes', () => {
@@ -77,11 +81,11 @@ describe('routes against the recorded providers', () => {
   });
 
   it('weather: /api/weather passes on what Open-Meteo sent for Paris', async () => {
-    const missing = replayProviders();
+    const { missing, replayed } = replayProviders();
     const res = await getWeather(new Request('http://localhost/api/weather?lat=48.9&lon=2.4'));
     expect(res.status).toBe(200);
     const body = await res.json();
-    const sent = recorded('https://api.open-meteo.com/v1/forecast?latitude=48.9&longitude=2.4&').body as {
+    const sent = recordingRead(replayed, 'https://api.open-meteo.com/v1/forecast?').body as {
       current: Record<string, number>;
       daily: { time: string[] };
     };
@@ -97,7 +101,7 @@ describe('routes against the recorded providers', () => {
   });
 
   it('search: /api/place-search finds Paris, France from the recorded geocoder and Wikipedia', async () => {
-    const missing = replayProviders();
+    const { missing } = replayProviders();
     const res = await getPlaceSearch(new Request('http://localhost/api/place-search?q=paris'));
     expect(res.status).toBe(200);
     const { results } = (await res.json()) as { results: { name: string; country?: string }[] };
@@ -106,21 +110,22 @@ describe('routes against the recorded providers', () => {
   });
 
   it('details: /api/place-details for the bundled Paris has the recorded article and Wikidata facts', async () => {
-    const missing = replayProviders();
+    const { missing, replayed } = replayProviders();
     const paris = getLocationById('paris');
     const query = paris && placeDetailsQueryString(placeDetailsRequestFor(paris));
     expect(query).toBeTruthy();
     const res = await getPlaceDetails(new Request(`http://localhost/api/place-details${query}`));
     expect(res.status).toBe(200);
     const { details } = (await res.json()) as { details: { extract?: string; facts?: { population?: number } } };
-    const article = recorded('https://en.wikipedia.org/api/rest_v1/page/summary/Paris').body as { extract: string };
+    const article = recordingRead(replayed, 'https://en.wikipedia.org/api/rest_v1/page/summary/').body as { extract: string };
     expect(details.extract).toBe(article.extract.replace(/\s+/g, ' ').trim()); // Wikipedia sends no-break spaces
     expect(details.facts?.population).toBeGreaterThan(1_000_000);
     expect(missing).toEqual([]);
   });
 
-  it('a place with no recordings reads as unavailable, naming the provider URL to record', async () => {
-    const missing = replayProviders();
+  it('a place with no recording reads as unavailable, naming the provider URL to record', async () => {
+    // No recordings at all, so recording Tokyo as tests/e2e/README.md shows leaves this test alone.
+    const { missing } = replayProviders(new Map());
     const res = await getWeather(new Request('http://localhost/api/weather?lat=35.7&lon=139.7'));
     expect(res.status).toBe(502);
     expect(missing).toEqual([expect.stringMatching(/^https:\/\/api\.open-meteo\.com\/v1\/forecast\?latitude=35\.7&longitude=139\.7&/)]);

@@ -200,6 +200,7 @@ def click(page: Page, selector: str, timeout: int = 5000) -> Locator:
 # provider answers recorded in tests/fixtures/providers/ (scripts/localApi.ts); anything else is aborted.
 PROVIDERS_HEADER = "x-terra-providers"
 MISSING_RECORDINGS_HEADER = "x-terra-missing-recordings"
+RECORDINGS_HEADER = "x-terra-recordings"  # on an answer: the provider recordings it was made from, or saved
 SERVER_ERROR_HEADER = "x-terra-error"  # on an answer the local server made itself: what failed
 RECORDINGS = E2E_DIR.parent / "fixtures" / "providers"
 
@@ -248,14 +249,19 @@ def missing_recordings_report(missing: dict[str, set[str]], rerun: str) -> str:
     return "\n".join(lines)
 
 
-def recording(url_prefix: str) -> dict:
-    """The one provider recording whose URL starts with `url_prefix` (see tests/fixtures/providers/)."""
+def recording_used(answer, url_prefix: str) -> dict:
+    """The provider recording an /api/ answer was made from (or saved, in record mode) whose URL starts with
+    `url_prefix`. The server names them on the answer, so this is the file the route read, whatever else is
+    recorded, and in record mode it is on disk before the answer arrives."""
     import json
 
-    found = [r for r in (json.loads(f.read_text()) for f in sorted(RECORDINGS.rglob("*.json")))
-             if r["url"].startswith(url_prefix)]
-    assert len(found) == 1, f"want one recording for {url_prefix}, found {[r['url'] for r in found]}"
-    return found[0]
+    urls = [url for url in (answer.headers.get(RECORDINGS_HEADER) or "").split() if url.startswith(url_prefix)]
+    assert len(urls) == 1, f"{answer.url} names {len(urls)} recordings starting with {url_prefix}: {urls}"
+    for file in RECORDINGS.rglob("*.json"):
+        recording = json.loads(file.read_text())
+        if recording["url"] == urls[0]:
+            return recording
+    raise AssertionError(f"{answer.url} was made from a recording of {urls[0]}, which is not in {RECORDINGS}")
 
 
 def open_app(page: Page, path: str = "/") -> None:

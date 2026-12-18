@@ -102,7 +102,11 @@ function toResponse(recording: Recording): Response {
 }
 
 /** Answers from `recordings`. A URL with none fails the way an unreachable host does, after `onMissing`. */
-export function replayFetch(recordings: Map<string, Recording>, onMissing: (url: string) => void): FetchFn {
+export function replayFetch(
+  recordings: Map<string, Recording>,
+  onMissing: (url: string) => void,
+  onReplayed: (url: string) => void = () => {},
+): FetchFn {
   return async (input) => {
     const url = requestUrl(input);
     const recording = recordings.get(url);
@@ -110,6 +114,7 @@ export function replayFetch(recordings: Map<string, Recording>, onMissing: (url:
       onMissing(url);
       throw new TypeError(`fetch failed: no recording for ${url}`);
     }
+    onReplayed(url);
     return toResponse(recording);
   };
 }
@@ -122,6 +127,7 @@ export function recordingFetch(
   liveFetch: FetchFn,
   dir: string,
   report: (message: string) => void,
+  onSaved: (url: string) => void = () => {},
 ): FetchFn {
   return async (input, init) => {
     const url = requestUrl(input);
@@ -156,6 +162,7 @@ export function recordingFetch(
       const partial = `${file}.${process.pid}.partial`;
       writeFileSync(partial, `${JSON.stringify(recording, null, 2)}\n`);
       renameSync(partial, file);
+      onSaved(url);
       report(`recorded ${live.status} ${url} -> ${file}`);
     } else {
       report(`not recorded: ${live.status} from ${url}; run the steps again to record it`);
