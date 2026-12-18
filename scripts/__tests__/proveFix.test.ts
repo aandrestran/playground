@@ -252,6 +252,12 @@ describe('judge', () => {
     expect(v.exitCode).toBe(1);
     expect(v.report).toContain('but adds or edits no test. The fix, compared with commit 0123456: `src/sum.ts`.');
   });
+  it('asks for a test when the change only deletes tests', () => {
+    const v = judge({ base, code, tests: [{ file: 'src/__tests__/old.test.ts', status: 'deleted' }], rows: [] });
+    expect(v.exitCode).toBe(1);
+    expect(v.report).toContain('but adds or edits no test.');
+    expect(v.report).not.toContain('test helpers or data');
+  });
   it('names the changed tests that pass either way, apart from the rest of their files', () => {
     const named = (test: string, changed?: boolean): Row => ({ ...row('passed', 'passed'), test, changed });
     const v = judge({ base, code, tests, rows: [named('mine', true), named('a', false), named('b', false)] });
