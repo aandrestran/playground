@@ -208,6 +208,21 @@ def test_a_browser_test_proves_the_fix_when_a_unit_test_cannot_compile_without_i
     assert "| `src/__tests__/alias.test.ts` › sums 1 and 2 (not counted) |" in r.stdout
 
 
+def test_links_to_the_shared_folders_are_not_part_of_the_change(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    # As in a worktree of this repository: .gitignore names folders, and a link to one is not a folder.
+    _write(repo, ".gitignore", "node_modules/\n")
+    _write(repo, "tests/e2e/.gitignore", ".venv/\n")
+    _git(repo, "add", ".gitignore", "tests/e2e/.gitignore")
+    _git(repo, "commit", "-qm", "ignore folders")
+    (repo / "tests/e2e/.venv").symlink_to(tmp_path_factory.mktemp("venv"), target_is_directory=True)
+    assert _git(repo, "ls-files", "--others", "--exclude-standard").split() == ["node_modules", "tests/e2e/.venv"]
+    _write(repo, "src/sum.ts", FIXED)
+    _write(repo, "src/__tests__/sum.test.ts", OLD_TEST + PROVING)
+    r = _prove(repo, "--base", "main")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "plus 1 test file," in r.stderr
+
+
 def test_a_base_that_is_not_a_commit_exits_2(repo: Path) -> None:
     r = _prove(repo, "--base", "no-such-branch")
     assert r.returncode == 2
