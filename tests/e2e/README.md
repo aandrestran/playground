@@ -15,7 +15,7 @@ E2E_OFFLINE=0 npm run e2e              # also run tests that contact live provid
 E2E_BASE_URL=http://127.0.0.1:4173 npm run e2e   # reuse a running server, skip build
 ```
 
-The runner needs `python3`, Node/npm, `setsid` (Linux) and a Chromium for Playwright:
+The runner needs `python3`, Node/npm, `setsid` and `flock` (Linux), and a Chromium for Playwright:
 
 - If `python3` lacks a package in `requirements.txt` at its pinned version, the runner installs them
   into `tests/e2e/.venv`, and rebuilds that whenever it lacks one too. To run other Python with
@@ -26,8 +26,10 @@ The runner needs `python3`, Node/npm, `setsid` (Linux) and a Chromium for Playwr
   matching build with `tests/e2e/python.sh -m playwright install --only-shell chromium`.
 
 Chromium is launched with `--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`
-for WebGL2. The runner stops if `npm run build` fails. It builds into `tests/e2e/artifacts/dist/`
-to leave the shared `dist/` alone.
+for WebGL2. The runner stops if `npm run build` fails. Each run (`npm run e2e`, `npm run drive`)
+builds into and serves its own folder under `tests/e2e/artifacts/runs/`, deleted when it ends, so
+runs in one checkout never change each other's files; builds take turns. The newest build is
+kept in `tests/e2e/artifacts/dist/` for `E2E_SKIP_BUILD=1`.
 
 ## Recorded provider answers
 
@@ -70,7 +72,7 @@ Each run writes `state.json` (every rule checked; after each step the state, the
 the open card's text; and any provider URL with no recording), `console.log` (with the requests
 blocked offline), `step-NN.png` with `--shot` and `video.webm` with `--video` to
 `artifacts/drive/<recipe or time>/`.
-`test_features.py` runs every recipe in `features.json`.
+`test_features.py` runs every recipe in `features.json`, writing to `artifacts/recipes/<feature>/`.
 
 ## Rendering benchmark
 
@@ -97,7 +99,7 @@ and the platform libraries for WebKit.
 | `E2E_OFFLINE` | `1` (default): omit tests marked `live`, abort requests that leave the app's server, and answer `/api/` routes' providers from `tests/fixtures/providers/`. `0`: include them, all live |
 | `TERRA_PROVIDERS` | for the server: `record` saves every provider answer the `/api/` routes get into `tests/fixtures/providers/`; `replay` answers every request from there; `live` (default) |
 | `E2E_BASE_URL` | test an already running server (no build/preview) |
-| `E2E_SKIP_BUILD=1` | reuse last build in `artifacts/dist/` |
+| `E2E_SKIP_BUILD=1` | reuse the newest build, kept in `artifacts/dist/` |
 | `E2E_PORT` | fixed preview port (default: random free port) |
 | `E2E_TIER` | run one tier (pytest `-m`) |
 | `E2E_CHROMIUM_PATH` | Chromium executable to launch instead of Playwright's own build |
@@ -123,8 +125,10 @@ their capsule/pill).
 
 Everything goes to `tests/e2e/artifacts/` (gitignored):
 - `summary.json` — per-tier counts (`passed/failed/error/xfail(pending)/xpass/skipped`) + failure list
-- `junit.xml`, `build.log`, `preview.log`
+- `junit.xml`; `build.log` and `preview.log` from the last run to end
 - `screenshots/*.png` — state screenshots (`t1_*`, `t2_<state>_<viewport>`, `t4_*`) and `FAIL_*` on failure
-- `drive/<recipe>/` — what `npm run drive` and `test_features.py` saw: `state.json`, `console.log`, screenshots
+- `drive/<recipe or time>/` and `recipes/<feature>/` — what `npm run drive` and `test_features.py` saw:
+  `state.json`, `console.log`, screenshots
+- `dist/` — the newest build; `runs/` — the folder each running `npm run e2e` or `npm run drive` serves
 
 The terminal also prints a "TERRA E2E per-tier summary" table.

@@ -55,7 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 Each run writes state.json, console.log, step-NN.png with --shot and video.webm with --video
 to --out, or else to tests/e2e/artifacts/drive/<recipe or time>/. Without --url it first builds
-the app into tests/e2e/artifacts/dist/; tests/e2e/artifacts/ is ignored by git. Use --freeze for
+the app and serves it from a folder of its own under tests/e2e/artifacts/runs/, so a test run in the
+same checkout is never disturbed; tests/e2e/artifacts/ is ignored by git. Use --freeze for
 screenshots that match between runs: while the clock runs, satellites move, and so does a camera
 following one.
 

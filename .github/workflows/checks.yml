@@ -70,4 +70,4 @@ jobs:
             tests/e2e/artifacts/junit.xml
             tests/e2e/artifacts/summary.json
             tests/e2e/artifacts/screenshots/FAIL_*.png
-            tests/e2e/artifacts/drive/
+            tests/e2e/artifacts/recipes/

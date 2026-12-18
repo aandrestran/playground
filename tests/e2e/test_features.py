@@ -17,7 +17,7 @@ FEATURES = json.loads((H.E2E_DIR.parent.parent / "features.json").read_text())["
 @pytest.mark.parametrize("feature", list(FEATURES))
 def test_recipe_runs_clean(feature, _pool):
     _pool.close()  # one WebGL context at a time: SwiftShader renders on the CPU
-    out = H.ARTIFACTS / "drive" / feature
+    out = H.ARTIFACTS / "recipes" / feature  # npm run drive -- --recipe <feature> writes drive/<feature>
     run = subprocess.run(
         [sys.executable, str(H.E2E_DIR / "drive.py"), "--url", H.BASE_URL, "--recipe", feature, "--out", str(out)],
         capture_output=True,
