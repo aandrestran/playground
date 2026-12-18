@@ -249,6 +249,8 @@ export class EarthEngine {
   private pendingLinkSelection: SharedSelection | null = null;
   private linkProblems: readonly string[] = [];
   private linksOpened = 0;
+  /** The link is resolved, and onLinkOpened has not run yet. The frame loop runs it once the view has arrived. */
+  private linkAnnouncementPending = false;
 
   private static detectSoftwareRenderer(renderer: THREE.WebGLRenderer): boolean {
     try {
@@ -271,7 +273,10 @@ export class EarthEngine {
       onTelemetry: (snapshot: TelemetrySnapshot) => void;
       onProgress: (progress: LoadProgress) => void;
       onBorderError?: () => void;
-      /** A share link has been shown, as much of it as could be. Each problem is a part it could not show. */
+      /**
+       * A share link has been shown, as much of it as could be, and its camera has arrived.
+       * Each problem is a part it could not show.
+       */
       onLinkOpened?: (problems: readonly string[]) => void;
     },
   ) {
@@ -923,6 +928,8 @@ export class EarthEngine {
 
         this.cameraController.update(dtSec, followPos);
         this.placeFraming.update(rawDtMs / 1000);
+        // The same turn the flight ends: idle() starts its quiet wait only after this update.
+        this.announceOpenedLink();
 
         // Update Sun billboard + Earth occlusion after camera updates
         this.sunSystem?.update(astro.sunDirectionEq, this.camera, shaderTime);
@@ -1388,7 +1395,9 @@ export class EarthEngine {
   private dispatch(action: SelectionAction, fromLink = false): void {
     if (!fromLink && CHOOSES_SELECTION[action.type] && this.pendingLinkSelection) {
       this.pendingLinkSelection = null;
-      this.onLinkOpened?.(this.linkProblems);
+      // The caller may start another flight after dispatch returns. The frame loop announces
+      // once that flight has finished, so the notice is not spent while the view is still moving.
+      this.linkAnnouncementPending = true;
     }
     const prev = { selection: this.selection, layers: this.layers };
     const next = reduceSelection(prev, action);
@@ -1512,10 +1521,13 @@ export class EarthEngine {
 
   /**
    * Show a share link: its layers and time, then its camera, then its selection. The selection
-   * waits for the scene, and an event waits for its feed; onLinkOpened reports when it is shown.
+   * waits for the scene, and an event waits for its feed. onLinkOpened runs once that selection
+   * is decided and the camera has arrived.
    */
   public openSharedLink(link: ParsedLink): void {
     const { layers, time, view, selection } = link.state;
+    // A new link replaces one that was waiting to be announced.
+    this.linkAnnouncementPending = false;
     this.updateLayers(layers);
     if (time.kind === 'live') this.setLiveUtc();
     else this.setClock(time.atMs, time.scale, time.playing);
@@ -1541,6 +1553,35 @@ export class EarthEngine {
     for (const action of plan.actions) this.dispatch(action, true);
     if (plan.problem) this.linkProblems = [...this.linkProblems, plan.problem];
     this.emitTelemetryNow();
+    this.linkAnnouncementPending = true;
+  }
+
+  /**
+   * The opening flight advances at most 0.12s per frame, and a software renderer waits between
+   * frames, so the flight can run longer than the toast stays up. Announce when the view has
+   * arrived and the quiet wait in idle() is about to start, not when the selection resolves.
+   */
+  private linkViewHasArrived(): boolean {
+    const motion = this.cameraController?.motion;
+    if (motion === undefined) return false;
+    switch (motion) {
+      case 'still':
+      case 'following':
+        return !this.placeFraming.moving;
+      case 'flying':
+      case 'approaching':
+        return false;
+      default: {
+        const unexpected: never = motion;
+        return unexpected;
+      }
+    }
+  }
+
+  private announceOpenedLink(): void {
+    if (!this.linkAnnouncementPending || this.disposed) return;
+    if (!this.linkViewHasArrived()) return;
+    this.linkAnnouncementPending = false;
     this.onLinkOpened?.(this.linkProblems);
   }
 

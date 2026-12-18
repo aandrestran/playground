@@ -111,7 +111,7 @@ def test_a_new_link_replaces_everything_the_last_one_showed(make_page):
 
 def test_a_link_says_what_it_could_not_show(make_page):
     """Offline the event feeds are unavailable, so a shared earthquake cannot be shown; the rest of the
-    link still opens, and the page says what is missing."""
+    link still opens, and the page says what is missing once the view has arrived."""
     page = _open(make_page, "#lat=35&lon=139&alt=4000&sel=quake:us7000abcd&show=graticule&relief=nope")
     expect(page.locator("#hud-toast-region")).to_contain_text("Part of this link could not be shown: relief")
     state = page.evaluate("() => __terra.state()")
