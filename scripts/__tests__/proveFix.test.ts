@@ -9,6 +9,8 @@ import {
   readJunit,
   readTypeErrors,
   readVitestReport,
+  touchedLines,
+  touchedTests,
   uncompiled,
   whyAFix,
   type Change,
@@ -70,8 +72,8 @@ describe('readVitestReport', () => {
         status: 'failed',
         message: '',
         assertionResults: [
-          { fullName: 'sum adds', status: 'passed', failureMessages: [] },
-          { fullName: 'sum adds', status: 'failed', failureMessages: ['AssertionError: expected 2 to be 3\n    at a.test.ts:4'] },
+          { fullName: 'sum adds', ancestorTitles: ['sum'], title: 'adds', status: 'passed', failureMessages: [], location: { line: 3, column: 3 } },
+          { fullName: 'sum adds', ancestorTitles: ['sum'], title: 'adds', status: 'failed', failureMessages: ['AssertionError: expected 2 to be 3\n    at a.test.ts:4'] },
           { fullName: 'sum later', status: 'skipped', failureMessages: [] },
         ],
       },
@@ -80,15 +82,49 @@ describe('readVitestReport', () => {
   };
   const read = readVitestReport(report, '/repo');
 
-  it('reads each test, telling apart two with one name', () => {
+  it('reads each test as describe › test with its line, telling apart two with one name', () => {
     expect([...(read.get('src/__tests__/a.test.ts')?.tests ?? [])]).toEqual([
-      ['sum adds', { status: 'passed' }],
-      ['sum adds (2)', { status: 'failed', message: 'AssertionError: expected 2 to be 3' }],
+      ['sum › adds', { status: 'passed', line: 3 }],
+      ['sum › adds (2)', { status: 'failed', message: 'AssertionError: expected 2 to be 3' }],
       ['sum later', { status: 'skipped' }],
     ]);
   });
   it('says when a file could not load', () => {
     expect(read.get('src/__tests__/b.test.ts')).toMatchObject({ loaded: false, error: 'Failed to load url ../new (resolved id: ../new)' });
+  });
+});
+
+describe('touchedLines and touchedTests', () => {
+  const diff = [
+    'diff --git a/a.test.ts b/a.test.ts',
+    '@@ -4 +4 @@ describe(...)',
+    '-  expect(total([])).toBe(0);',
+    '+  expect(total([])).toBe(1);',
+    '@@ -9,0 +10,3 @@ it(...)',
+    '+it(\'new\', () => {',
+    '+  expect(1).toBe(1);',
+    '+});',
+    '@@ -20,2 +22,0 @@',
+    '-  // gone',
+    '-  // gone too',
+  ].join('\n');
+
+  it('reads the lines a diff adds or changes, and a removal as the gap after its line', () => {
+    expect(touchedLines(diff)).toEqual([4, 10, 11, 12, 22.5]);
+  });
+  it('names the tests whose own lines the change touches', () => {
+    const tests = new Map([
+      ['changed', { status: 'passed' as const, line: 3 }],
+      ['new', { status: 'passed' as const, line: 10 }],
+      ['alone', { status: 'passed' as const, line: 14 }],
+      ['lost a line', { status: 'passed' as const, line: 21 }],
+      ['no line', { status: 'passed' as const }],
+    ]);
+    const spans = new Map([[3, 5], [10, 12], [14, 16], [21, 24]]);
+    expect(touchedTests(tests, spans, touchedLines(diff))).toEqual(new Set(['changed', 'new', 'lost a line']));
+  });
+  it('knows nothing when no test has a line', () => {
+    expect(touchedTests(new Map([['t', { status: 'passed' as const }]]), new Map(), [1])).toBeUndefined();
   });
 });
 
@@ -179,6 +215,14 @@ describe('compare and proves', () => {
     expect(proves(row)).toBe(false);
   });
 
+  it('marks the tests the change adds or edits, when that is known', () => {
+    const withFix = results('a.test.ts', { mine: 'passed', other: 'passed' });
+    const rows = compare('unit', withFix, withFix, new Map(), new Map([['a.test.ts', new Set(['mine'])]]));
+    expect(rows.map((r) => [r.test, r.changed])).toEqual([['mine', true], ['other', false]]);
+    expect(compare('unit', withFix, withFix, new Map(), new Map()).map((r) => r.changed)).toEqual([undefined, undefined]);
+    expect(compare('browser', withFix, withFix, new Map()).map((r) => r.changed)).toEqual([true, true]);
+  });
+
   it('shows a file that cannot load even with the fix', () => {
     const withFix: Results = new Map([['a.test.ts', { loaded: false, error: 'SyntaxError', tests: new Map() }]]);
     expect(compare('unit', withFix, new Map(), new Map())).toEqual([
@@ -203,10 +247,24 @@ describe('judge', () => {
   it('has nothing to prove without code', () => {
     expect(judge({ base, code: [], tests, rows: [] })).toMatchObject({ exitCode: 0, report: expect.stringContaining('**No fix to prove.**') });
   });
-  it('asks for a test when there is none', () => {
+  it('asks for a test when there is none, naming the fix and the commit it compares with', () => {
     const v = judge({ base, code, tests: [], rows: [] });
     expect(v.exitCode).toBe(1);
-    expect(v.report).toContain('but adds or edits no test');
+    expect(v.report).toContain('but adds or edits no test. The fix, compared with commit 0123456: `src/sum.ts`.');
+  });
+  it('names the changed tests that pass either way, apart from the rest of their files', () => {
+    const named = (test: string, changed?: boolean): Row => ({ ...row('passed', 'passed'), test, changed });
+    const v = judge({ base, code, tests, rows: [named('mine', true), named('a', false), named('b', false)] });
+    expect(v.report).toContain('- 1 test this change adds or edits passes without the fix too, so it does not check the bug: `src/__tests__/sum.test.ts` › mine.');
+    expect(v.report).toContain('- 2 more tests in those files, which the change does not edit, pass without the fix too.');
+    expect(v.report).toContain('| `src/__tests__/sum.test.ts` › a (unchanged) |');
+    const many = judge({ base, code, tests, rows: ['p', 'q', 'r', 's', 't'].map((n) => named(n, true)) });
+    expect(many.report).toContain('› r and 2 more.');
+  });
+  it('lists the files that are not committed yet', () => {
+    const v = judge({ base, code, tests, rows: [row('passed', 'failed')], uncommitted: ['src/__tests__/sum.test.ts'] });
+    expect(v.report).toContain('Not committed yet: `src/__tests__/sum.test.ts`. CI checks only what is pushed.');
+    expect(judge({ base, code, tests, rows: [row('passed', 'failed')] }).report).not.toContain('Not committed');
   });
   it('names the test that proves the fix, and why it fails without it', () => {
     const v = judge({ base, code, tests, rows: [row('passed', 'failed'), row('passed', 'passed')] });

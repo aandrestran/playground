@@ -7,6 +7,7 @@
  * output; .github/workflows/prove-fix.yml runs it on pull requests that are fixes.
  */
 import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
+import { createRequire } from 'node:module';
 import {
   appendFileSync,
   copyFileSync,
@@ -26,28 +27,39 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const HELP = `usage: npm run prove-fix -- [--base REF] [--summary FILE] [--keep]
+       npm run prove-fix -- --decide EVENT [--base REF] [--summary FILE]     (for CI)
 
 Shows whether this change's tests catch the bug it fixes. It runs the tests the change adds or edits
 twice: in the working tree, with the fix, and in a copy of the commit before the change with the
 change's test files put in, without the fix. A test proves the fix when it passes with the fix and
 fails without it. Run it after you add a test that reproduces a bug and fix the bug.
 
+The change is everything in this working tree that differs from --base: commits on the branch,
+uncommitted edits, and new files git does not ignore. CI checks only what is pushed, so the report
+lists the files that are not committed yet. Files in tests/ or __tests__/ folders, and *.test.* or
+*.spec.* files, are tests. Changes to other files in src/, api/, scripts/, public/, index.html or
+vite.config.ts are the fix. A change with none of those has no fix to prove.
+
 What runs:
-  unit tests     every *.test.ts or *.spec.ts file the change adds or edits, whole
+  unit tests     every *.test.ts or *.spec.ts file the change adds or edits, whole: any of its tests
+                 can prove the fix, and the report names the ones the change adds or edits
   browser tests  only the tests the change adds or edits in tests/e2e/test_*.py, offline, each side
                  against its own build (tests that use a changed helper or table count as edited)
 
 A test cannot prove the fix, and is not counted, when it would fail without the fix whatever it
-checks: its file does not compile against the code before the fix (it uses something only the fix
-adds), or it calls a debug action only the fix adds.
+checks: its file does not type-check (tsc) against the code before the fix, or imports a changed
+test file that does not, and then none of that file's tests count; or it calls a debug action
+only the fix adds.
 
-Changes outside tests to src/, api/, scripts/, public/, index.html or vite.config.ts are the fix.
-A change with none of those has no fix to prove.
+The report is Markdown, the same text CI shows in the job summary. It ends with a table of every
+test it compared, collapsed in a <details> block.
 
 options:
-  --base REF      the commit before the fix (default: where HEAD left origin/main, or main)
+  --base REF      the commit before the fix (default: the merge base of HEAD and origin/main, or
+                  of HEAD and main when there is no origin/main)
   --summary FILE  also append the report to FILE (CI passes $GITHUB_STEP_SUMMARY)
-  --keep          keep the copy without the fix, and say where it is, to look into a result
+  --keep          do not delete the copy without the fix afterwards (its path is printed when the
+                  run starts), to look into a result
   --decide EVENT  for CI: read the pull request from a GitHub event file, say whether it is a fix
                   (its title starts with fix: or fix(scope):, or it closes an issue labelled bug),
                   and write fix=true|false and browser=true|false to $GITHUB_OUTPUT
@@ -77,6 +89,8 @@ export interface Outcome {
   readonly status: 'passed' | 'failed' | 'skipped';
   /** The first line of what went wrong, for a failure. */
   readonly message?: string;
+  /** The line its test starts on, when the runner says. */
+  readonly line?: number;
 }
 
 /** One test file's results: whether it loaded, and each of its tests by name. */
@@ -97,6 +111,8 @@ export interface Row {
   readonly withoutFix?: Outcome;
   /** Why this test cannot prove the fix, when it cannot. */
   readonly excluded?: string;
+  /** Whether the change adds or edits this test; undefined when that is not known. */
+  readonly changed?: boolean;
 }
 
 /** A failure that is the tool's or the environment's, not the change's: exit 2. */
@@ -119,20 +135,64 @@ export function readVitestReport(report: unknown, root: string): Results {
       name: string;
       status: string;
       message?: string;
-      assertionResults?: Array<{ fullName: string; status: string; failureMessages?: string[] }>;
+      assertionResults?: Array<{
+        fullName: string;
+        ancestorTitles?: string[];
+        title?: string;
+        status: string;
+        failureMessages?: string[];
+        location?: { line: number };
+      }>;
     };
     const tests = new Map<string, Outcome>();
     for (const a of file.assertionResults ?? []) {
-      let name = a.fullName.trim();
-      for (let n = 2; tests.has(name); n += 1) name = `${a.fullName.trim()} (${n})`;
+      // describe › test, as the report shows a file › test.
+      const full = a.title === undefined ? a.fullName.trim() : [...(a.ancestorTitles ?? []), a.title].join(' › ');
+      let name = full;
+      for (let n = 2; tests.has(name); n += 1) name = `${full} (${n})`;
       const status = a.status === 'passed' ? 'passed' : a.status === 'failed' ? 'failed' : 'skipped';
-      tests.set(name, status === 'failed' ? { status, message: firstLine(a.failureMessages?.[0]) } : { status });
+      const outcome: Outcome = status === 'failed' ? { status, message: firstLine(a.failureMessages?.[0]) } : { status };
+      tests.set(name, a.location ? { ...outcome, line: a.location.line } : outcome);
     }
     const loaded = tests.size > 0 || file.status === 'passed';
     const relative = path.relative(root, file.name).split(path.sep).join('/');
     files.set(relative, loaded ? { loaded, tests } : { loaded, tests, error: firstLine(file.message) });
   }
   return files;
+}
+
+/**
+ * The lines of the new version that a `git diff -U0` adds or changes. A removal counts as the gap
+ * after the line it follows (that line + 0.5), so it falls inside the test it was removed from.
+ */
+export function touchedLines(diff: string): number[] {
+  const out: number[] = [];
+  for (const m of diff.matchAll(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm)) {
+    const start = Number(m[1]);
+    const count = m[2] === undefined ? 1 : Number(m[2]);
+    if (count === 0) out.push(start + 0.5);
+    for (let line = start; line < start + count; line += 1) out.push(line);
+  }
+  return out;
+}
+
+/**
+ * The tests a change adds or edits: those with a touched line between their first line and the last
+ * line of the call that starts there (spans: first line -> last line). Undefined when no test has a line.
+ */
+export function touchedTests(
+  tests: ReadonlyMap<string, Outcome>,
+  spans: ReadonlyMap<number, number>,
+  touched: readonly number[],
+): Set<string> | undefined {
+  if (![...tests.values()].some((o) => o.line !== undefined)) return undefined;
+  const out = new Set<string>();
+  for (const [name, { line }] of tests) {
+    if (line === undefined) continue;
+    const last = spans.get(line) ?? line;
+    if (touched.some((t) => t >= line && t <= last)) out.add(name);
+  }
+  return out;
 }
 
 /** The first type error in each file of `tsc --pretty false` output, as "line N: message". */
@@ -232,6 +292,8 @@ export function compare(
   withFix: Results,
   withoutFix: Results,
   excluded: ReadonlyMap<string, string>,
+  /** The tests the change adds or edits, by file; without it every test counts as changed. */
+  changed?: ReadonlyMap<string, ReadonlySet<string>>,
 ): Row[] {
   const rows: Row[] = [];
   for (const file of new Set([...withFix.keys(), ...withoutFix.keys()])) {
@@ -252,7 +314,8 @@ export function compare(
       if (!why && withFixOutcome?.status === 'passed' && usesNewAction(withoutOutcome)) {
         why = 'it calls a debug action only the fix adds';
       }
-      rows.push({ file, test, kind, withFix: withFixOutcome, withoutFix: withoutOutcome, excluded: why });
+      const touched = changed ? changed.get(file)?.has(test) : true;
+      rows.push({ file, test, kind, withFix: withFixOutcome, withoutFix: withoutOutcome, excluded: why, changed: touched });
     }
   }
   return rows;
@@ -267,6 +330,9 @@ export interface Verdict {
 }
 
 const short = (sha: string): string => sha.slice(0, 7);
+/** "a; b; c and 2 more", for a report line. */
+const names = (items: readonly string[], most: number): string =>
+  items.length > most ? `${items.slice(0, most).join('; ')} and ${items.length - most} more` : items.join('; ');
 const cell = (o: Outcome | undefined): string =>
   !o ? 'did not run' : o.status === 'failed' && o.message ? `failed: ${o.message}` : o.status;
 const escapeCell = (s: string): string => s.replaceAll('|', '\\|').replaceAll('\n', ' ');
@@ -277,8 +343,13 @@ export function judge(input: {
   readonly code: readonly Change[];
   readonly tests: readonly Change[];
   readonly rows: readonly Row[];
+  /** The change's files that are not committed yet. */
+  readonly uncommitted?: readonly string[];
 }): Verdict {
   const { base, code, tests, rows } = input;
+  const pending = input.uncommitted?.length
+    ? `\n\nNot committed yet: ${names(input.uncommitted.map((f) => `\`${f}\``), 5)}. CI checks only what is pushed.`
+    : '';
   const head = '## Does a test fail without the fix?\n\n';
   const compared = `Compared the working tree (with the fix) with commit ${short(base)} plus this change's test files (without the fix).`;
   if (code.length === 0) {
@@ -292,7 +363,7 @@ export function judge(input: {
   if (tests.filter((t) => t.status !== 'deleted').length === 0) {
     return {
       exitCode: 1,
-      report: `${head}**No.** This change edits code (${code.length} ${code.length === 1 ? 'file' : 'files'}) but adds or edits no test.\n\n${advice}\n`,
+      report: `${head}**No.** This change edits code (${code.length} ${code.length === 1 ? 'file' : 'files'}) but adds or edits no test. The fix, compared with commit ${short(base)}: ${names(code.map((c) => `\`${c.file}\``), 5)}.${pending}\n\n${advice}\n`,
     };
   }
   const proof = rows.filter(proves);
@@ -301,7 +372,7 @@ export function judge(input: {
     '|---|---|---|',
     ...rows.map(
       (r) =>
-        `| \`${escapeCell(r.file)}\` › ${escapeCell(r.test)}${r.excluded ? ' (not counted)' : ''} | ${escapeCell(cell(r.withFix))} | ${escapeCell(cell(r.withoutFix))} |`,
+        `| \`${escapeCell(r.file)}\` › ${escapeCell(r.test)}${r.excluded ? ' (not counted)' : ''}${r.changed === false ? ' (unchanged)' : ''} | ${escapeCell(cell(r.withFix))} | ${escapeCell(cell(r.withoutFix))} |`,
     ),
   ].join('\n');
   const details = rows.length
@@ -313,12 +384,20 @@ export function judge(input: {
       .join('\n');
     return {
       exitCode: 0,
-      report: `${head}**Yes.** ${proof.length} ${proof.length === 1 ? 'test passes' : 'tests pass'} with the fix and ${proof.length === 1 ? 'fails' : 'fail'} without it:\n\n${list}\n\n${compared}\n${details}`,
+      report: `${head}**Yes.** ${proof.length} ${proof.length === 1 ? 'test passes' : 'tests pass'} with the fix and ${proof.length === 1 ? 'fails' : 'fail'} without it:\n\n${list}\n\n${compared}${pending}\n${details}`,
     };
   }
   const reasons: string[] = [];
   const both = rows.filter((r) => !r.excluded && r.withFix?.status === 'passed' && r.withoutFix?.status === 'passed');
-  if (both.length) reasons.push(`- ${both.length} ${both.length === 1 ? 'test passes' : 'tests pass'} without the fix too, so ${both.length === 1 ? 'it does' : 'they do'} not check the bug.`);
+  const mine = both.filter((r) => r.changed === true);
+  const unknown = both.filter((r) => r.changed === undefined);
+  const others = both.filter((r) => r.changed === false);
+  if (mine.length) {
+    const what = mine.length === 1 ? 'test this change adds or edits passes' : 'tests this change adds or edits pass';
+    reasons.push(`- ${mine.length} ${what} without the fix too, so ${mine.length === 1 ? 'it does' : 'they do'} not check the bug: ${names(mine.map((r) => `\`${r.file}\` › ${r.test}`), 3)}.`);
+  }
+  if (unknown.length) reasons.push(`- ${unknown.length} ${unknown.length === 1 ? 'test passes' : 'tests pass'} without the fix too, so ${unknown.length === 1 ? 'it does' : 'they do'} not check the bug.`);
+  if (others.length) reasons.push(`- ${others.length} more ${others.length === 1 ? 'test' : 'tests'} in those files, which the change does not edit, ${others.length === 1 ? 'passes' : 'pass'} without the fix too.`);
   const broken = rows.filter((r) => r.withFix?.status === 'failed');
   if (broken.length) reasons.push(`- ${broken.length} ${broken.length === 1 ? 'test fails' : 'tests fail'} with the fix as well: ${broken.slice(0, 3).map((r) => `\`${r.file}\` › ${r.test}`).join('; ')}.`);
   const why = new Map<string, string>();
@@ -327,7 +406,7 @@ export function judge(input: {
   if (rows.length === 0) reasons.push('- None of the changed test files has a test that ran: the change edits only test helpers or data, or browser tests that are skipped offline.');
   return {
     exitCode: 1,
-    report: `${head}**No.** No test this change adds or edits passes with the fix and fails without it.\n\n${reasons.join('\n')}\n\n${advice}\n\n${compared}\n${details}`,
+    report: `${head}**No.** None of the tests it compared passes with the fix and fails without it.\n\n${reasons.join('\n')}\n\n${advice}\n\n${compared}${pending}\n${details}`,
   };
 }
 
@@ -416,6 +495,14 @@ function changesSince(root: string, base: string): Change[] {
   return out.filter((c) => !SHARED.some((shared) => c.file === shared || c.file.startsWith(`${shared}/`)));
 }
 
+/** The change's files that differ between HEAD and the working tree, or that git does not track yet. */
+function uncommittedFiles(root: string, changes: readonly Change[]): string[] {
+  const inChange = new Set(changes.map((c) => c.file));
+  const edited = git(root, ['diff', '--name-only', '--no-renames', '-z', 'HEAD']).split('\0');
+  const untracked = git(root, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0');
+  return [...new Set([...edited, ...untracked])].filter((f) => inChange.has(f)).sort();
+}
+
 /** Folders the copy shares with the working tree instead of installing its own. */
 const SHARED = ['node_modules', 'tests/e2e/.venv'];
 
@@ -455,12 +542,51 @@ function removeWithoutFix(root: string, dir: string): void {
 
 function runUnitTests(dir: string, files: readonly string[], out: string): Results {
   const vitest = path.join(dir, 'node_modules', '.bin', 'vitest');
-  const r = run(vitest, ['run', '--reporter=json', `--outputFile=${out}`, ...files], {
+  const r = run(vitest, ['run', '--reporter=json', `--outputFile=${out}`, '--includeTaskLocation', ...files], {
     cwd: dir,
     env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
   });
   if (!existsSync(out)) throw new CannotRun(`vitest did not run in ${dir}: ${firstLine(r.stderr || r.stdout)}`);
   return readVitestReport(JSON.parse(readFileSync(out, 'utf8')), dir);
+}
+
+/** For each line where a call starts (an it() or test()), the last line of the longest call starting there. */
+function callSpans(root: string, file: string): Map<number, number> {
+  const spans = new Map<number, number>();
+  let ts: typeof import('typescript');
+  try {
+    ts = createRequire(path.join(root, 'package.json'))('typescript') as typeof import('typescript');
+  } catch {
+    return spans; // without TypeScript, a test counts as edited only when its first line is
+  }
+  const source = ts.createSourceFile(file, readFileSync(path.join(root, file), 'utf8'), ts.ScriptTarget.Latest, true);
+  const lineOf = (pos: number): number => source.getLineAndCharacterOfPosition(pos).line + 1;
+  const visit = (node: import('typescript').Node): void => {
+    if (ts.isCallExpression(node)) {
+      const first = lineOf(node.getStart(source));
+      spans.set(first, Math.max(spans.get(first) ?? first, lineOf(node.getEnd())));
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return spans;
+}
+
+/** The tests in each unit test file that the change adds or edits, where that is known. */
+function changedUnitTests(root: string, base: string, tests: readonly Change[], withFix: Results): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const [file, results] of withFix) {
+    const change = tests.find((t) => t.file === file);
+    if (!change || !results.loaded) continue;
+    if (change.status === 'added') {
+      out.set(file, new Set(results.tests.keys()));
+      continue;
+    }
+    const touched = touchedLines(git(root, ['diff', '-U0', '--no-color', base, '--', file]));
+    const found = touchedTests(results.tests, callSpans(root, file), touched);
+    if (found) out.set(file, found);
+  }
+  return out;
 }
 
 /** The first type error in each changed TypeScript test file, compiled against dir's code. */
@@ -521,12 +647,13 @@ function runBrowserTests(dir: string, ids: readonly string[], log: string): Resu
 }
 
 function prove(root: string, base: string, changes: readonly Change[], keep: boolean): Verdict {
+  const uncommitted = uncommittedFiles(root, changes);
   const code = changes.filter((c) => kindOf(c.file) === 'code');
   const tests = changes.filter((c) => kindOf(c.file) === 'test');
   const unitTests = tests.filter((t) => t.status !== 'deleted' && isUnitTest(t.file)).map((t) => t.file);
   const browserFiles = tests.filter((t) => t.status !== 'deleted' && isBrowserTest(t.file));
   if (code.length === 0 || (unitTests.length === 0 && browserFiles.length === 0)) {
-    return judge({ base, code, tests, rows: [] });
+    return judge({ base, code, tests, rows: [], uncommitted });
   }
   const scratch = mkdtempSync(path.join(tmpdir(), 'prove-fix-'));
   const dir = path.join(scratch, 'without-fix');
@@ -544,7 +671,7 @@ function prove(root: string, base: string, changes: readonly Change[], keep: boo
       const withFix = runUnitTests(root, unitTests, path.join(scratch, 'with-fix.json'));
       say('running them without the fix');
       const withoutFix = runUnitTests(dir, unitTests, path.join(scratch, 'without-fix.json'));
-      rows.push(...compare('unit', withFix, withoutFix, excluded));
+      rows.push(...compare('unit', withFix, withoutFix, excluded, changedUnitTests(root, base, tests, withFix)));
     }
     const ids = changedBrowserTests(root, base, browserFiles, scratch);
     if (ids.length) {
@@ -555,7 +682,7 @@ function prove(root: string, base: string, changes: readonly Change[], keep: boo
       const withoutFix = runBrowserTests(dir, ids, path.join(scratch, 'browser-without-fix.log'));
       rows.push(...compare('browser', withFix, withoutFix, new Map()));
     }
-    return judge({ base, code, tests, rows });
+    return judge({ base, code, tests, rows, uncommitted });
   } finally {
     if (keep) say(`kept the copy without the fix: ${dir}`);
     else {

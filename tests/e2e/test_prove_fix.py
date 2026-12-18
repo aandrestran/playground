@@ -104,6 +104,7 @@ def test_a_test_that_fails_without_the_fix_proves_it(repo: Path) -> None:
     assert "**Yes.** 1 test passes with the fix and fails without it" in r.stdout
     assert "`src/__tests__/sum.test.ts` › counts the first number" in r.stdout
     assert "expected 2 to be 3" in r.stdout
+    assert "Not committed yet: `src/__tests__/sum.test.ts`; `src/sum.ts`. CI checks only what is pushed." in r.stdout
     # The copy without the fix is gone, and git no longer lists it.
     assert _git(repo, "worktree", "list").count("\n") == 1
 
@@ -114,7 +115,19 @@ def test_a_test_that_passes_either_way_does_not(repo: Path) -> None:
     r = _prove(repo, "--base", "main")
     assert r.returncode == 1, r.stdout + r.stderr
     assert "**No.**" in r.stdout
-    assert "2 tests pass without the fix too, so they do not check the bug" in r.stdout
+    assert (
+        "- 1 test this change adds or edits passes without the fix too, so it does not check the bug: "
+        "`src/__tests__/sum.test.ts` › totals 0 and 5." in r.stdout
+    )
+    assert "- 1 more test in those files, which the change does not edit, passes without the fix too." in r.stdout
+
+
+def test_a_line_added_inside_a_test_makes_it_one_the_change_edits(repo: Path) -> None:
+    _write(repo, "src/sum.ts", FIXED)
+    _write(repo, "src/__tests__/sum.test.ts", OLD_TEST.replace("toBe(0);\n", "toBe(0);\n  expect(total([0, 5])).toBe(5);\n"))
+    r = _prove(repo, "--base", "main")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "adds or edits passes without the fix too, so it does not check the bug: `src/__tests__/sum.test.ts` › totals nothing as 0." in r.stdout
 
 
 def test_a_fix_without_a_test_does_not(repo: Path) -> None:
@@ -170,6 +183,7 @@ def test_commits_on_a_branch_and_uncommitted_edits_are_both_the_change(repo: Pat
     r = _prove(repo)  # the base defaults to where the branch left main
     assert r.returncode == 0, r.stdout + r.stderr
     assert "counts the first number" in r.stdout
+    assert "Not committed yet: `src/__tests__/sum.test.ts`. CI" in r.stdout  # the fix itself is committed
 
 
 # Stands in for TERRA's runner, which type-checks (npm run build) before it runs any browser test.
