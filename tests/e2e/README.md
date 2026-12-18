@@ -26,7 +26,7 @@ The runner needs `python3`, Node/npm, `setsid` and `flock` (Linux), and a Chromi
   matching build with `tests/e2e/python.sh -m playwright install --only-shell chromium`.
 
 Chromium is launched with `--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`
-for WebGL2. The runner stops if `npm run build` fails. Each run (`npm run e2e`, `npm run drive`)
+for WebGL2. The runner stops if the build fails. Each run (`npm run e2e`, `npm run drive`)
 builds into and serves its own folder under `tests/e2e/artifacts/runs/`, deleted when it ends, so
 runs in one checkout never change each other's files; builds take turns. The newest build is
 kept in `tests/e2e/artifacts/dist/` for `E2E_SKIP_BUILD=1`.
@@ -105,6 +105,7 @@ and the platform libraries for WebKit.
 | `TERRA_PROVIDERS` | for the server: `record` saves every provider answer the `/api/` routes get into `tests/fixtures/providers/`; `replay` answers every request from there; `live` (default) |
 | `E2E_BASE_URL` | test an already running server (no build/preview) |
 | `E2E_SKIP_BUILD=1` | reuse the newest build, kept in `artifacts/dist/` |
+| `E2E_TYPECHECK=0` | build with `vite build` alone, without the type check. `npm run prove-fix` sets it for the code before a fix, which need not type-check against the fix's tests |
 | `E2E_PORT` | fixed preview port (default: random free port) |
 | `E2E_TIER` | run one tier (pytest `-m`) |
 | `E2E_CHROMIUM_PATH` | Chromium executable to launch instead of Playwright's own build |
@@ -116,7 +117,7 @@ and the platform libraries for WebKit.
 | Marker | File | Covers |
 |---|---|---|
 | `selfcheck` | `test_selfcheck.py` | overlap math, image-URL policy, server reachable, WebGL2, app boots with non-blank globe |
-| `tier1` | `test_tier1_features.py`, `test_debug_hook.py`, `test_features.py`, `test_drive.py`, `test_share_link.py` | every `features.json` recipe through `npm run drive` with no broken rule; `npm run drive`'s own exit status and evidence; a share link shows a fresh page what was shared; the `?debug` hook; per HUD area: idle chrome, search capsule, action pill + Views/Tools popovers, drawer tabs + Advanced accordion, time pill + popover, inspector + hero image/fallback + gallery, lightbox Esc/←/→, measure banner, zen mode |
+| `tier1` | `test_tier1_features.py`, `test_debug_hook.py`, `test_features.py`, `test_drive.py`, `test_share_link.py`, `test_prove_fix.py` | every `features.json` recipe through `npm run drive` with no broken rule; `npm run drive`'s own exit status and evidence; `npm run prove-fix`'s verdicts on scratch repositories; a share link shows a fresh page what was shared; the `?debug` hook; per HUD area: idle chrome, search capsule, action pill + Views/Tools popovers, drawer tabs + Advanced accordion, time pill + popover, inspector + hero image/fallback + gallery, lightbox Esc/←/→, measure banner, zen mode |
 | `tier2` | `test_tier2_responsive.py` | zero pairwise HUD overlap + viewport containment at 1440×900, 1280×800, 1024×768, 390×844, 375×667 in idle / Views / Tools / Time / Drawer / Search / Inspector states; no idle `.altitude-chip`; no horizontal scroll; mobile touch targets ≥32px; no hover highlight on phones |
 | `tier3` | `test_tier3_cross.py`, `test_explore.py` | popover/drawer mutual exclusion (+ search), Escape cascade (lightbox → zen → search → overlay → measure → selection), canvas click dismissal, drawer↔inspector exclusion ≤1024px, °C/°F persistence, nearby-place switching; saved places, guided journeys and optional geographic layers against bundled data |
 | `tier4` | `test_tier4_workloads.py` | live workloads "Tokyo", "Paris", "Everest", "São Paulo"/"Sao Paulo", "35.68, 139.65" → results with thumbnails → inspector with photo/summary/facts/local time/weather; journeys; per-viewport visual screenshots; `/api/place-search`, `/api/place-details`, `/api/weather` contract checks (schema, 400, 308, 405, image-host/width allowlist) |

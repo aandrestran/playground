@@ -401,7 +401,7 @@ function resolveBase(root: string, base: string | undefined): string {
   throw new CannotRun('neither origin/main nor main exists here: name the commit before the fix with --base');
 }
 
-/** What the working tree changes since base, untracked files included. */
+/** What the working tree changes since base, untracked files included, the shared folders aside. */
 function changesSince(root: string, base: string): Change[] {
   const out: Change[] = [];
   const fields = git(root, ['diff', '--name-status', '--no-renames', '-z', base]).split('\0').filter(Boolean);
@@ -412,7 +412,8 @@ function changesSince(root: string, base: string): Change[] {
   for (const file of git(root, ['ls-files', '--others', '--exclude-standard', '-z']).split('\0').filter(Boolean)) {
     out.push({ file, status: 'added' });
   }
-  return out;
+  // .gitignore names node_modules/ as a folder, so a link to one (as in a worktree) shows as untracked.
+  return out.filter((c) => !SHARED.some((shared) => c.file === shared || c.file.startsWith(`${shared}/`)));
 }
 
 /** Folders the copy shares with the working tree instead of installing its own. */

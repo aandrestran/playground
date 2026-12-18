@@ -180,7 +180,7 @@ def test_a_base_that_is_not_a_commit_exits_2(repo: Path) -> None:
 
 
 def test_the_report_also_goes_to_the_summary_file(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
-    summary = tmp_path_factory.mktemp("ci") / "summary.md"
+    summary = tmp_path_factory.mktemp("ci") / "step_summary"
     _write(repo, "src/sum.ts", FIXED)
     _write(repo, "src/__tests__/sum.test.ts", OLD_TEST + PROVING)
     r = _prove(repo, "--base", "main", "--summary", str(summary))

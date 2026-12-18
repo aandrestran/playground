@@ -20,6 +20,7 @@
     "tests/e2e/test_debug_hook.py",
     "tests/e2e/test_drive.py",
     "tests/e2e/test_features.py",
+    "tests/e2e/test_prove_fix.py",
     "tests/e2e/test_selfcheck.py",
     "tests/e2e/test_tier3_cross.py",
     "tests/e2e/test_tier4_workloads.py"

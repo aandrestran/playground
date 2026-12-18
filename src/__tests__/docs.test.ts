@@ -22,7 +22,7 @@ export function markdownRefs(text: string): { ref: string; line: number }[] {
 
 /** Script names after `npm run`. */
 export function npmRunScripts(text: string): { name: string; line: number }[] {
-  return [...text.matchAll(/\bnpm run ([\w:-]+)/g)].map((m) => ({
+  return [...text.matchAll(/\bnpm run ([\w-]+(?::[\w-]+)*)/g)].map((m) => ({
     name: m[1],
     line: text.slice(0, m.index).split('\n').length,
   }));
@@ -67,6 +67,11 @@ describe('docs and comments', () => {
     expect(npmRunScripts('run `npm run check`\nthen npm run e2e -- -m selfcheck')).toEqual([
       { name: 'check', line: 1 },
       { name: 'e2e', line: 2 },
+    ]);
+    // A colon inside a name (build:css) is part of it; one after it ends the sentence.
+    expect(npmRunScripts('npm run prove-fix: does it fail? npm run build:css').map(({ name }) => name)).toEqual([
+      'prove-fix',
+      'build:css',
     ]);
   });
 });
