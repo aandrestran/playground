@@ -93,9 +93,9 @@ describe('the feature map', () => {
       ['--recipe', true],
     ]);
     expect(recipeProblems(['--act', 'focusLocation paris', '--shot'], flags, ['focusLocation'])).toEqual([]);
-    expect(recipeProblems(['--act', 'teleport home', '--wait', '--shot'], flags, ['focusLocation'])).toEqual([
+    expect(recipeProblems(['--act', 'teleport home', '--sleep', '--shot'], flags, ['focusLocation'])).toEqual([
       'unknown action in --act "teleport home"',
-      '"--wait" is not a step drive.py takes in a recipe',
+      '"--sleep" is not a step drive.py takes in a recipe',
     ]);
     expect(recipeProblems(['--shot', '--act'], flags, [])).toEqual(['--act needs a value']);
     expect(recipeProblems(['--shot'], flags, [])).toEqual([

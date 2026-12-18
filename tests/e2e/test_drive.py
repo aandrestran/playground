@@ -1,6 +1,7 @@
 """`npm run drive` itself (tests/e2e/drive.py): its exit status says whether it could run, and it keeps its evidence."""
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -29,6 +30,8 @@ def _drive(*args: str, env: dict[str, str] | None = None) -> subprocess.Complete
     (["--recipe", "nowhere"], 'no recipe "nowhere"'),
     (["--link", "https://terra.example/"], "it has no view: a share link holds the view after #"),
     (["--link", "https://terra.example/#"], "it is empty after #"),
+    (["--wait", "0"], "--wait 0: wait more than 0 and at most 600 seconds"),
+    (["--freeze", "March 20"], '--freeze: "March 20" is not an ISO 8601 time'),
 ])
 def test_a_command_it_cannot_run_exits_2_at_the_check(args, says):
     """npm run drive runs this check before it builds, so a typo costs no build."""
@@ -117,3 +120,14 @@ def test_a_link_the_app_ignores_exits_2(tmp_path, _pool):
     assert run.returncode == 2, run.stdout + run.stderr
     assert "could not run: the app ignored --link: a share link needs lat" in run.stdout, run.stdout
     assert json.loads((tmp_path / "state.json").read_text())["steps"] == []
+
+
+def test_a_wait_step_lets_the_clock_run_and_checks_again(tmp_path, _pool):
+    _pool.close()  # one WebGL context at a time: SwiftShader renders on the CPU
+    run = _drive("--url", H.BASE_URL, "--wait", "2", "--out", str(tmp_path))
+    assert run.returncode == 0, run.stdout + run.stderr
+    load, wait = json.loads((tmp_path / "state.json").read_text())["steps"]
+    assert wait["step"] == "wait 2"
+    elapsed = (datetime.datetime.fromisoformat(wait["state"]["time"]["iso"])
+               - datetime.datetime.fromisoformat(load["state"]["time"]["iso"])).total_seconds()
+    assert elapsed >= 2, elapsed

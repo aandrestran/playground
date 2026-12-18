@@ -67,7 +67,7 @@ npm run drive -- --help                        # every action, recipe and option
 npm run drive -- --recipe satellites --video   # a feature's steps from features.json
 npm run drive -- --device "iPhone SE" --act "focusLocation paris" --shot
 npm run drive -- --url http://127.0.0.1:4173 --recipe places   # an app you already serve
-npm run drive -- --link "<a bug report's view link>" --device phone --shot --video   # what the report shows
+npm run drive -- --link "<a bug report's view link>" --device phone --wait 10 --shot --video   # what the report shows
 ```
 
 A bug report (`.github/ISSUE_TEMPLATE/bug.yml`) asks for the view link and the device, which

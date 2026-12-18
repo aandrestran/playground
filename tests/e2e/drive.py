@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Drive TERRA in Chromium and record what happens.
 
-`npm run drive` builds the app, serves it, and opens it with ?debug, and with a share link if
-given one. It runs each step through window.__terra (src/debug/terraDebug.ts), the way the HUD
-does. After loading and after each step, it waits until the camera holds still or has followed a
+`npm run drive` builds the app, serves it, and opens it in headless Chromium with ?debug, and
+with a share link if given one. It runs each step through window.__terra (src/debug/terraDebug.ts),
+the way the HUD does. After loading and after each step, it waits until the camera holds still or has followed a
 satellite steadily for 0.4 s and a link's selection shows, reads the state and checks the app's
 rules: the selection rules in src/engine/selectionRules.ts, that the camera stays outside the
 planet, and that the layer switches show what the globe draws.
 
 Exit status: 0 nothing broke; 1 a rule broke, part of a share link was not shown, the camera never
-settled, the page threw an uncaught error, or an /api/ route failed (500); 2 the run could not
-start, the app ignored --link, or a step could not run.
+settled, the page threw an uncaught error, or an /api/ route broke (answered 500); 2 the run could
+not start, the app ignored --link, or a step could not run.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ REPORTED_DEVICES = {"computer": "1440x900", "phone": "Pixel 7", "tablet": "iPad 
 
 
 class Step(argparse.Action):
-    """Keep --act, --click and --key in the order they were given."""
+    """Keep --act, --click, --key and --wait in the order they were given."""
 
     def __call__(self, parser, namespace, values, option_string=None):
         namespace.steps = [*(namespace.steps or []), (self.dest, values)]
@@ -56,8 +56,8 @@ def build_parser() -> argparse.ArgumentParser:
   npm run drive -- --recipe satellites
   npm run drive -- --url http://127.0.0.1:4173 --recipe places     # an app you already serve
   npm run drive -- --record --act "focusLocation tokyo" --shot      # save Tokyo's provider answers
-  npm run drive -- --link "https://terra.example/#lat=51.5&lon=-0.1&alt=9000&sel=follow:25544" --device phone --shot --video
-                                                                     # what a bug report's link and device show
+  npm run drive -- --link "https://terra.example/#lat=51.5&lon=-0.1&alt=9000&sel=follow:25544" --device phone --wait 10 --shot --video
+                                                                     # a bug report's link and device, watched for 10 s
 
 Each run writes state.json, console.log, step-NN.png with --shot and video.webm with --video
 to --out, or else to tests/e2e/artifacts/drive/<recipe or time>/. Without --url it first builds
@@ -69,10 +69,11 @@ following one. With --link, --freeze replaces the time the link holds.
 Offline, as in CI, the app gets only its own files and its /api/ routes, whose providers answer
 from the recordings in tests/fixtures/providers/. A provider URL with no recording reads as
 unavailable and is listed under missing_recordings. Anything from other hosts, such as place
-photos, never loads offline. --record runs the same steps online with its own recording server
-and saves each provider answer there, replacing any earlier recording of the same URL, so they
-work offline afterwards; it lists the files under recorded, for you to commit. The live event
-and aurora feeds are never recorded, so offline they always read as unavailable.
+photos, never loads offline; satellites then fly on the orbits in src/data/satellites.ts. --record
+runs the same steps online with its own recording server and saves each provider answer there,
+replacing any earlier recording of the same URL, so they work offline afterwards; it lists the
+files under recorded, for you to commit. The live event and aurora feeds are never recorded, so
+offline they always read as unavailable.
 
 state.json lists every rule checked (rules) and, for each step, what a person sees:
   selection  the open card: satellite, surface (a point or place) or event; following, the
@@ -93,18 +94,20 @@ recipes (--features lists their files, tests and steps):
 {recipes}
 
 exit status: 0 nothing broke; 1 a rule broke, part of a link was not shown, the page threw or an
-/api/ route failed; 2 could not run, or the app ignored --link.""",
+/api/ route broke (only a 500 counts: a 502, which the live event and aurora feeds give offline,
+means a provider was unavailable); 2 could not run, or the app ignored --link.""",
     )
     parser.set_defaults(steps=None)
-    parser.add_argument("--act", action=Step, metavar='"NAME ARGS"', help="run an action; repeat for more steps")
+    parser.add_argument("--act", action=Step, metavar='"NAME ARGS"', help="a step: run an action. Steps (--act, --click, --key, --wait) run in the order given")
     parser.add_argument("--click", action=Step, metavar="SELECTOR", help="click an element, such as #measure-tool-btn")
     parser.add_argument("--key", action=Step, metavar="KEY", help="press a key, such as Escape or h")
+    parser.add_argument("--wait", action=Step, type=float, metavar="SEC", help="a step: let SEC seconds of real time pass, then check again; a paused clock stays paused")
     parser.add_argument("--recipe", metavar="NAME", help="run a feature's steps from features.json, then any steps given here")
     parser.add_argument("--link", metavar="LINK", help='open the app with a share link, as a person who follows it does: the whole link or its part from #')
-    parser.add_argument("--freeze", metavar="ISO", help="pin the simulated time first, such as 2026-03-20T12:00:00Z, so runs match")
-    parser.add_argument("--device", default="1440x900", help='WIDTHxHEIGHT, a Playwright device such as "iPhone SE", or a bug report\'s computer, phone or tablet (default 1440x900)')
+    parser.add_argument("--freeze", metavar="ISO", help="pause the clock at a UTC time first, such as 2026-03-20T12:00:00Z, so runs match")
+    parser.add_argument("--device", default="1440x900", help='WIDTHxHEIGHT, a Playwright device such as "iPhone SE", or a bug report\'s Computer (1440x900), Phone (Pixel 7) or Tablet (iPad Pro 11), in any case (default 1440x900)')
     parser.add_argument("--shot", action="store_true", help="screenshot after loading and after each step")
-    parser.add_argument("--video", action="store_true", help="record a video of the run")
+    parser.add_argument("--video", action="store_true", help="record a video of the run; it ends when the last step settles, so end with --wait to watch longer")
     parser.add_argument("--online", action="store_true", help="let the app reach live providers")
     parser.add_argument("--record", action="store_true", help="run online and save every provider answer into tests/fixtures/providers/")
     parser.add_argument("--timeout", type=float, default=30, metavar="SEC", help="how long the camera may take to settle (default 30)")
@@ -143,6 +146,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             opts.view = "&".join([*(part for part in opts.view.split("&") if part.split("=", 1)[0] not in ("t", "paused")),
                                   f"t={opts.freeze}", "paused=1"])
     for kind, value in opts.steps or []:
+        if kind == "wait" and not 0 < value <= 600:
+            parser.error(f"--wait {value:g}: wait more than 0 and at most 600 seconds")
         if kind == "act":
             try:
                 name, _ = parse_act(value)
@@ -232,7 +237,8 @@ def context_options(pw, device: str) -> dict:
     elif device in pw.devices:
         options = {k: v for k, v in pw.devices[device].items() if k != "default_browser_type"}
     else:
-        raise ValueError(f'unknown device "{device}"; use WIDTHxHEIGHT or a Playwright device name such as "iPhone SE"')
+        raise ValueError(f'unknown device "{device}"; use WIDTHxHEIGHT, a Playwright device name such as "iPhone SE", '
+                         f'or a bug report\'s {", ".join(REPORTED_DEVICES)}')
     return {**options, "timezone_id": "UTC", "locale": "en-US"}
 
 
@@ -359,13 +365,15 @@ def drive(browser, base_url: str, opts: argparse.Namespace, out: pathlib.Path, o
             page.evaluate("(iso) => window.__terra.freeze(iso)", opts.freeze)
         observe("load")
         for kind, value in opts.steps or []:
-            label = f"{kind} {value}"
+            label = f"{kind} {value:g}" if kind == "wait" else f"{kind} {value}"
             try:
                 if kind == "act":
                     name, args = parse_act(value)
                     page.evaluate("async ([name, args]) => { await window.__terra.act(name, ...args); }", [name, args])
                 elif kind == "click":
                     page.locator(value).first.click(timeout=10_000)
+                elif kind == "wait":
+                    page.wait_for_timeout(value * 1000)
                 else:
                     page.keyboard.press(value)
             except Exception as exc:

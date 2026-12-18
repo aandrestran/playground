@@ -27,4 +27,4 @@ def test_recipe_runs_clean(feature, _pool):
     assert run.returncode == 0, run.stdout + run.stderr
     steps = json.loads((out / "state.json").read_text())["steps"]
     assert [step for step in steps if step.get("failures")] == []
-    assert len(steps) == 1 + sum(flag in ("--act", "--click", "--key") for flag in FEATURES[feature]["drive"])
+    assert len(steps) == 1 + sum(flag in ("--act", "--click", "--key", "--wait") for flag in FEATURES[feature]["drive"])
