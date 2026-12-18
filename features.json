@@ -46,7 +46,7 @@
         "tests/e2e/test_selfcheck.py",
         "tests/e2e/benchmark.py"
       ],
-      "drive": ["--freeze", "2026-03-20T12:00:00Z", "--hash", "lat=20&lon=-40&alt=12000", "--shot"]
+      "drive": ["--freeze", "2026-03-20T12:00:00Z", "--link", "#lat=20&lon=-40&alt=12000", "--shot"]
     },
     "views": {
       "summary": "Camera presets in the Views menu, share links (camera, selection, layers and time), and the share and snapshot tools.",

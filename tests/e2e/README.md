@@ -54,19 +54,24 @@ needs feed data supplies it with `page.route`.
 
 ## Drive the app
 
-`npm run drive` builds and serves the app like `npm run e2e`, opens it with `?debug`, and runs each
-step through `window.__terra` (`src/debug/terraDebug.ts`) the way the HUD does. After loading and
-after each step it waits for the camera to settle, then checks the selection rules
-(`src/engine/selectionRules.ts`), that the camera stays outside the planet, and that the layer
-switches show what the globe draws. It exits 1 when a rule breaks, the camera never settles, the
-page throws or an `/api/` route fails, and 2 when it cannot run.
+`npm run drive` builds and serves the app like `npm run e2e`, opens it with `?debug` (and with a
+share link, given `--link`), and runs each step through `window.__terra` (`src/debug/terraDebug.ts`)
+the way the HUD does. After loading and after each step it waits for the camera to settle, then
+checks the selection rules (`src/engine/selectionRules.ts`), that the camera stays outside the
+planet, and that the layer switches show what the globe draws. It exits 1 when a rule breaks, part
+of a share link is not shown, the camera never settles, the page throws or an `/api/` route fails,
+and 2 when it cannot run or the app ignores `--link`.
 
 ```bash
 npm run drive -- --help                        # every action, recipe and option
 npm run drive -- --recipe satellites --video   # a feature's steps from features.json
 npm run drive -- --device "iPhone SE" --act "focusLocation paris" --shot
 npm run drive -- --url http://127.0.0.1:4173 --recipe places   # an app you already serve
+npm run drive -- --link "<a bug report's view link>" --device phone --shot --video   # what the report shows
 ```
+
+A bug report (`.github/ISSUE_TEMPLATE/bug.yml`) asks for the view link and the device, which
+`--link` and `--device` take as they are.
 
 Each run writes `state.json` (every rule checked; after each step the state, the broken rules and
 the open card's text; and any provider URL with no recording), `console.log` (with the requests
@@ -111,7 +116,7 @@ and the platform libraries for WebKit.
 | Marker | File | Covers |
 |---|---|---|
 | `selfcheck` | `test_selfcheck.py` | overlap math, image-URL policy, server reachable, WebGL2, app boots with non-blank globe |
-| `tier1` | `test_tier1_features.py`, `test_debug_hook.py`, `test_features.py` | every `features.json` recipe through `npm run drive` with no broken rule; the `?debug` hook; per HUD area: idle chrome, search capsule, action pill + Views/Tools popovers, drawer tabs + Advanced accordion, time pill + popover, inspector + hero image/fallback + gallery, lightbox Esc/←/→, measure banner, zen mode |
+| `tier1` | `test_tier1_features.py`, `test_debug_hook.py`, `test_features.py`, `test_drive.py`, `test_share_link.py` | every `features.json` recipe through `npm run drive` with no broken rule; `npm run drive`'s own exit status and evidence; a share link shows a fresh page what was shared; the `?debug` hook; per HUD area: idle chrome, search capsule, action pill + Views/Tools popovers, drawer tabs + Advanced accordion, time pill + popover, inspector + hero image/fallback + gallery, lightbox Esc/←/→, measure banner, zen mode |
 | `tier2` | `test_tier2_responsive.py` | zero pairwise HUD overlap + viewport containment at 1440×900, 1280×800, 1024×768, 390×844, 375×667 in idle / Views / Tools / Time / Drawer / Search / Inspector states; no idle `.altitude-chip`; no horizontal scroll; mobile touch targets ≥32px; no hover highlight on phones |
 | `tier3` | `test_tier3_cross.py`, `test_explore.py` | popover/drawer mutual exclusion (+ search), Escape cascade (lightbox → zen → search → overlay → measure → selection), canvas click dismissal, drawer↔inspector exclusion ≤1024px, °C/°F persistence, nearby-place switching; saved places, guided journeys and optional geographic layers against bundled data |
 | `tier4` | `test_tier4_workloads.py` | live workloads "Tokyo", "Paris", "Everest", "São Paulo"/"Sao Paulo", "35.68, 139.65" → results with thumbnails → inspector with photo/summary/facts/local time/weather; journeys; per-viewport visual screenshots; `/api/place-search`, `/api/place-details`, `/api/weather` contract checks (schema, 400, 308, 405, image-host/width allowlist) |

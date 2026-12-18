@@ -88,8 +88,11 @@ export interface EngineObservation {
     readonly framing: boolean;
   };
   readonly scene: SceneReadout;
-  /** The last share link opened: whether its selection is still waiting to be shown, and what it could not show. */
-  readonly link: { readonly restoring: boolean; readonly problems: readonly string[] };
+  /**
+   * Share links: how many this page has opened (0 when it was given none, or ignored one without
+   * a view), whether the last one's selection is still waiting to be shown, and what it could not show.
+   */
+  readonly link: { readonly opened: number; readonly restoring: boolean; readonly problems: readonly string[] };
 }
 
 /**
@@ -245,6 +248,7 @@ export class EarthEngine {
   /** A share link's selection, until the scene and its feed can show it. See openSharedLink. */
   private pendingLinkSelection: SharedSelection | null = null;
   private linkProblems: readonly string[] = [];
+  private linksOpened = 0;
 
   private static detectSoftwareRenderer(renderer: THREE.WebGLRenderer): boolean {
     try {
@@ -1489,7 +1493,7 @@ export class EarthEngine {
         measured: this.measurementLayer?.getEndpoints() ?? [],
         eventLayers: this.planetaryEventsLayer?.getVisibility() ?? { earthquakes: false, naturalEvents: false, wildfires: false },
       },
-      link: { restoring: this.pendingLinkSelection !== null, problems: this.linkProblems },
+      link: { opened: this.linksOpened, restoring: this.pendingLinkSelection !== null, problems: this.linkProblems },
     };
   }
 
@@ -1518,6 +1522,7 @@ export class EarthEngine {
     this.restoreViewState(view);
     this.pendingLinkSelection = selection;
     this.linkProblems = link.problems;
+    this.linksOpened += 1;
     this.showPendingLinkSelection();
   }
 

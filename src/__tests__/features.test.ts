@@ -49,8 +49,8 @@ export function recipeProblems(recipe: readonly string[], flags: Map<string, boo
     if (value === undefined || value.startsWith('--')) problems.push(`${flag} needs a value`);
     else if (flag === '--act' && !actions.includes(value.split(/\s+/)[0])) problems.push(`unknown action in --act "${value}"`);
   }
-  if (!recipe.some((flag) => flag === '--act' || flag === '--click' || flag === '--key' || flag === '--hash')) {
-    problems.push('the recipe never reaches the feature: add an --act, --click, --key or --hash step');
+  if (!recipe.some((flag) => flag === '--act' || flag === '--click' || flag === '--key' || flag === '--link')) {
+    problems.push('the recipe never reaches the feature: add an --act, --click, --key or --link step');
   }
   return problems;
 }
@@ -99,7 +99,7 @@ describe('the feature map', () => {
     ]);
     expect(recipeProblems(['--shot', '--act'], flags, [])).toEqual(['--act needs a value']);
     expect(recipeProblems(['--shot'], flags, [])).toEqual([
-      'the recipe never reaches the feature: add an --act, --click, --key or --hash step',
+      'the recipe never reaches the feature: add an --act, --click, --key or --link step',
     ]);
   });
 });

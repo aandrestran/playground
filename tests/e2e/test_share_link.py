@@ -77,7 +77,7 @@ def test_a_link_shows_a_fresh_page_what_was_shared(make_page, scene):
 
     reopened = _reopen(make_page, page, link)
     seen = reopened.evaluate("() => __terra.state()")
-    assert seen["link"] == {"restoring": False, "problems": []}, link
+    assert seen["link"] == {"opened": 1, "restoring": False, "problems": []}, link
     assert seen["broken"] == [], link
     assert seen["selection"] == shared["selection"], link
     assert seen["layers"] == shared["layers"], link
@@ -105,7 +105,7 @@ def test_a_new_link_replaces_everything_the_last_one_showed(make_page):
     assert (second["selection"]["satellite"], second["selection"]["following"]) == (None, None)
     assert second["layers"]["clouds"] is True
     assert (second["time"]["live"], second["time"]["playing"]) == (True, True)
-    assert second["link"] == {"restoring": False, "problems": []}
+    assert second["link"] == {"opened": 2, "restoring": False, "problems": []}
     assert second["broken"] == []
 
 

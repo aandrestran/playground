@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Drive TERRA in Chromium and record what happens.
 
-`npm run drive` builds the app, serves it, and opens it with ?debug. It runs each step through
-window.__terra (src/debug/terraDebug.ts), the way the HUD does. After loading and after each step,
-it waits until the camera holds still or has followed a satellite steadily for 0.4 s, reads the
-state and checks the app's rules: the selection rules in src/engine/selectionRules.ts, that the
-camera stays outside the planet, and that the layer switches show what the globe draws.
+`npm run drive` builds the app, serves it, and opens it with ?debug, and with a share link if
+given one. It runs each step through window.__terra (src/debug/terraDebug.ts), the way the HUD
+does. After loading and after each step, it waits until the camera holds still or has followed a
+satellite steadily for 0.4 s and a link's selection shows, reads the state and checks the app's
+rules: the selection rules in src/engine/selectionRules.ts, that the camera stays outside the
+planet, and that the layer switches show what the globe draws.
 
-Exit status: 0 nothing broke; 1 a rule broke, the camera never settled, the page threw an
-uncaught error, or an /api/ route failed (500); 2 the run could not start, or a step could not run.
+Exit status: 0 nothing broke; 1 a rule broke, part of a share link was not shown, the camera never
+settled, the page threw an uncaught error, or an /api/ route failed (500); 2 the run could not
+start, the app ignored --link, or a step could not run.
 """
 from __future__ import annotations
 
@@ -30,6 +32,8 @@ OUTPUTS = ("state.json", "console.log", "video.webm", "step-*.png", "video/*.web
 FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ROUTE = re.compile(r"^/api/[A-Za-z0-9][\w/-]*(\?|$)")  # an /api/ route, not a module such as /api/_lib/http.ts
 SIZE = re.compile(r"^(\d{3,4})x(\d{3,4})$")
+# The devices a bug report names (.github/ISSUE_TEMPLATE/bug.yml), as drive emulates them.
+REPORTED_DEVICES = {"computer": "1440x900", "phone": "Pixel 7", "tablet": "iPad Pro 11"}
 
 
 class Step(argparse.Action):
@@ -52,13 +56,15 @@ def build_parser() -> argparse.ArgumentParser:
   npm run drive -- --recipe satellites
   npm run drive -- --url http://127.0.0.1:4173 --recipe places     # an app you already serve
   npm run drive -- --record --act "focusLocation tokyo" --shot      # save Tokyo's provider answers
+  npm run drive -- --link "https://terra.example/#lat=51.5&lon=-0.1&alt=9000&sel=follow:25544" --device phone --shot --video
+                                                                     # what a bug report's link and device show
 
 Each run writes state.json, console.log, step-NN.png with --shot and video.webm with --video
 to --out, or else to tests/e2e/artifacts/drive/<recipe or time>/. Without --url it first builds
 the app and serves it from a folder of its own under tests/e2e/artifacts/runs/, so a test run in the
 same checkout is never disturbed; tests/e2e/artifacts/ is ignored by git. Use --freeze for
 screenshots that match between runs: while the clock runs, satellites move, and so does a camera
-following one.
+following one. With --link, --freeze replaces the time the link holds.
 
 Offline, as in CI, the app gets only its own files and its /api/ routes, whose providers answer
 from the recordings in tests/fixtures/providers/. A provider URL with no recording reads as
@@ -74,6 +80,8 @@ state.json lists every rule checked (rules) and, for each step, what a person se
              highlight, pin, measured, cameraFollowing, eventLayersShown
   camera     lat, lon, altitudeKm, and motion: flying, approaching (to follow), following, still
   time, layers, feeds, and broken: each rule the step broke, as "rule: what is wrong"
+  link       share links: opened, how many the page has opened; restoring, while the last one's
+             selection waits for its event feed; problems, each part of it the app could not show
   card       the open card's text, line by line, with what is scrolled out of view
 providers (how the /api/ answers got theirs: replay, record or live), missing_recordings and
 recorded cover the whole run.
@@ -84,16 +92,17 @@ actions for --act (arguments are JSON values; k=v words become one object):
 recipes (--features lists their files, tests and steps):
 {recipes}
 
-exit status: 0 nothing broke, 1 a rule broke, the page threw or an /api/ route failed, 2 could not run.""",
+exit status: 0 nothing broke; 1 a rule broke, part of a link was not shown, the page threw or an
+/api/ route failed; 2 could not run, or the app ignored --link.""",
     )
     parser.set_defaults(steps=None)
     parser.add_argument("--act", action=Step, metavar='"NAME ARGS"', help="run an action; repeat for more steps")
     parser.add_argument("--click", action=Step, metavar="SELECTOR", help="click an element, such as #measure-tool-btn")
     parser.add_argument("--key", action=Step, metavar="KEY", help="press a key, such as Escape or h")
     parser.add_argument("--recipe", metavar="NAME", help="run a feature's steps from features.json, then any steps given here")
-    parser.add_argument("--hash", metavar="VIEW", help='open a shared view first, such as "lat=0&lon=-140&alt=6000"')
+    parser.add_argument("--link", metavar="LINK", help='open the app with a share link, as a person who follows it does: the whole link or its part from #')
     parser.add_argument("--freeze", metavar="ISO", help="pin the simulated time first, such as 2026-03-20T12:00:00Z, so runs match")
-    parser.add_argument("--device", default="1440x900", help='WIDTHxHEIGHT or a Playwright device such as "iPhone SE" (default 1440x900)')
+    parser.add_argument("--device", default="1440x900", help='WIDTHxHEIGHT, a Playwright device such as "iPhone SE", or a bug report\'s computer, phone or tablet (default 1440x900)')
     parser.add_argument("--shot", action="store_true", help="screenshot after loading and after each step")
     parser.add_argument("--video", action="store_true", help="record a video of the run")
     parser.add_argument("--online", action="store_true", help="let the app reach live providers")
@@ -118,6 +127,21 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     opts = parser.parse_args(argv)
     opts.online = opts.online or opts.record
     opts.given = given
+    if opts.freeze is not None:
+        try:
+            opts.freeze = utc_time(opts.freeze)
+        except ValueError as exc:
+            parser.error(f"--freeze: {exc}")
+    if opts.link is not None:
+        try:
+            opts.view = link_view(opts.link)
+        except ValueError as exc:
+            parser.error(f'--link "{opts.link}": {exc}')
+        if opts.freeze:
+            # The link carries the frozen time, so the app shows its camera at that time: the camera holds
+            # still in space while the Earth turns with the clock, so freezing afterwards would move the view.
+            opts.view = "&".join([*(part for part in opts.view.split("&") if part.split("=", 1)[0] not in ("t", "paused")),
+                                  f"t={opts.freeze}", "paused=1"])
     for kind, value in opts.steps or []:
         if kind == "act":
             try:
@@ -127,6 +151,35 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             if name not in ACTIONS:
                 parser.error(f'unknown action "{name}"; actions: {", ".join(ACTIONS)}')
     return opts
+
+
+def utc_time(text: str) -> str:
+    """'2026-03-20T12:00:00Z' -> the same, as share links write a time. A time without an offset is UTC,
+    as in drive's browser."""
+    try:
+        moment = datetime.datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+    except ValueError:
+        raise ValueError(f'"{text}" is not an ISO 8601 time, such as 2026-03-20T12:00:00Z') from None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    moment = moment.astimezone(datetime.timezone.utc)
+    milliseconds = moment.microsecond // 1000
+    return moment.strftime("%Y-%m-%dT%H:%M:%S") + (f".{milliseconds:03d}" if milliseconds else "") + "Z"
+
+
+def link_view(link: str) -> str:
+    """What a share link holds after #: 'https://terra.example/#lat=1&lon=2' -> 'lat=1&lon=2'."""
+    link = link.strip()
+    if "#" in link:
+        view = link.split("#", 1)[1]
+        if not view:
+            raise ValueError("it is empty after #")
+        return view
+    if "://" in link:
+        raise ValueError("it has no view: a share link holds the view after #")
+    if not link:
+        raise ValueError("it is empty")
+    return link
 
 
 def parse_value(text: str):
@@ -172,6 +225,7 @@ def print_actions() -> None:
 
 
 def context_options(pw, device: str) -> dict:
+    device = REPORTED_DEVICES.get(device.lower(), device)
     size = SIZE.match(device)
     if size:
         options = {"viewport": {"width": int(size[1]), "height": int(size[2])}, "device_scale_factor": 1}
@@ -192,7 +246,7 @@ def quiet_playwright_exit() -> None:
 
 def check_device(device: str) -> int:
     """--check: 0 when drive knows the device, else 2. A WIDTHxHEIGHT needs no browser; a name asks Playwright."""
-    if SIZE.match(device):
+    if SIZE.match(REPORTED_DEVICES.get(device.lower(), device)):
         return 0
     from playwright.sync_api import sync_playwright
 
@@ -208,6 +262,7 @@ def check_device(device: str) -> int:
 
 def drive(browser, base_url: str, opts: argparse.Namespace, out: pathlib.Path, options: dict) -> int:
     """Run the steps in a fresh context made with `options` and write the evidence to out. Returns the exit status."""
+    url = f"{base_url}/?debug" + (f"#{opts.view}" if opts.link is not None else "")
     out.mkdir(parents=True, exist_ok=True)
     for pattern in OUTPUTS:  # only what an earlier run wrote: --out may name a folder with other files
         for old in out.glob(pattern):
@@ -256,17 +311,27 @@ def drive(browser, base_url: str, opts: argparse.Namespace, out: pathlib.Path, o
     problem = ""
     reported_errors = 0
     reported_server_errors = 0
+    reported_link = (0, 0)  # (links opened, problems of the last one reported): each problem fails one step
 
     def observe(label: str) -> None:
-        nonlocal status, reported_errors, reported_server_errors
+        nonlocal status, reported_errors, reported_server_errors, reported_link
         settled = page.evaluate("(ms) => window.__terra.idle(ms)", int(opts.timeout * 1000))
         state = page.evaluate("() => window.__terra.state()")
         card = page.evaluate("(selector) => document.querySelector(selector)?.innerText ?? null", helpers.INSPECTOR)
         lines = None if card is None else [line.strip() for line in card.splitlines() if line.strip()]
         record = {"step": label, "settled": settled, "state": state, "card": lines}
         failures = [*state["broken"]]
+        link = state["link"]
+        if link["opened"] != reported_link[0]:
+            reported_link = (link["opened"], 0)
+        failures += [f"part of the link was not shown: {problem}" for problem in link["problems"][reported_link[1]:]]
+        reported_link = (link["opened"], len(link["problems"]))
         if not settled:
-            failures.append(f"the camera did not settle within {opts.timeout:g} s ({state['camera']['motion']})")
+            camera = state["camera"]
+            if link["restoring"]:
+                failures.append(f"the link's selection was still waiting for its event feed after {opts.timeout:g} s")
+            if camera["framing"] or camera["motion"] not in ("still", "following") or not link["restoring"]:
+                failures.append(f"the camera did not settle within {opts.timeout:g} s ({camera['motion']})")
         failures += [f"the page threw: {error}" for error in page_errors[reported_errors:]]
         reported_errors = len(page_errors)
         failures += [server_failure(response, base_url) for response in server_errors[reported_server_errors:]]
@@ -281,16 +346,17 @@ def drive(browser, base_url: str, opts: argparse.Namespace, out: pathlib.Path, o
         records.append(record)
 
     try:
-        page.goto(f"{base_url}/?debug", wait_until="domcontentloaded", timeout=60_000)
+        page.goto(url, wait_until="domcontentloaded", timeout=60_000)
         try:
             page.wait_for_function("() => window.__terra?.state().ready", timeout=120_000)
         except Exception as exc:
             raise RuntimeError(f"the app did not start: no window.__terra after 120 s ({exc.__class__.__name__})") from exc
         rules = page.evaluate("() => window.__terra.rules()")
-        if opts.freeze:
+        # The app opens a link as it starts, before window.__terra exists.
+        if opts.link is not None and page.evaluate("() => window.__terra.state().link.opened") == 0:
+            raise RuntimeError("the app ignored --link: a share link needs lat (-90 to 90) and lon (-180 to 180) after #")
+        if opts.freeze:  # a --link already holds this time; this freezes a link whose t= the app could not read
             page.evaluate("(iso) => window.__terra.freeze(iso)", opts.freeze)
-        if opts.hash:
-            page.evaluate("(hash) => { window.location.hash = hash; }", opts.hash)
         observe("load")
         for kind, value in opts.steps or []:
             label = f"{kind} {value}"
@@ -324,14 +390,14 @@ def drive(browser, base_url: str, opts: argparse.Namespace, out: pathlib.Path, o
     (out / "state.json").write_text(
         json.dumps(
             {
-                "url": f"{base_url}/?debug",
+                "url": url,
                 "device": opts.device,
                 "online": opts.online,
                 "providers": sorted(set(api_modes.values())),
                 "missing_recordings": {api: sorted(urls) for api, urls in sorted(missing.items())},
                 "recorded": recorded,
                 "freeze": opts.freeze,
-                "hash": opts.hash,
+                "link": opts.link,
                 "status": status,
                 "problem": problem or None,
                 "rules": rules,
@@ -381,7 +447,10 @@ def report(base_url, opts, out, records, status, problem, missing, recorded) -> 
 
     mode = "online, recording providers" if opts.record else "online" if opts.online else "offline, recorded providers"
     frozen = f"  frozen at {opts.freeze}" if opts.freeze else ""
-    print(f"drive: {base_url}/?debug  {opts.device}  {mode}{frozen}")
+    device = REPORTED_DEVICES.get(opts.device.lower())
+    device = f"{opts.device} ({device})" if device else opts.device
+    linked = f"#{opts.view}" if opts.link is not None else ""
+    print(f"drive: {base_url}/?debug{linked}  {device}  {mode}{frozen}")
     for index, record in enumerate(records):
         failures = record.get("failures", [])
         print(f"  {index:>2}  {record['step']:<48} {'ok' if not failures else 'FAIL  ' + failures[0]}")

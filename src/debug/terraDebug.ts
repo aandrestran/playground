@@ -79,7 +79,10 @@ export interface DebugState {
   };
   /** Each broken rule, as "rule: what is wrong". */
   readonly broken: readonly string[];
-  /** The last share link opened: restoring while its selection waits for its feed; problems, the parts it could not show. */
+  /**
+   * Share links: opened, how many the page has opened; restoring, while the last one's selection
+   * waits for its feed; problems, the parts of it the app could not show.
+   */
   readonly link: EngineObservation['link'];
 }
 
