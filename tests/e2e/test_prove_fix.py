@@ -104,7 +104,7 @@ def test_a_test_that_fails_without_the_fix_proves_it(repo: Path) -> None:
     assert "**Yes.** 1 test passes with the fix and fails without it" in r.stdout
     assert "`src/__tests__/sum.test.ts` › counts the first number" in r.stdout
     assert "expected 2 to be 3" in r.stdout
-    assert "Not committed yet: `src/__tests__/sum.test.ts`; `src/sum.ts`. CI checks only what is pushed." in r.stdout
+    assert "Not committed yet: `src/__tests__/sum.test.ts`; `src/sum.ts`. CI checks only what you commit and push." in r.stdout
     # The copy without the fix is gone, and git no longer lists it.
     assert _git(repo, "worktree", "list").count("\n") == 1
 

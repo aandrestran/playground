@@ -29,20 +29,21 @@ import { parseArgs } from 'node:util';
 const HELP = `usage: npm run prove-fix -- [--base REF] [--summary FILE] [--keep]
        npm run prove-fix -- --decide EVENT [--base REF] [--summary FILE]     (for CI)
 
-Shows whether this change's tests catch the bug it fixes. It runs the tests the change adds or edits
-twice: in the working tree, with the fix, and in a copy of the commit before the change with the
-change's test files put in, without the fix. A test proves the fix when it passes with the fix and
-fails without it. Run it after you add a test that reproduces a bug and fix the bug.
+Shows whether this change's tests catch the bug it fixes. It runs the change's test files twice (see
+"What runs"): in the working tree, with the fix, and in a copy of the commit before the change with
+the change's test files put in, without the fix. A test proves the fix when it passes with the fix
+and fails without it. Run it after you add a test that reproduces a bug and fix the bug.
 
 The change is everything in this working tree that differs from --base: commits on the branch,
-uncommitted edits, and new files git does not ignore. CI checks only what is pushed, so the report
-lists the files that are not committed yet. Files in tests/ or __tests__/ folders, and *.test.* or
-*.spec.* files, are tests. Changes to other files in src/, api/, scripts/, public/, index.html or
-vite.config.ts are the fix. A change with none of those has no fix to prove.
+uncommitted edits, and new files git does not ignore. CI checks only what you commit and push, so
+the report lists the files that are not committed yet. Files in tests/ or __tests__/ folders, and
+*.test.* or *.spec.* files, are tests. Changes to other files in src/, api/, scripts/, public/,
+index.html or vite.config.ts are the fix. A change with none of those has no fix to prove.
 
 What runs:
-  unit tests     every *.test.ts or *.spec.ts file the change adds or edits, whole: any of its tests
-                 can prove the fix, and the report names the ones the change adds or edits
+  unit tests     every *.test.* or *.spec.* file (.ts, .tsx, .js) the change adds or edits, whole:
+                 any of its tests can prove the fix, and the report names the ones the change adds
+                 or edits
   browser tests  only the tests the change adds or edits in tests/e2e/test_*.py, offline, each side
                  against its own build (tests that use a changed helper or table count as edited)
 
@@ -348,7 +349,7 @@ export function judge(input: {
 }): Verdict {
   const { base, code, tests, rows } = input;
   const pending = input.uncommitted?.length
-    ? `\n\nNot committed yet: ${names(input.uncommitted.map((f) => `\`${f}\``), 5)}. CI checks only what is pushed.`
+    ? `\n\nNot committed yet: ${names(input.uncommitted.map((f) => `\`${f}\``), 5)}. CI checks only what you commit and push.`
     : '';
   const head = '## Does a test fail without the fix?\n\n';
   const compared = `Compared the working tree (with the fix) with commit ${short(base)} plus this change's test files (without the fix).`;
@@ -367,12 +368,13 @@ export function judge(input: {
     };
   }
   const proof = rows.filter(proves);
+  const edited = (r: Row): string => (r.changed === true ? 'yes' : r.changed === false ? 'no' : '');
   const table = [
-    '| Test | With the fix | Without the fix |',
-    '|---|---|---|',
-    ...rows.map(
+    '| Test | Added or edited | With the fix | Without the fix |',
+    '|---|---|---|---|',
+    ...[...rows.filter((r) => r.changed !== false), ...rows.filter((r) => r.changed === false)].map(
       (r) =>
-        `| \`${escapeCell(r.file)}\` › ${escapeCell(r.test)}${r.excluded ? ' (not counted)' : ''}${r.changed === false ? ' (unchanged)' : ''} | ${escapeCell(cell(r.withFix))} | ${escapeCell(cell(r.withoutFix))} |`,
+        `| \`${escapeCell(r.file)}\` › ${escapeCell(r.test)}${r.excluded ? ' (not counted)' : ''} | ${edited(r)} | ${escapeCell(cell(r.withFix))} | ${escapeCell(cell(r.withoutFix))} |`,
     ),
   ].join('\n');
   const details = rows.length
@@ -406,7 +408,7 @@ export function judge(input: {
   if (rows.length === 0) reasons.push('- None of the changed test files has a test that ran: the change edits only test helpers or data, or browser tests that are skipped offline.');
   return {
     exitCode: 1,
-    report: `${head}**No.** None of the tests it compared passes with the fix and fails without it.\n\n${reasons.join('\n')}\n\n${advice}\n\n${compared}${pending}\n${details}`,
+    report: `${head}**No.** None of the tests compared passes with the fix and fails without it.\n\n${reasons.join('\n')}\n\n${advice}\n\n${compared}${pending}\n${details}`,
   };
 }
 

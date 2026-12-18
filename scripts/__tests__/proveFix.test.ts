@@ -257,13 +257,14 @@ describe('judge', () => {
     const v = judge({ base, code, tests, rows: [named('mine', true), named('a', false), named('b', false)] });
     expect(v.report).toContain('- 1 test this change adds or edits passes without the fix too, so it does not check the bug: `src/__tests__/sum.test.ts` › mine.');
     expect(v.report).toContain('- 2 more tests in those files, which the change does not edit, pass without the fix too.');
-    expect(v.report).toContain('| `src/__tests__/sum.test.ts` › a (unchanged) |');
+    // The table puts the tests the change adds or edits first, and says which they are.
+    expect(v.report).toContain('| `src/__tests__/sum.test.ts` › mine | yes | passed | passed |\n| `src/__tests__/sum.test.ts` › a | no |');
     const many = judge({ base, code, tests, rows: ['p', 'q', 'r', 's', 't'].map((n) => named(n, true)) });
     expect(many.report).toContain('› r and 2 more.');
   });
   it('lists the files that are not committed yet', () => {
     const v = judge({ base, code, tests, rows: [row('passed', 'failed')], uncommitted: ['src/__tests__/sum.test.ts'] });
-    expect(v.report).toContain('Not committed yet: `src/__tests__/sum.test.ts`. CI checks only what is pushed.');
+    expect(v.report).toContain('Not committed yet: `src/__tests__/sum.test.ts`. CI checks only what you commit and push.');
     expect(judge({ base, code, tests, rows: [row('passed', 'failed')] }).report).not.toContain('Not committed');
   });
   it('names the test that proves the fix, and why it fails without it', () => {
