@@ -149,12 +149,14 @@
         "src/engine/eventFeeds.ts",
         "src/services/planetaryEventsService.ts",
         "api/planetary-events.ts",
-        "api/_lib/planetaryEventsCore.ts"
+        "api/_lib/planetaryEventsCore.ts",
+        "src/ui/feedStatus.ts"
       ],
       "tests": [
         "src/engine/__tests__/planetaryEvents.test.ts",
         "src/engine/__tests__/planetaryEventsData.test.ts",
         "src/engine/__tests__/eventFeeds.test.ts",
+        "src/ui/__tests__/feedStatus.test.ts",
         "tests/e2e/test_tier1_features.py"
       ],
       "drive": ["--freeze", "2026-03-20T12:00:00Z", "--act", "updateLayers earthquakes=true naturalEvents=true wildfires=true", "--shot"]
