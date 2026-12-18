@@ -33,8 +33,21 @@ export type ActionsMatchEngine = Assert<
 /** Actions whose UI does more than the engine call, such as keeping the layer switches in step. */
 export type AppActions = Pick<
   EarthEngine,
-  'updateLayers' | 'selectSatellite' | 'selectPlanetaryEvent' | 'applyCameraPreset' | 'focusLocation'
+  | 'updateLayers'
+  | 'selectSatellite'
+  | 'toggleFollowSatellite'
+  | 'selectPlanetaryEvent'
+  | 'applyCameraPreset'
+  | 'focusLocation'
+  | 'restoreViewState'
 >;
+
+/** What App.tsx gives the hook: the HUD's handlers for those actions, and what its own controls show. */
+export interface DebugApp {
+  readonly actions: AppActions;
+  /** The layers the Layers drawer shows, which the hook checks against the ones the globe draws. */
+  readonly layers: LayerSettings;
+}
 
 export interface DebugState {
   /** Textures are loaded and frames are being drawn. Rules are checked only once this is true. */
@@ -84,21 +97,32 @@ const CAMERA_RULES: Readonly<Record<string, (camera: EngineObservation['camera']
     Number.isFinite(distance) && distance > 1 ? null : `the camera is ${distance} Earth radii from the center`,
 };
 
+/** Rules between the app's own controls and the engine, which keep separate copies of some state. */
+const APP_RULES: Readonly<Record<string, (shown: LayerSettings, drawn: LayerSettings) => string | null>> = {
+  'the layer switches show what the globe draws': (shown, drawn) => {
+    const differ = (Object.keys(drawn) as (keyof LayerSettings)[]).filter((key) => shown[key] !== drawn[key]);
+    return differ.length === 0
+      ? null
+      : differ.map((key) => `${key} is ${String(shown[key])} in the drawer and ${String(drawn[key])} on the globe`).join('; ');
+  },
+};
+
 /** Install window.__terra. Returns a function that removes it. */
-export function installDebugHook(engine: EarthEngine, appActions: () => AppActions | null): () => void {
+export function installDebugHook(engine: EarthEngine, app: () => DebugApp | null): () => void {
   const hook: TerraDebug = {
-    state: () => readState(engine),
+    state: () => readState(engine, app()),
     async act(name, ...args) {
       if (!isActionName(name)) {
         throw new Error(`Unknown action "${name}". Actions: ${Object.keys(catalog.actions).join(', ')}`);
       }
-      const handlers: Partial<Record<ActionName, unknown>> = appActions() ?? {};
+      const values = resolveArgs(name, args, engine);
+      const handlers: Partial<Record<ActionName, unknown>> = app()?.actions ?? {};
       const run = (handlers[name] ?? engine[name].bind(engine)) as (...values: unknown[]) => unknown;
-      run(...resolveArgs(name, args, engine));
+      run(...values);
       // Let React commit what the action changed before reading the state.
       await nextFrame();
       await nextFrame();
-      return readState(engine);
+      return readState(engine, app());
     },
     idle: (timeoutMs = 20_000) => settle(engine, timeoutMs),
     freeze(iso) {
@@ -106,10 +130,10 @@ export function installDebugHook(engine: EarthEngine, appActions: () => AppActio
       if (!Number.isFinite(ms)) throw new Error(`Not a time: "${iso}". Use ISO 8601, such as 2026-03-20T12:00:00Z.`);
       engine.setPlaying(false);
       engine.setSimulationDate(ms);
-      return readState(engine);
+      return readState(engine, app());
     },
     actions: () => Object.entries(catalog.actions).map(([name, action]) => ({ name, ...action })),
-    rules: () => [...Object.keys(STATE_RULES), ...Object.keys(CAMERA_RULES)],
+    rules: () => [...Object.keys(STATE_RULES), ...Object.keys(CAMERA_RULES), ...Object.keys(APP_RULES)],
   };
   window.__terra = hook;
   return () => {
@@ -117,14 +141,14 @@ export function installDebugHook(engine: EarthEngine, appActions: () => AppActio
   };
 }
 
-function readState(engine: EarthEngine): DebugState {
+function readState(engine: EarthEngine, app: DebugApp | null): DebugState {
   const seen = engine.observe();
   const { telemetry, camera } = seen;
   const selection = observeSelection(seen.layers, telemetry, seen.scene);
-  const broken = Object.entries(CAMERA_RULES).flatMap(([rule, check]) => {
-    const message = check(camera);
-    return message ? [`${rule}: ${message}`] : [];
-  });
+  const broken = [
+    ...Object.entries(CAMERA_RULES).map(([rule, check]) => [rule, check(camera)] as const),
+    ...Object.entries(APP_RULES).map(([rule, check]) => [rule, app && check(app.layers, seen.layers)] as const),
+  ].flatMap(([rule, message]) => (message ? [`${rule}: ${message}`] : []));
   return {
     ready: seen.ready,
     time: {
@@ -164,6 +188,7 @@ function isActionName(name: string): name is ActionName {
 /** Turn the words a person types into the values the engine takes. */
 function resolveArgs(name: ActionName, args: unknown[], engine: EarthEngine): unknown[] {
   const [first, ...rest] = args;
+  if (name === 'updateLayers') return [checkedLayers(first, engine.observe().layers), ...rest];
   if (typeof first !== 'string') return args;
   if (name === 'focusLocation') {
     const place = getLocationById(first);
@@ -177,6 +202,25 @@ function resolveArgs(name: ActionName, args: unknown[], engine: EarthEngine): un
     return [ms, ...rest];
   }
   return args;
+}
+
+/**
+ * A layer patch whose values each have their layer's type. Without the check `satellites=off` would reach the
+ * engine as the word "off", which it keeps, and which reads as on.
+ */
+function checkedLayers(patch: unknown, layers: LayerSettings): Partial<LayerSettings> {
+  const names = Object.keys(layers).join(', ');
+  if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+    throw new Error(`updateLayers takes layer=value words, such as satellites=false. Layers: ${names}`);
+  }
+  for (const [key, value] of Object.entries(patch)) {
+    if (!Object.hasOwn(layers, key)) throw new Error(`No layer "${key}". Layers: ${names}`);
+    const kind = typeof layers[key as keyof LayerSettings];
+    if (typeof value !== kind) {
+      throw new Error(`${key} takes ${kind === 'boolean' ? 'true or false' : `a ${kind}`}, not ${JSON.stringify(value)}`);
+    }
+  }
+  return patch as Partial<LayerSettings>;
 }
 
 function findEvent(id: string, engine: EarthEngine): PlanetaryEventSelection {

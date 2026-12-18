@@ -3,8 +3,8 @@ import type { JourneyPosition } from '@/data/journeys';
 import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
 import { NOT_LOADED } from '@/engine/eventFeeds';
 import { eventLayer } from '@/engine/selection';
-import { formatViewHash, parseViewHash } from '@/engine/viewState';
-import type { AppActions } from '@/debug/terraDebug';
+import { formatViewHash, parseViewHash, type CameraViewState } from '@/engine/viewState';
+import type { DebugApp } from '@/debug/terraDebug';
 import { fetchSurfaceWeather } from '@/services/weatherService';
 import type {
   CameraPresetId,
@@ -123,7 +123,7 @@ interface LightboxState {
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<EarthEngine | null>(null);
-  const appActionsRef = useRef<AppActions | null>(null);
+  const debugAppRef = useRef<DebugApp | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const [progress, setProgress] = useState<LoadProgress>(INITIAL_PROGRESS);
@@ -181,6 +181,13 @@ export function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
+  /** Show a saved view, as a #lat,lon link does: it ends the journey or preset it replaces. */
+  const showSavedView = useCallback((view: CameraViewState) => {
+    setJourney(null);
+    setActivePreset(null);
+    engineRef.current?.restoreViewState(view);
+  }, []);
+
   // A globe click, event, satellite, or dismissed inspection ends the current journey.
   useEffect(() => {
     if (currentStop && selectedPlaceId !== currentStop) setJourney(null);
@@ -201,10 +208,7 @@ export function App() {
     engineRef.current = engine;
 
     const initialHashView = parseViewHash(window.location.hash);
-    if (initialHashView) {
-      setActivePreset(null);
-      engine.restoreViewState(initialHashView);
-    }
+    if (initialHashView) showSavedView(initialHashView);
 
     const onHashChange = () => {
       setJourney(null);
@@ -214,10 +218,7 @@ export function App() {
         return;
       }
       const parsed = parseViewHash(window.location.hash);
-      if (parsed) {
-        setActivePreset(null);
-        engine.restoreViewState(parsed);
-      }
+      if (parsed) showSavedView(parsed);
     };
     window.addEventListener('hashchange', onHashChange);
 
@@ -225,7 +226,7 @@ export function App() {
     let removeDebugHook: (() => void) | null = null;
     if (new URLSearchParams(window.location.search).has('debug')) {
       void import('@/debug/terraDebug').then(({ installDebugHook }) => {
-        if (engineRef.current === engine) removeDebugHook = installDebugHook(engine, () => appActionsRef.current);
+        if (engineRef.current === engine) removeDebugHook = installDebugHook(engine, () => debugAppRef.current);
       });
     }
 
@@ -238,7 +239,7 @@ export function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [showToast]);
+  }, [showSavedView, showToast]);
 
   // Hydrate live Open-Meteo surface weather whenever an inspected coordinate changes (0.1° quantized)
   const weatherLat = telemetry.inspection
@@ -522,6 +523,12 @@ export function App() {
     engineRef.current?.selectSatellite(noradId, follow);
   }, [revealSelection]);
 
+  const handleToggleFollowSatellite = useCallback((noradId: number) => {
+    // Following a satellite that is not selected selects it, which turns its layer on (engine/selection.ts).
+    setLayers((prev) => (prev.satellites ? prev : { ...prev, satellites: true }));
+    engineRef.current?.toggleFollowSatellite(noradId);
+  }, []);
+
   const handleSelectEvent = useCallback((selection: PlanetaryEventSelection) => {
     revealSelection();
     setActivePreset(null);
@@ -530,14 +537,19 @@ export function App() {
     engineRef.current?.selectPlanetaryEvent(selection, true);
   }, [revealSelection]);
 
-  // The debug hook runs these actions the way the HUD does.
+  // The debug hook runs these actions the way the HUD does, and checks the drawer's layers against the globe's.
   useLayoutEffect(() => {
-    appActionsRef.current = {
-      updateLayers: handleUpdateLayers,
-      selectSatellite: handleSelectSatellite,
-      selectPlanetaryEvent: handleSelectEvent,
-      applyCameraPreset: handleSelectPreset,
-      focusLocation: handleSelectLocation,
+    debugAppRef.current = {
+      actions: {
+        updateLayers: handleUpdateLayers,
+        selectSatellite: handleSelectSatellite,
+        toggleFollowSatellite: handleToggleFollowSatellite,
+        selectPlanetaryEvent: handleSelectEvent,
+        applyCameraPreset: handleSelectPreset,
+        focusLocation: handleSelectLocation,
+        restoreViewState: showSavedView,
+      },
+      layers,
     };
   });
 
@@ -697,7 +709,7 @@ export function App() {
             onRestartMeasurement={() => engineRef.current?.startMeasurement()}
             onClose={() => engineRef.current?.clearSelection()}
             onZoomCloser={() => engineRef.current?.zoomCloserToInspection()}
-            onToggleFollowSatellite={(id) => engineRef.current?.toggleFollowSatellite(id)}
+            onToggleFollowSatellite={handleToggleFollowSatellite}
             placeSelectionKey={placeDetailsState.key}
             bookmark={inspectedPlace ? {
               saved: isSaved,

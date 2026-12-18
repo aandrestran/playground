@@ -4,8 +4,8 @@
 `npm run drive` builds the app, serves it, and opens it with ?debug. It runs each step through
 window.__terra (src/debug/terraDebug.ts), the way the HUD does. After loading and after each step,
 it waits until the camera holds still or has followed a satellite steadily for 0.4 s, reads the
-state and checks the app's rules: the selection rules in src/engine/selectionRules.ts, and that
-the camera stays outside the planet.
+state and checks the app's rules: the selection rules in src/engine/selectionRules.ts, that the
+camera stays outside the planet, and that the layer switches show what the globe draws.
 
 Exit status: 0 nothing broke; 1 a rule broke, the camera never settled, the page threw an
 uncaught error, or an /api/ route failed (500); 2 the run could not start, or a step could not run.

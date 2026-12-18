@@ -2,9 +2,9 @@
   "about": "The actions window.__terra.act() and `npm run drive -- --act` accept. Each is a public EarthEngine method; the type check fails until a new public method is listed here or in NotAction (src/debug/terraDebug.ts). Arguments are JSON values; k=v words become one object.",
   "actions": {
     "updateLayers": {
-      "args": "layer=on/off ...",
+      "args": "layer=true|false ...",
       "example": "updateLayers satellites=false",
-      "does": "Switch layers on or off, as the Layers drawer does."
+      "does": "Switch layers on or off, as the Layers drawer does. The layers are those in state().layers; displacementScale takes a number."
     },
     "selectSatellite": {
       "args": "noradId [follow]",
