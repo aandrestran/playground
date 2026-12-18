@@ -15,14 +15,15 @@ E2E_OFFLINE=0 npm run e2e              # also run tests that contact live provid
 E2E_BASE_URL=http://127.0.0.1:4173 npm run e2e   # reuse a running server, skip build
 ```
 
-The runner needs `python3`, Node/npm and a Chromium for Playwright:
+The runner needs `python3`, Node/npm, `setsid` (Linux) and a Chromium for Playwright:
 
-- If the current Python lacks `pytest` or `playwright`, the runner installs `requirements.txt` into
-  `tests/e2e/.venv` and reuses it until the requirements change.
+- If `python3` lacks a package in `requirements.txt` at its pinned version, the runner installs them
+  into `tests/e2e/.venv`, and rebuilds that whenever it lacks one too. To run other Python with
+  these packages, use `tests/e2e/python.sh`, which picks the same interpreter.
 - If Playwright's own Chromium build is missing, the suite launches the newest Chromium already
-  installed for any Playwright release (under `PLAYWRIGHT_BROWSERS_PATH` or `~/.cache/ms-playwright`).
-  Set `E2E_CHROMIUM_PATH` to choose one, or install the matching build with
-  `python3 -m playwright install --only-shell chromium`.
+  installed for any Playwright release (under `PLAYWRIGHT_BROWSERS_PATH`, `~/.cache/ms-playwright`
+  or `~/Library/Caches/ms-playwright`). Set `E2E_CHROMIUM_PATH` to choose one, or install the
+  matching build with `tests/e2e/python.sh -m playwright install --only-shell chromium`.
 
 Chromium is launched with `--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`
 for WebGL2. The runner stops if `npm run build` fails. It builds into `tests/e2e/artifacts/dist/`
@@ -77,8 +78,8 @@ Start `npm run preview` after a production build. Use the same computer, browser
 and preview port for both revisions. Set `E2E_BASE_URL` if the port differs from 4173.
 
 ```bash
-python3 tests/e2e/benchmark.py --runs 3
-python3 tests/e2e/benchmark.py --runs 3 --browser webkit
+tests/e2e/python.sh tests/e2e/benchmark.py --runs 3
+tests/e2e/python.sh tests/e2e/benchmark.py --runs 3 --browser webkit
 ```
 
 Each sample uses a fresh context, a fixed sun position, bundled textures, and blocked
@@ -88,7 +89,7 @@ bytes, and median draw calls and frame interval over the last ten of 36 frames.
 `map_storage_bytes` sums the requested bytes for every allocated mip level. It
 excludes other textures, render targets and driver overhead. GPU completion, physical
 display latency and actual memory use require measurements on the device. Chromium
-uses SwiftShader. The WebKit run needs `python3 -m playwright install webkit`
+uses SwiftShader. The WebKit run needs `tests/e2e/python.sh -m playwright install webkit`
 and the platform libraries for WebKit.
 
 | Env var | Meaning |

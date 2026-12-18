@@ -5,13 +5,16 @@ roles and data-testid attributes) and its public HTTP API.
 """
 from __future__ import annotations
 
+import io
 import os
 import pathlib
 import re
+import shlex
 import sys
 from typing import Iterable, Optional
 
 import pytest
+from PIL import Image, ImageStat
 from playwright.sync_api import Error as PlaywrightError, Locator, Page, TimeoutError as PWTimeout
 
 E2E_DIR = pathlib.Path(__file__).resolve().parent
@@ -35,7 +38,7 @@ LAUNCH_ARGS = [
 
 def _installed_chromium_builds() -> list[pathlib.Path]:
     """Chromium builds installed for any Playwright release, headless shells and newest first."""
-    roots = [pathlib.Path.home() / ".cache" / "ms-playwright"]
+    roots = [pathlib.Path.home() / ".cache" / "ms-playwright", pathlib.Path.home() / "Library" / "Caches" / "ms-playwright"]
     shared = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
     if shared and shared != "0":
         roots.insert(0, pathlib.Path(shared))
@@ -73,8 +76,8 @@ def launch_chromium(browser_type, **kwargs):
         builds = _installed_chromium_builds()
         if not builds:
             raise RuntimeError(
-                "No Chromium found for Playwright. Run `python3 -m playwright install --only-shell chromium` "
-                "or set E2E_CHROMIUM_PATH."
+                f"No Chromium found for Playwright. Run `{shlex.quote(sys.executable)} -m playwright install "
+                "--only-shell chromium` or set E2E_CHROMIUM_PATH."
             ) from exc
         print(f"[e2e] Playwright's own Chromium is not installed; using {builds[0]}", file=sys.stderr)
         return browser_type.launch(executable_path=str(builds[0]), **kwargs)
@@ -512,36 +515,29 @@ def out_of_viewport(page: Page, selectors: Iterable[str] = HUD_SURFACES, tol: fl
     return out
 
 
-def canvas_nonblank(page: Page, png_path: Optional[pathlib.Path] = None) -> Optional[bool]:
-    """Check WebGL canvas pixel variance from an existing screenshot or fresh clip capture.
+def canvas_nonblank(page: Page, png_path: Optional[pathlib.Path] = None) -> bool:
+    """Whether the globe's WebGL canvas shows an image: pixel variance in an existing screenshot or a fresh clip.
 
-    Returns None if no canvas is mounted.
+    False when no canvas is mounted, or it is smaller than 2x2 pixels.
     """
-    import io
-
     loc = page.locator("#terra-canvas-host canvas").first
     if page.locator("#terra-canvas-host canvas").count() == 0:
-        return None
-    try:
-        from PIL import Image, ImageStat
-
-        box = loc.bounding_box()
-        if not box or box["width"] < 2 or box["height"] < 2:
-            return False
-        vw, vh = page.viewport_size["width"], page.viewport_size["height"]
-        x0 = max(0, int(box["x"]))
-        y0 = max(0, int(box["y"]))
-        x1 = min(vw, int(box["x"] + box["width"]))
-        y1 = min(vh, int(box["y"] + box["height"]))
-        if png_path is not None and png_path.exists():
-            full = Image.open(png_path)
-            img = full.crop((x0, y0, min(x1, full.width), min(y1, full.height))).convert("L").resize((96, 96))
-        else:
-            clip = {"x": x0, "y": y0, "width": max(1, x1 - x0), "height": max(1, y1 - y0)}
-            img = Image.open(io.BytesIO(page.screenshot(clip=clip, timeout=25000))).convert("L").resize((96, 96))
-        return ImageStat.Stat(img).stddev[0] > 4.0
-    except ImportError:
-        return None
+        return False
+    box = loc.bounding_box()
+    if not box or box["width"] < 2 or box["height"] < 2:
+        return False
+    vw, vh = page.viewport_size["width"], page.viewport_size["height"]
+    x0 = max(0, int(box["x"]))
+    y0 = max(0, int(box["y"]))
+    x1 = min(vw, int(box["x"] + box["width"]))
+    y1 = min(vh, int(box["y"] + box["height"]))
+    if png_path is not None and png_path.exists():
+        full = Image.open(png_path)
+        img = full.crop((x0, y0, min(x1, full.width), min(y1, full.height))).convert("L").resize((96, 96))
+    else:
+        clip = {"x": x0, "y": y0, "width": max(1, x1 - x0), "height": max(1, y1 - y0)}
+        img = Image.open(io.BytesIO(page.screenshot(clip=clip, timeout=25000))).convert("L").resize((96, 96))
+    return ImageStat.Stat(img).stddev[0] > 4.0
 
 
 def image_url_compliant(url: str) -> Optional[str]:

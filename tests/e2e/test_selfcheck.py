@@ -48,5 +48,5 @@ def test_app_boots_and_renders(make_page):
     page = make_page(1440, 900)
     shot_path = H.shot(page, "selfcheck_boot_1440x900")
     assert page.locator("#terra-canvas-host canvas").count() >= 1, "no WebGL canvas mounted"
-    assert H.canvas_nonblank(page, png_path=shot_path) is not False, "WebGL canvas rendered blank"
+    assert H.canvas_nonblank(page, png_path=shot_path), "WebGL canvas rendered blank"
     assert not page.page_errors, f"uncaught page errors: {page.page_errors[:3]}"

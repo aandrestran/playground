@@ -1,6 +1,6 @@
-# Shared by run.sh (the browser tests) and drive.sh (npm run drive). Source it; do not run it.
+# Shared by run.sh (the browser tests), drive.sh (npm run drive) and python.sh. Source it; do not run it.
 #
-#   e2e_python   set PYTHON to an interpreter with pytest and Playwright
+#   e2e_python   set PYTHON to an interpreter with every package in requirements.txt at its pinned version
 #   e2e_serve    build into artifacts/dist and serve it; export E2E_BASE_URL
 #
 # Env: E2E_BASE_URL (use a running server), E2E_SKIP_BUILD=1 (reuse the last build), E2E_PORT.
@@ -10,20 +10,47 @@ ROOT="$(cd "$E2E_DIR/../.." && pwd)"
 ART="$E2E_DIR/artifacts"
 PREVIEW_PID=""
 
-# Use the current Python when it already has the test dependencies (CI installs them).
-# Otherwise keep a private virtualenv next to the suite, rebuilt when requirements change.
+# Succeeds when python $1 has every package in requirements.txt at its pinned version;
+# otherwise says on stderr what it lacks.
+e2e_has_requirements() {
+  "$1" - "$E2E_DIR/requirements.txt" <<'PY'
+import sys
+from importlib.metadata import PackageNotFoundError, version
+
+lacking = []
+for line in open(sys.argv[1]):
+    requirement = line.split("#", 1)[0].strip()
+    if not requirement:
+        continue
+    name, pinned, want = (part.strip() for part in requirement.partition("=="))
+    if not pinned:
+        sys.exit(f"requirements.txt must pin each package as name==version, not {requirement}")
+    try:
+        have = version(name)
+    except PackageNotFoundError:
+        have = "none"
+    if have != want:
+        lacking.append(f"{name}=={want} (has {have})")
+if lacking:
+    sys.exit("lacks " + ", ".join(lacking))
+PY
+}
+
+# Use python3 when it already has the requirements (CI installs them). Otherwise use a private
+# virtualenv next to the suite, rebuilt whenever it lacks one: new pins, or a Python upgrade broke it.
 e2e_python() {
   PYTHON=python3
-  if "$PYTHON" -c 'import playwright, pytest' 2>/dev/null; then return; fi
-  local venv="$E2E_DIR/.venv" want
-  want="$(python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$E2E_DIR/requirements.txt")"
-  if [[ ! -x "$venv/bin/python" || "$(cat "$venv/.requirements.sha256" 2>/dev/null)" != "$want" ]]; then
-    echo "[e2e] installing Python test dependencies into $venv"
-    python3 -m venv "$venv"
-    "$venv/bin/python" -m pip install --quiet --disable-pip-version-check -r "$E2E_DIR/requirements.txt"
-    echo "$want" > "$venv/.requirements.sha256"
-  fi
-  PYTHON="$venv/bin/python"
+  e2e_has_requirements "$PYTHON" 2>/dev/null && return
+  PYTHON="$E2E_DIR/.venv/bin/python"
+  e2e_has_requirements "$PYTHON" 2>/dev/null && return
+  echo "[e2e] installing $E2E_DIR/requirements.txt into $E2E_DIR/.venv" >&2
+  python3 -m venv --clear "$E2E_DIR/.venv" >&2 ||
+    { echo "[e2e] ERROR: python3 -m venv could not create $E2E_DIR/.venv" >&2; exit 2; }
+  "$PYTHON" -m pip install --quiet --disable-pip-version-check -r "$E2E_DIR/requirements.txt" >&2 ||
+    { echo "[e2e] ERROR: pip could not install $E2E_DIR/requirements.txt" >&2; exit 2; }
+  local problem
+  problem="$(e2e_has_requirements "$PYTHON" 2>&1)" ||
+    { echo "[e2e] ERROR: $E2E_DIR/.venv: $problem" >&2; exit 2; }
 }
 
 e2e_stop_preview() {
