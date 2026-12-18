@@ -8,6 +8,7 @@
 #   E2E_OFFLINE=0      also run tests that contact live providers (default 1: offline, like CI)
 #   E2E_BASE_URL       use an already-running server (skips build + preview)
 #   E2E_SKIP_BUILD=1   reuse the last build in tests/e2e/artifacts/dist
+#   E2E_TYPECHECK=0    build without the type check (npm run prove-fix, for the code before a fix)
 #   E2E_PORT           preview port (default: random free port)
 #   E2E_TIER           selfcheck|tier1|tier2|tier3|tier4 (shortcut for -m <tier>)
 #   E2E_CHROMIUM_PATH  Chromium to launch instead of Playwright's own build
