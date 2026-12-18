@@ -237,6 +237,33 @@ def test_links_to_the_shared_folders_are_not_part_of_the_change(repo: Path, tmp_
     assert "plus 1 test file," in r.stderr
 
 
+def test_a_copy_that_cannot_be_made_leaves_nothing_behind(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    tmp = tmp_path_factory.mktemp("tmpdir")
+    # git keeps a worktree's records in .git/worktrees, so a file there makes `git worktree add` fail.
+    (repo / ".git" / "worktrees").write_text("in the way\n")
+    _write(repo, "src/sum.ts", FIXED)
+    _write(repo, "src/__tests__/sum.test.ts", OLD_TEST + PROVING)
+    r = _prove(repo, "--base", "main", env={"TMPDIR": str(tmp)})
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "git worktree add" in r.stderr
+    assert list(tmp.glob("prove-fix-*")) == []
+
+
+def test_a_linked_test_folder_is_copied_as_a_link(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    tmp = tmp_path_factory.mktemp("tmpdir")
+    _write(repo, "data/numbers.json", "[1, 2]\n")
+    _git(repo, "add", "data/numbers.json")
+    _git(repo, "commit", "-qm", "data")
+    (repo / "src/__tests__/data").symlink_to("../../data", target_is_directory=True)
+    _write(repo, "src/sum.ts", FIXED)
+    _write(repo, "src/__tests__/sum.test.ts", OLD_TEST + PROVING)
+    r = _prove(repo, "--base", "main", env={"TMPDIR": str(tmp)})
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "plus 2 test files," in r.stderr
+    assert list(tmp.glob("prove-fix-*")) == []
+    assert _git(repo, "worktree", "list").count("\n") == 1
+
+
 def test_a_base_that_is_not_a_commit_exits_2(repo: Path) -> None:
     r = _prove(repo, "--base", "no-such-branch")
     assert r.returncode == 2

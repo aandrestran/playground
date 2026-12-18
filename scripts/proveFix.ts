@@ -16,6 +16,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -508,16 +509,20 @@ function uncommittedFiles(root: string, changes: readonly Change[]): string[] {
 /** Folders the copy shares with the working tree instead of installing its own. */
 const SHARED = ['node_modules', 'tests/e2e/.venv'];
 
-/** A copy of base with the change's test files put in. */
+/** A copy of base with the change's test files put in, as the working tree has them. */
 function makeWithoutFix(root: string, base: string, tests: readonly Change[], dir: string): void {
   git(root, ['worktree', 'add', '--detach', '--quiet', dir, base]);
-  for (const t of tests) {
+  // Deletions first, so that nothing is removed through a link this copy has just made.
+  const ordered = [...tests.filter((t) => t.status === 'deleted'), ...tests.filter((t) => t.status !== 'deleted')];
+  for (const t of ordered) {
+    const from = path.join(root, t.file);
     const to = path.join(dir, t.file);
-    if (t.status === 'deleted') rmSync(to, { force: true });
-    else {
-      mkdirSync(path.dirname(to), { recursive: true });
-      copyFileSync(path.join(root, t.file), to);
-    }
+    rmSync(to, { recursive: true, force: true });
+    if (t.status === 'deleted') continue;
+    mkdirSync(path.dirname(to), { recursive: true });
+    // git keeps a link as a link, whether it leads to a file or a folder: so does the copy.
+    if (lstatSync(from).isSymbolicLink()) symlinkSync(readlinkSync(from), to);
+    else copyFileSync(from, to);
   }
   for (const shared of SHARED) {
     const from = path.join(root, shared);
@@ -660,8 +665,9 @@ function prove(root: string, base: string, changes: readonly Change[], keep: boo
   const scratch = mkdtempSync(path.join(tmpdir(), 'prove-fix-'));
   const dir = path.join(scratch, 'without-fix');
   say(`without the fix: ${short(base)} plus ${tests.length} test ${tests.length === 1 ? 'file' : 'files'}, in ${dir}`);
-  makeWithoutFix(root, base, tests, dir);
   try {
+    // Inside the try: if making the copy fails or is stopped, finally still removes what it made.
+    makeWithoutFix(root, base, tests, dir);
     const rows: Row[] = [];
     if (unitTests.length) {
       const tsFiles = tests.filter((t) => t.status !== 'deleted' && isTypeScript(t.file)).map((t) => t.file);
