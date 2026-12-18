@@ -36,6 +36,14 @@ it('counts the first number', () => {
   expect(total([1, 2])).toBe(3);
 });
 """
+# sum() is new with the fix: without it, this test fails whatever it checks.
+ALIAS_TEST = """import { expect, it } from 'vitest';
+import { sum } from '../sum.ts';
+
+it('sums 1 and 2', () => {
+  expect(sum([1, 2])).toBe(3);
+});
+"""
 TSCONFIG = {
     "compilerOptions": {
         "strict": True,
@@ -117,13 +125,8 @@ def test_a_fix_without_a_test_does_not(repo: Path) -> None:
 
 
 def test_a_test_that_uses_code_only_the_fix_adds_does_not_count(repo: Path) -> None:
-    # sum() is new: without the fix this test fails whatever it checks.
     _write(repo, "src/sum.ts", FIXED + "export const sum = total;\n")
-    _write(
-        repo,
-        "src/__tests__/alias.test.ts",
-        "import { expect, it } from 'vitest';\nimport { sum } from '../sum.ts';\n\nit('sums 1 and 2', () => {\n  expect(sum([1, 2])).toBe(3);\n});\n",
-    )
+    _write(repo, "src/__tests__/alias.test.ts", ALIAS_TEST)
     r = _prove(repo, "--base", "main")
     assert r.returncode == 1, r.stdout + r.stderr
     assert "`src/__tests__/alias.test.ts` cannot count: does not compile against the code before the fix (line 2:" in r.stdout
@@ -146,11 +149,7 @@ def test_a_test_helper_that_uses_code_only_the_fix_adds_rules_out_the_tests_that
 def test_one_proving_test_is_enough_beside_one_that_cannot_count(repo: Path) -> None:
     _write(repo, "src/sum.ts", FIXED + "export const sum = total;\n")
     _write(repo, "src/__tests__/sum.test.ts", OLD_TEST + PROVING)
-    _write(
-        repo,
-        "src/__tests__/alias.test.ts",
-        "import { expect, it } from 'vitest';\nimport { sum } from '../sum.ts';\n\nit('sums 1 and 2', () => {\n  expect(sum([1, 2])).toBe(3);\n});\n",
-    )
+    _write(repo, "src/__tests__/alias.test.ts", ALIAS_TEST)
     r = _prove(repo, "--base", "main")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "| `src/__tests__/alias.test.ts` › sums 1 and 2 (not counted) |" in r.stdout
@@ -171,6 +170,42 @@ def test_commits_on_a_branch_and_uncommitted_edits_are_both_the_change(repo: Pat
     r = _prove(repo)  # the base defaults to where the branch left main
     assert r.returncode == 0, r.stdout + r.stderr
     assert "counts the first number" in r.stdout
+
+
+# Stands in for TERRA's runner, which type-checks (npm run build) before it runs any browser test.
+RUNNER = """#!/usr/bin/env bash
+cd "$(dirname "$0")/../.." || exit 2
+node_modules/.bin/tsc --noEmit -p . || { echo "[e2e] ERROR: the type check failed"; exit 2; }
+mkdir -p tests/e2e/artifacts && cd tests/e2e || exit 2
+"$PYTHON" -m pytest -q -p no:cacheprovider --junitxml=artifacts/junit.xml "$@"
+"""
+BROWSER_TEST = """import subprocess
+from pathlib import Path
+
+
+def test_total_counts_the_first_number() -> None:
+    script = "import { total } from './src/sum.ts'; console.log(total([1, 2]));"
+    root = Path(__file__).resolve().parents[2]
+    run = subprocess.run(["node", "--input-type=module", "-e", script], cwd=root, capture_output=True, text=True, check=True)
+    assert run.stdout.strip() == "3"
+"""
+
+
+def test_a_browser_test_proves_the_fix_when_a_unit_test_cannot_compile_without_it(repo: Path) -> None:
+    _write(repo, "tests/e2e/run.sh", RUNNER)
+    (repo / "tests/e2e/run.sh").chmod(0o755)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "a runner that type-checks first")
+    _write(repo, "src/sum.ts", FIXED + "export const sum = total;\n")
+    _write(repo, "src/__tests__/alias.test.ts", ALIAS_TEST)
+    _write(repo, "tests/e2e/test_sum.py", BROWSER_TEST)
+    r = _prove(repo, "--base", "main", env={"PYTHON": sys.executable})
+    # The code before the fix still builds: the unit test that needs the fix is not in its type check.
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "**Yes.** 1 test passes with the fix and fails without it" in r.stdout
+    assert "`tests/e2e/test_sum.py` › test_total_counts_the_first_number" in r.stdout
+    assert "assert '2' == '3'" in r.stdout
+    assert "| `src/__tests__/alias.test.ts` › sums 1 and 2 (not counted) |" in r.stdout
 
 
 def test_a_base_that_is_not_a_commit_exits_2(repo: Path) -> None:

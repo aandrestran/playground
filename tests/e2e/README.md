@@ -26,7 +26,7 @@ The runner needs `python3`, Node/npm, `setsid` and `flock` (Linux), and a Chromi
   matching build with `tests/e2e/python.sh -m playwright install --only-shell chromium`.
 
 Chromium is launched with `--use-angle=swiftshader --enable-unsafe-swiftshader --ignore-gpu-blocklist`
-for WebGL2. The runner stops if the build fails. Each run (`npm run e2e`, `npm run drive`)
+for WebGL2. The runner stops if `npm run build` fails. Each run (`npm run e2e`, `npm run drive`)
 builds into and serves its own folder under `tests/e2e/artifacts/runs/`, deleted when it ends, so
 runs in one checkout never change each other's files; builds take turns. The newest build is
 kept in `tests/e2e/artifacts/dist/` for `E2E_SKIP_BUILD=1`.
@@ -105,7 +105,6 @@ and the platform libraries for WebKit.
 | `TERRA_PROVIDERS` | for the server: `record` saves every provider answer the `/api/` routes get into `tests/fixtures/providers/`; `replay` answers every request from there; `live` (default) |
 | `E2E_BASE_URL` | test an already running server (no build/preview) |
 | `E2E_SKIP_BUILD=1` | reuse the newest build, kept in `artifacts/dist/` |
-| `E2E_TYPECHECK=0` | build with `vite build` alone, without the type check. `npm run prove-fix` sets it for the code before a fix, which need not type-check against the fix's tests |
 | `E2E_PORT` | fixed preview port (default: random free port) |
 | `E2E_TIER` | run one tier (pytest `-m`) |
 | `E2E_CHROMIUM_PATH` | Chromium executable to launch instead of Playwright's own build |

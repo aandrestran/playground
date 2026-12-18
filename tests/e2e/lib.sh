@@ -3,8 +3,7 @@
 #   e2e_python   set PYTHON to an interpreter with every package in requirements.txt at its pinned version
 #   e2e_serve    build the app into a folder of this run's own and serve it; export E2E_BASE_URL
 #
-# Env: E2E_BASE_URL (use a running server), E2E_SKIP_BUILD=1 (reuse the last build), E2E_PORT,
-# E2E_TYPECHECK=0 (build without tsc; npm run prove-fix builds the code before a fix this way).
+# Env: E2E_BASE_URL (use a running server), E2E_SKIP_BUILD=1 (reuse the last build), E2E_PORT.
 # Setup failures exit 2, after a line that starts with "[e2e] ERROR".
 
 E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -110,13 +109,10 @@ e2e_serve() {
     echo "[e2e] reusing the last build, $ART/dist"
     cp -al "$ART/dist" "$out"
   else
-    local build=(npm run build --)
-    # The code before a fix need not type-check against tests written for the fix.
-    [[ "${E2E_TYPECHECK:-1}" == "0" ]] && build=(npx vite build)
-    echo "[e2e] ${build[*]} -> $out"
-    if ! "${build[@]}" --outDir "$out" --emptyOutDir > "$RUN_DIR/build.log" 2>&1; then
+    echo "[e2e] npm run build -> $out"
+    if ! npm run build -- --outDir "$out" --emptyOutDir > "$RUN_DIR/build.log" 2>&1; then
       tail -25 "$RUN_DIR/build.log"
-      echo "[e2e] ERROR: fresh ${build[*]} failed"
+      echo "[e2e] ERROR: fresh npm run build failed"
       exit 2
     fi
     rm -rf "$ART/dist" && cp -al "$out" "$ART/dist"

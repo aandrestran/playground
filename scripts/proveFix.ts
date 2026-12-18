@@ -469,6 +469,7 @@ function typeErrorsIn(dir: string, files: readonly string[]): Map<string, string
   writeFileSync(config, JSON.stringify({ extends: './tsconfig.json', include: [...files, 'src/**/*.d.ts'] }));
   const tsc = path.join(dir, 'node_modules', '.bin', 'tsc');
   const r = run(tsc, ['--noEmit', '--pretty', 'false', '-p', config], { cwd: dir });
+  rmSync(config, { force: true });
   const errors = readTypeErrors(r.stdout);
   if (r.status !== 0 && errors.size === 0) say(`could not type-check without the fix: ${firstLine(r.stdout || r.stderr)}`);
   return errors;
@@ -492,10 +493,22 @@ function changedBrowserTests(root: string, base: string, changed: readonly Chang
   return ids;
 }
 
-function runBrowserTests(dir: string, ids: readonly string[], typecheck: boolean, log: string): Results {
+/**
+ * Puts the change's test files outside tests/ (the ones the type check and the build see) back as
+ * base had them, so the copy builds as base did: a unit test written for the fix may not compile
+ * against the code before it, and the browser tests do not need it.
+ */
+function putBackCompiledTests(dir: string, tests: readonly Change[]): void {
+  const compiled = tests.filter((t) => !t.file.startsWith('tests/'));
+  for (const t of compiled) if (t.status === 'added') rmSync(path.join(dir, t.file), { force: true });
+  const inBase = compiled.filter((t) => t.status !== 'added').map((t) => t.file);
+  if (inBase.length) git(dir, ['checkout', 'HEAD', '--', ...inBase]);
+}
+
+function runBrowserTests(dir: string, ids: readonly string[], log: string): Results {
   const junit = path.join(dir, 'tests/e2e/artifacts/junit.xml');
   rmSync(junit, { force: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, E2E_OFFLINE: '1', E2E_TYPECHECK: typecheck ? '1' : '0' };
+  const env: NodeJS.ProcessEnv = { ...process.env, E2E_OFFLINE: '1' };
   delete env.E2E_BASE_URL;
   delete env.E2E_SKIP_BUILD;
   const r = run(path.join(dir, 'tests/e2e/run.sh'), ids, { cwd: dir, env });
@@ -536,9 +549,10 @@ function prove(root: string, base: string, changes: readonly Change[], keep: boo
     const ids = changedBrowserTests(root, base, browserFiles, scratch);
     if (ids.length) {
       say(`running ${ids.length} browser ${ids.length === 1 ? 'test' : 'tests'} with the fix: ${ids.join(' ')}`);
-      const withFix = runBrowserTests(root, ids, true, path.join(scratch, 'browser-with-fix.log'));
-      say('running them without the fix (built without the type check, which tests made for the fix may not pass)');
-      const withoutFix = runBrowserTests(dir, ids, false, path.join(scratch, 'browser-without-fix.log'));
+      const withFix = runBrowserTests(root, ids, path.join(scratch, 'browser-with-fix.log'));
+      putBackCompiledTests(dir, tests);
+      say('running them without the fix (with the change\'s other test files as they were, so it builds as it did)');
+      const withoutFix = runBrowserTests(dir, ids, path.join(scratch, 'browser-without-fix.log'));
       rows.push(...compare('browser', withFix, withoutFix, new Map()));
     }
     return judge({ base, code, tests, rows });
