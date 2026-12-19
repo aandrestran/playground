@@ -89,8 +89,8 @@ export interface PlaceDetails {
 export interface DailyWeatherDay {
   /** YYYY-MM-DD (location-local date). */
   date: string;
+  /** WMO weather interpretation code. */
   weatherCode: number;
-  condition: string;
   tempMaxC: number;
   tempMinC: number;
   uvIndexMax: number | null;
@@ -190,7 +190,8 @@ export type NaturalEventCategory = 'volcanoes' | 'severeStorms' | 'wildfires' | 
 export interface LiveEarthquake {
   id: string;
   mag: number;
-  depthKm: number;
+  /** Null when USGS sent no depth. */
+  depthKm: number | null;
   lat: number;
   lon: number;
   place: string;
@@ -205,7 +206,8 @@ export interface LiveNaturalEvent {
   title: string;
   lat: number;
   lon: number;
-  dateIso: string;
+  /** The newest observation's time; null when EONET sent no usable date. */
+  dateIso: string | null;
   sourceUrl: string;
 }
 
@@ -213,48 +215,52 @@ export type PlanetaryEventSelection =
   | { kind: 'earthquake'; event: LiveEarthquake }
   | { kind: 'natural'; event: LiveNaturalEvent };
 
+/**
+ * Weather at a point, from Open-Meteo. Every value the provider did not send is null, so the
+ * card can say it is unknown instead of showing a default.
+ */
 export interface SurfaceWeather {
   lat: number;
   lon: number;
   temperatureC: number;
-  apparentTempC: number;
-  humidityPct: number;
-  weatherCode: number;
-  conditionLabel: string;
-  cloudCoverPct: number;
-  pressureHpa: number;
+  apparentTempC: number | null;
+  humidityPct: number | null;
+  /** WMO weather interpretation code. */
+  weatherCode: number | null;
+  cloudCoverPct: number | null;
+  pressureHpa: number | null;
   windSpeedKmh: number;
-  windDirectionDeg: number;
-  windCompass: string;
-  observedTimeUtc: string;
-  // Backward-compatible optional extensions (timezone=auto + 3-day daily outlook)
+  windDirectionDeg: number | null;
+  observedTimeUtc: string | null;
   /** IANA timezone resolved by Open-Meteo, e.g. 'Asia/Tokyo'. */
-  timezone?: string | null;
-  timezoneAbbreviation?: string | null;
-  utcOffsetSeconds?: number | null;
-  isDay?: boolean | null;
+  timezone: string | null;
+  timezoneAbbreviation: string | null;
+  utcOffsetSeconds: number | null;
+  isDay: boolean | null;
   /** Original local date and extremes for today, even if the outlook skips a day. */
-  forecastDateLocal?: string | null;
-  dailyHighC?: number | null;
-  dailyLowC?: number | null;
+  forecastDateLocal: string | null;
+  dailyHighC: number | null;
+  dailyLowC: number | null;
   /** Location-local wall-clock ISO without offset, e.g. '2026-12-14T06:41'. */
-  sunriseLocal?: string | null;
-  sunsetLocal?: string | null;
-  dailyForecast?: DailyWeatherDay[];
+  sunriseLocal: string | null;
+  sunsetLocal: string | null;
+  dailyForecast: DailyWeatherDay[];
 }
 
 /** `GET /api/place-search?q=` 200 body. */
 export interface PlaceSearchResponse {
   query: string;
   results: GeoLocation[];
-  fetchedAtIso: string;
+  /** When the route put this answer together. Null when a response came without one. */
+  fetchedAtIso: string | null;
   partial?: boolean;
 }
 
 /** `GET /api/place-details?...` 200 body. `details: null` = nothing notable nearby. */
 export interface PlaceDetailsResponse {
   details: PlaceDetails | null;
-  fetchedAtIso: string;
+  /** When the route put this answer together. Null when a response came without one. */
+  fetchedAtIso: string | null;
   partial?: boolean;
 }
 
@@ -306,7 +312,19 @@ export type CameraPresetId =
   | 'himalayas'
   | 'earth-moon';
 
+/** A feed backed by bundled data: when a sync fails, the bundled copy is shown ('cached'). */
 export type LiveFeedStatus = 'syncing' | 'live' | 'cached';
+
+/**
+ * A live event feed (USGS earthquakes, NASA EONET events). There is no bundled copy: after a failed
+ * sync the feed keeps the copy from its last successful sync ('cached'), or has nothing ('unavailable').
+ * Only a feed that has loaded has items, so nothing can count a feed that never answered.
+ */
+export type EventFeed<T> =
+  | { readonly status: 'syncing' | 'unavailable' }
+  | { readonly status: 'live' | 'cached'; readonly items: readonly T[] };
+
+export type EventFeedStatus = EventFeed<unknown>['status'];
 
 export interface TelemetrySnapshot {
   simulationDateMs: number;
@@ -327,9 +345,8 @@ export interface TelemetrySnapshot {
   followingSatelliteId: number | null;
   inspection: SurfaceInspection | null;
   selectedEvent: PlanetaryEventSelection | null;
-  earthquakes: LiveEarthquake[];
-  naturalEvents: LiveNaturalEvent[];
-  eventsSyncStatus: LiveFeedStatus;
+  earthquakes: EventFeed<LiveEarthquake>;
+  naturalEvents: EventFeed<LiveNaturalEvent>;
   measurement: MeasurementTelemetry | null;
   isMeasuring: boolean;
   tleSyncStatus: LiveFeedStatus;

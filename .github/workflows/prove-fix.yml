@@ -1,0 +1,56 @@
+name: Prove fix
+
+# A fix comes with a test that fails without it. For a pull request that is a fix (its title starts
+# with fix: or fix(scope):, or its description closes an issue labelled bug), npm run prove-fix runs
+# the tests the change adds or edits on the code before the change and on the change, and fails unless
+# one passes with the fix and fails without it. Other pull requests pass at once. Editing the title or
+# the description runs it again, which is why it is not part of checks.yml.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: prove-fix-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  prove-fix:
+    name: prove fix
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          # The pull request merged into its base, and that merge's first parent, the base: the
+          # change is the difference between them.
+          fetch-depth: 2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: package.json
+          cache: npm
+      - name: Is this pull request a fix?
+        id: kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/proveFix.ts --base HEAD^1 --decide "$GITHUB_EVENT_PATH" --summary "$GITHUB_STEP_SUMMARY"
+      - if: steps.kind.outputs.fix == 'true'
+        run: npm ci --no-audit --no-fund
+      - if: steps.kind.outputs.browser == 'true'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tests/e2e/requirements.txt
+      - if: steps.kind.outputs.browser == 'true'
+        name: Install browser test dependencies
+        run: |
+          python -m pip install -r tests/e2e/requirements.txt
+          python -m playwright install --with-deps --only-shell chromium
+      - if: steps.kind.outputs.fix == 'true'
+        name: Does a test fail without the fix?
+        run: npm run prove-fix -- --base HEAD^1 --summary "$GITHUB_STEP_SUMMARY"

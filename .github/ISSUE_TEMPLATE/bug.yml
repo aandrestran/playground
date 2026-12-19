@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in TERRA looks or works wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Leave TERRA showing the problem, then open **Tools** in the top bar and choose **Copy view link**.
+        The link holds the view, what is selected, the layers and the time, so whoever looks into this starts where you were.
+  - type: input
+    id: link
+    attributes:
+      label: View link
+      description: From Tools → Copy view link, copied while the problem was on screen.
+      placeholder: "https://…/#lat=48.85660&lon=2.35220&alt=1800&sel=place:paris"
+    validations:
+      required: true
+  # npm run drive -- --device takes each option as it is: tests/e2e/test_drive.py checks they match.
+  - type: dropdown
+    id: device
+    attributes:
+      label: Device
+      options:
+        - Computer
+        - Phone
+        - Tablet
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device model
+      placeholder: Chrome on a Windows laptop, or Safari on an iPhone 15
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did after opening the link
+      description: Leave this empty if opening the link is enough to see the problem.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead

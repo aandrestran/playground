@@ -149,7 +149,7 @@ def test_visual_idle_screenshots(make_page, name):
     w, h = H.VIEWPORTS[name]
     page = make_page(w, h, mobile=w < 768)
     shot_path = H.shot(page, f"t4_visual_idle_{name}")
-    assert H.canvas_nonblank(page, png_path=shot_path) is not False, f"[{name}] globe canvas blank"
+    assert H.canvas_nonblank(page, png_path=shot_path), f"[{name}] globe canvas blank or missing"
     assert not page.page_errors, f"[{name}] page errors: {page.page_errors[:3]}"
 
 

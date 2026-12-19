@@ -29,17 +29,26 @@ npm ci
 npm run dev
 ```
 
+The Node.js version is set by `engines` in `package.json`. Vercel and CI both read it.
+
+`npm run dev` and `npm run preview` also serve the functions in `api/` at `/api/<name>`, as Vercel does.
+
 ## Testing & Production Build
 
 ```bash
-npm run test
+npm run check     # type check + unit and static tests, in seconds
+npm run e2e       # production build + offline browser tests (minutes)
+npm run drive -- --recipe satellites   # drive one feature; save screenshots, state and broken rules
+npm run prove-fix # does a test this change adds or edits fail without the fix?
 npm run build
 npm run preview
 ```
 
-Use Node.js 24 for development. The [browser test guide](./tests/e2e/README.md) covers the Playwright suite and the services it exercises.
+The [browser test guide](./tests/e2e/README.md) covers the Playwright suite, `npm run drive` and the services they exercise. `features.json` maps each feature to its code, its tests and a `drive` recipe that reaches it.
 
-GitHub Actions runs the unit tests, type check, production build, and offline Chromium tests on pull requests and pushes to `main`. To include real provider responses, choose **TERRA checks → Run workflow** and enable the live tests. Failed runs retain test reports and failure screenshots for seven days.
+GitHub Actions runs `npm run check`, the production build, and the offline Chromium tests on pull requests and pushes to `main`. To include real provider responses, choose **TERRA checks → Run workflow** and enable the live tests. Failed runs retain test reports and failure screenshots for seven days.
+
+A pull request that is a fix (its title starts with `fix:` or `fix(scope):`, or it closes an issue labelled `bug`) must also pass **Prove fix**: `npm run prove-fix` runs the change's tests with the fix and on the code before it (unit test files whole), and fails unless one of them passes with the fix and fails without it. `npm run prove-fix -- --help` says what counts.
 
 On a touch screen, drag to rotate and pinch to zoom. The Orbital and Earth–Moon presets fit the screen on rotation until you take control. Tap TERRA to reset the view.
 

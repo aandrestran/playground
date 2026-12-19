@@ -1,8 +1,11 @@
 /**
- * Pure Open-Meteo forecast helpers shared by `api/weather.ts` (server) and
- * `src/services/weatherService.ts` (browser direct fallback). No runtime imports.
+ * Open-Meteo forecast parsing shared by `api/weather.ts` (server) and `src/services/weatherService.ts`
+ * (browser). No runtime imports from `src/`.
+ *
+ * A value the provider did not send stays null, and nothing here reads the clock.
  */
-import type { DailyWeatherDay } from '../../src/types/terra';
+import type { DailyWeatherDay, SurfaceWeather } from '../../src/types/terra';
+import { normalizeUtcIso, optionalString, record, toFiniteNumber } from './json.js';
 
 /** `daily=` fields requested in the single Open-Meteo forecast call (3-day outlook). */
 export const DAILY_FIELDS =
@@ -11,10 +14,8 @@ export const DAILY_FIELDS =
 export const CURRENT_FIELDS =
   'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m,is_day';
 
-/**
- * Decodes WMO standard weather interpretation codes (Open-Meteo) into concise human-readable conditions.
- */
-export function describeWmoWeatherCode(code: number): string {
+/** The condition a WMO weather interpretation code names, or null for a code outside the WMO table. */
+export function describeWmoWeatherCode(code: number | null): string | null {
   switch (code) {
     case 0:
       return 'Clear Sky';
@@ -68,34 +69,20 @@ export function describeWmoWeatherCode(code: number): string {
     case 99:
       return 'Severe Thunderstorm';
     default:
-      return 'Fair Conditions';
+      return null;
   }
 }
 
-export function toFiniteNumber(val: unknown): number | null {
-  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
-  if (typeof val === 'string' && val.trim() !== '') {
-    const parsed = Number(val);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-  return null;
+/** Validates a location-local calendar date as `YYYY-MM-DD` (null otherwise). */
+function localDate(raw: unknown): string | null {
+  return typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
 }
 
-/**
- * Converts an Open-Meteo timestamp to a UTC ISO string. Zoned inputs are used as-is; zone-less local
- * wall-clock inputs (`timezone=auto`) are shifted by `utcOffsetSeconds` (0 for legacy `timezone=GMT`).
- */
-export function normalizeUtcIso(raw: unknown, utcOffsetSeconds = 0): string {
-  if (typeof raw === 'string' && raw.trim()) {
-    const trimmed = raw.trim().replace(' ', 'T');
-    const hasZone = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed);
-    const parsed = Date.parse(hasZone ? trimmed : `${trimmed}Z`);
-    if (Number.isFinite(parsed)) {
-      const offsetMs = hasZone || !Number.isFinite(utcOffsetSeconds) ? 0 : utcOffsetSeconds * 1000;
-      return new Date(parsed - offsetMs).toISOString();
-    }
-  }
-  return new Date().toISOString();
+
+/** Open-Meteo sends `is_day` as 1 or 0. */
+function dayFlag(raw: unknown): boolean | null {
+  const flag = toFiniteNumber(raw);
+  return flag === 1 ? true : flag === 0 ? false : null;
 }
 
 /** Validates a location-local wall-clock string as `YYYY-MM-DDTHH:mm` (null otherwise). */
@@ -111,9 +98,8 @@ function firstOf(val: unknown): unknown {
 
 /** Open-Meteo starts at the location's calendar day. Keep that date even if its data is incomplete. */
 export function parseDailyOutlook(daily: unknown) {
-  const raw = daily && typeof daily === 'object' ? daily as Record<string, unknown> : {};
-  const date = firstOf(raw.time);
-  const forecastDateLocal = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null;
+  const raw = record(daily) ?? {};
+  const forecastDateLocal = localDate(firstOf(raw.time));
   const dailyForecast = parseDailyForecast(raw);
   const today = dailyForecast.find((day) => day.date === forecastDateLocal);
   return {
@@ -134,20 +120,101 @@ export function parseDailyForecast(daily: unknown, maxDays = 3): DailyWeatherDay
   const at = (key: string, i: number): unknown => (Array.isArray(d[key]) ? (d[key] as unknown[])[i] : undefined);
   const out: DailyWeatherDay[] = [];
   for (let i = 0; i < times.length && out.length < maxDays; i += 1) {
-    const date = typeof times[i] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(times[i] as string) ? (times[i] as string) : null;
-    const weatherCode = toFiniteNumber(at('weather_code', i));
-    const tempMaxC = toFiniteNumber(at('temperature_2m_max', i));
-    const tempMinC = toFiniteNumber(at('temperature_2m_min', i));
-    if (!date || weatherCode === null || tempMaxC === null || tempMinC === null) continue;
-    out.push({
-      date,
-      weatherCode,
-      condition: describeWmoWeatherCode(weatherCode),
-      tempMaxC,
-      tempMinC,
-      uvIndexMax: toFiniteNumber(at('uv_index_max', i)),
-      precipProbMax: toFiniteNumber(at('precipitation_probability_max', i)),
+    const day = forecastDay({
+      date: times[i],
+      weatherCode: at('weather_code', i),
+      tempMaxC: at('temperature_2m_max', i),
+      tempMinC: at('temperature_2m_min', i),
+      uvIndexMax: at('uv_index_max', i),
+      precipProbMax: at('precipitation_probability_max', i),
     });
+    if (day) out.push(day);
   }
   return out;
+}
+
+/** One outlook day, or null when its date, weather code or temperatures are missing. */
+function forecastDay(raw: Record<string, unknown>): DailyWeatherDay | null {
+  const date = localDate(raw.date);
+  const weatherCode = toFiniteNumber(raw.weatherCode);
+  const tempMaxC = toFiniteNumber(raw.tempMaxC);
+  const tempMinC = toFiniteNumber(raw.tempMinC);
+  if (!date || weatherCode === null || tempMaxC === null || tempMinC === null) return null;
+  return {
+    date,
+    weatherCode,
+    tempMaxC,
+    tempMinC,
+    uvIndexMax: toFiniteNumber(raw.uvIndexMax),
+    precipProbMax: toFiniteNumber(raw.precipProbMax),
+  };
+}
+
+/**
+ * Reads an Open-Meteo forecast response for the cell at `lat`, `lon`. Null when the current
+ * temperature or wind speed is missing.
+ */
+export function parseOpenMeteoForecast(data: unknown, lat: number, lon: number): SurfaceWeather | null {
+  const root = record(data);
+  const current = record(root?.current);
+  if (!root || !current) return null;
+  const temperatureC = toFiniteNumber(current.temperature_2m);
+  const windSpeedKmh = toFiniteNumber(current.wind_speed_10m);
+  if (temperatureC === null || windSpeedKmh === null) return null;
+  const utcOffsetSeconds = toFiniteNumber(root.utc_offset_seconds);
+  return {
+    lat,
+    lon,
+    temperatureC,
+    apparentTempC: toFiniteNumber(current.apparent_temperature),
+    humidityPct: toFiniteNumber(current.relative_humidity_2m),
+    weatherCode: toFiniteNumber(current.weather_code),
+    cloudCoverPct: toFiniteNumber(current.cloud_cover),
+    pressureHpa: toFiniteNumber(current.surface_pressure),
+    windSpeedKmh,
+    windDirectionDeg: toFiniteNumber(current.wind_direction_10m),
+    observedTimeUtc: normalizeUtcIso(current.time, utcOffsetSeconds),
+    timezone: optionalString(root.timezone),
+    timezoneAbbreviation: optionalString(root.timezone_abbreviation),
+    utcOffsetSeconds,
+    isDay: dayFlag(current.is_day),
+    ...parseDailyOutlook(root.daily),
+  };
+}
+
+/** Reads `/api/weather`'s JSON, which is `parseOpenMeteoForecast`'s result for the same cell. */
+export function readWeatherResponse(data: unknown, lat: number, lon: number): SurfaceWeather | null {
+  const raw = record(data);
+  if (!raw) return null;
+  const temperatureC = toFiniteNumber(raw.temperatureC);
+  const windSpeedKmh = toFiniteNumber(raw.windSpeedKmh);
+  if (temperatureC === null || windSpeedKmh === null) return null;
+  const days = Array.isArray(raw.dailyForecast) ? raw.dailyForecast : [];
+  return {
+    lat,
+    lon,
+    temperatureC,
+    apparentTempC: toFiniteNumber(raw.apparentTempC),
+    humidityPct: toFiniteNumber(raw.humidityPct),
+    weatherCode: toFiniteNumber(raw.weatherCode),
+    cloudCoverPct: toFiniteNumber(raw.cloudCoverPct),
+    pressureHpa: toFiniteNumber(raw.pressureHpa),
+    windSpeedKmh,
+    windDirectionDeg: toFiniteNumber(raw.windDirectionDeg),
+    observedTimeUtc: normalizeUtcIso(raw.observedTimeUtc, null),
+    timezone: optionalString(raw.timezone),
+    timezoneAbbreviation: optionalString(raw.timezoneAbbreviation),
+    utcOffsetSeconds: toFiniteNumber(raw.utcOffsetSeconds),
+    isDay: typeof raw.isDay === 'boolean' ? raw.isDay : null,
+    forecastDateLocal: localDate(raw.forecastDateLocal),
+    dailyHighC: toFiniteNumber(raw.dailyHighC),
+    dailyLowC: toFiniteNumber(raw.dailyLowC),
+    sunriseLocal: localWallClock(raw.sunriseLocal),
+    sunsetLocal: localWallClock(raw.sunsetLocal),
+    dailyForecast: days
+      .map((day) => record(day))
+      .map((day) => (day ? forecastDay(day) : null))
+      .filter((day): day is DailyWeatherDay => day !== null)
+      .slice(0, 3),
+  };
 }

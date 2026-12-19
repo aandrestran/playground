@@ -57,7 +57,7 @@ def sample(browser, width, height, touch):
     )
     try:
         page = context.new_page()
-        page.route("**/*", H.bundled_only)
+        page.route("**/*", H.offline_route())
         page.add_init_script(INSTRUMENT_WEBGL)
         page.goto(H.BASE_URL, wait_until="domcontentloaded")
         page.wait_for_function("() => window.terraBenchmarkFrames.length >= 36", timeout=H.APP_READY_TIMEOUT_MS)
@@ -95,10 +95,13 @@ def main():
     if args.runs < 1:
         parser.error("--runs must be positive")
     with sync_playwright() as pw:
-        browser = getattr(pw, args.browser).launch(
-            args=H.LAUNCH_ARGS if args.browser == "chromium" else [],
-            executable_path=args.executable_path,
-        )
+        if args.browser == "chromium" and not args.executable_path:
+            browser = H.launch_chromium(pw.chromium)
+        else:
+            browser = getattr(pw, args.browser).launch(
+                args=H.LAUNCH_ARGS if args.browser == "chromium" else [],
+                executable_path=args.executable_path,
+            )
         for width, height, touch in [(390, 844, True), (1280, 800, False)]:
             samples = [sample(browser, width, height, touch) for _ in range(args.runs)]
             medians = {key: statistics.median(row[key] for row in samples) for key in samples[0]}

@@ -1,0 +1,95 @@
+{
+  "about": "The actions window.__terra.act() and `npm run drive -- --act` accept. Each is a public EarthEngine method; the type check fails until a new public method is listed here or in NotAction (src/debug/terraDebug.ts). Arguments are JSON values; k=v words become one object.",
+  "actions": {
+    "updateLayers": {
+      "args": "layer=true|false ...",
+      "example": "updateLayers satellites=false",
+      "does": "Switch layers on or off, as the Layers drawer does. The layers are those in state().layers; displacementScale takes a number."
+    },
+    "selectSatellite": {
+      "args": "noradId [follow]",
+      "example": "selectSatellite 25544 true",
+      "does": "Pick a satellite from the list, and follow it when follow is true. 25544 is the ISS, 20580 Hubble."
+    },
+    "toggleFollowSatellite": {
+      "args": "noradId",
+      "example": "toggleFollowSatellite 25544",
+      "does": "Flip the Follow switch on the satellite card."
+    },
+    "inspectSurfacePoint": {
+      "args": "lat lon",
+      "example": "inspectSurfacePoint 48.8566 2.3522",
+      "does": "Click the globe at a point."
+    },
+    "focusLocation": {
+      "args": "placeId",
+      "example": "focusLocation paris",
+      "does": "Pick a place from search or saved places. Ids are in src/data/locations.ts; coord-<lat>_<lon> also works."
+    },
+    "selectPlanetaryEvent": {
+      "args": "eventId",
+      "example": "selectPlanetaryEvent us7000abcd",
+      "does": "Pick an earthquake, volcano or wildfire from the live feeds. Offline runs have no feeds."
+    },
+    "startMeasurement": {
+      "args": "[lat=.. lon=..]",
+      "example": "startMeasurement lat=48.8566 lon=2.3522",
+      "does": "Press Measure, or Measure from here on a place card."
+    },
+    "dropMeasurementPoint": {
+      "args": "lat=.. lon=..",
+      "example": "dropMeasurementPoint lat=-33.8688 lon=151.2093",
+      "does": "Shift+click the globe."
+    },
+    "clearMeasurement": {
+      "args": "",
+      "example": "clearMeasurement",
+      "does": "Cancel the measurement."
+    },
+    "clearSelection": {
+      "args": "",
+      "example": "clearSelection",
+      "does": "Press Esc or close the card."
+    },
+    "zoomCloserToInspection": {
+      "args": "",
+      "example": "zoomCloserToInspection",
+      "does": "Press Zoom closer on a place card."
+    },
+    "applyCameraPreset": {
+      "args": "orbital|terminator|iss|aurora|himalayas|earth-moon",
+      "example": "applyCameraPreset iss",
+      "does": "Pick a view from the Views menu."
+    },
+    "restoreViewState": {
+      "args": "lat=.. lon=.. [altKm=..]",
+      "example": "restoreViewState lat=0 lon=-140 altKm=6000",
+      "does": "Fly the camera to a view, as the camera part of a share link does."
+    },
+    "openSharedLink": {
+      "args": "LINK (a share link, or its part from #)",
+      "example": "openSharedLink #lat=48.85660&lon=2.35220&alt=1200&sel=place:paris&t=2026-03-20T12:00:00Z&paused=1",
+      "does": "Open a share link as pasting it does: layers, time, camera, then the selection. state().link names the parts it could not show. The format is in src/engine/shareLink.ts."
+    },
+    "setLiveUtc": {
+      "args": "",
+      "example": "setLiveUtc",
+      "does": "Press Live on the clock."
+    },
+    "setPlaying": {
+      "args": "true|false",
+      "example": "setPlaying false",
+      "does": "Play or pause the clock."
+    },
+    "setTimeScale": {
+      "args": "scale",
+      "example": "setTimeScale 1000",
+      "does": "Pick a clock speed."
+    },
+    "setSimulationDate": {
+      "args": "ISO time or epoch ms",
+      "example": "setSimulationDate 2026-03-20T12:00:00Z",
+      "does": "Scrub the clock to a time."
+    }
+  }
+}

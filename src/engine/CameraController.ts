@@ -14,6 +14,9 @@ interface FlyTransition {
 
 type Overview = (aspect: number) => { direction: THREE.Vector3; distance: number; target?: THREE.Vector3 };
 
+/** Flying to a view, closing in on a satellite, riding along with it, or holding still. */
+export type CameraMotion = 'flying' | 'approaching' | 'following' | 'still';
+
 const PLACE_FRAME_GLIDE_SEC = 0.25;
 
 /**
@@ -45,6 +48,11 @@ export class PlaceFraming {
     this.elapsed = 0;
     this.duration = instant ? 0 : PLACE_FRAME_GLIDE_SEC;
     if (instant) this.update(0);
+  }
+
+  /** The view is still gliding toward its frame. */
+  get moving(): boolean {
+    return !this.shift.equals(this.to);
   }
 
   /** Advance a glide by real elapsed seconds, so it ends on time even at low frame rates. */
@@ -334,6 +342,17 @@ export class CameraController {
     this.camera.quaternion.copy(this.tmpQuat);
   }
 
+  public get motion(): CameraMotion {
+    if (this.transition) return 'flying';
+    if (!this.isFollowing) return 'still';
+    return this.isAcquiringFollow ? 'approaching' : 'following';
+  }
+
+  /** Following a satellite, or flying in to follow one. */
+  public get following(): boolean {
+    return this.isFollowing;
+  }
+
   public setFollowMode(active: boolean): void {
     const wasFollowing = this.isFollowing;
     this.isFollowing = active;
@@ -363,6 +382,11 @@ export class CameraController {
         this.flyToDirection(curDir, curDist, new THREE.Vector3(0, 0, 0), 0.9);
       }
     }
+  }
+
+  /** Glides back to the standard chase view of the satellite being followed. */
+  public reframeFollow(): void {
+    if (this.isFollowing) this.setFollowMode(true);
   }
 
   public flyToOverview(frame: Overview, initial = false): void {

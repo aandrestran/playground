@@ -1,5 +1,5 @@
 import { getCountryByCode } from '@/data/countries';
-import { formatCoordDD } from '@/engine/math/geo';
+import { degreesToCompass, formatCoordDD } from '@/engine/math/geo';
 import { sanitizeImageUrl, sanitizeWikipediaUrl } from '@/services/placeDetailsService';
 import type {
   GeoLocation,
@@ -384,16 +384,32 @@ export function convertTempC(tempC: number, unit: 'C' | 'F'): number {
   return unit === 'C' ? tempC : (tempC * 9) / 5 + 32;
 }
 
-export function formatTemp(tempC: number, unit: 'C' | 'F', decimals = 1): string {
+/** Stands in for a measurement the provider did not send. */
+export const MISSING_VALUE = '—';
+
+export function formatTemp(tempC: number | null, unit: 'C' | 'F', decimals = 1): string {
+  if (tempC === null) return MISSING_VALUE;
   const val = convertTempC(tempC, unit);
   const rounded = decimals === 0 ? String(Math.round(val)) : val.toFixed(decimals);
   return `${rounded}°${unit}`;
 }
 
-export function formatWind(speedKmh: number, compass: string, unit: 'C' | 'F'): string {
-  return unit === 'C'
-    ? `${Math.round(speedKmh)} km/h ${compass}`
-    : `${Math.round(speedKmh * 0.621371)} mph ${compass}`;
+export function formatWind(speedKmh: number, directionDeg: number | null, unit: 'C' | 'F'): string {
+  const speed = unit === 'C' ? `${Math.round(speedKmh)} km/h` : `${Math.round(speedKmh * 0.621371)} mph`;
+  return directionDeg === null ? speed : `${speed} ${degreesToCompass(directionDeg)}`;
+}
+
+export function formatPercent(pct: number | null): string {
+  return pct === null ? MISSING_VALUE : `${Math.round(pct)}%`;
+}
+
+/** A depth below the surface, or "—" when the feed left it out. */
+export function formatDepthKm(depthKm: number | null, digits: number): string {
+  return depthKm === null ? MISSING_VALUE : `${depthKm.toFixed(digits)} km`;
+}
+
+export function formatPressure(hpa: number | null): string {
+  return `${hpa === null ? MISSING_VALUE : Math.round(hpa)} hPa`;
 }
 
 /** Only call a forecast "Today" when it matches the original local forecast date. */

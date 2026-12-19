@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JourneyPosition } from '@/data/journeys';
-import { DEFAULT_LAYERS, EarthEngine } from '@/engine/EarthEngine';
-import { formatViewHash, parseViewHash } from '@/engine/viewState';
+import { EarthEngine } from '@/engine/EarthEngine';
+import { DEFAULT_LAYERS } from '@/engine/settings';
+import { NOT_LOADED } from '@/engine/eventFeeds';
+import { eventLayer } from '@/engine/selection';
+import { formatShareLink, parseShareLink, type ParsedLink } from '@/engine/shareLink';
+import type { CameraViewState } from '@/engine/viewState';
+import type { DebugApp } from '@/debug/terraDebug';
 import { fetchSurfaceWeather } from '@/services/weatherService';
 import type {
   CameraPresetId,
@@ -58,9 +63,8 @@ const INITIAL_TELEMETRY: TelemetrySnapshot = {
   followingSatelliteId: null,
   inspection: null,
   selectedEvent: null,
-  earthquakes: [],
-  naturalEvents: [],
-  eventsSyncStatus: 'syncing',
+  earthquakes: NOT_LOADED,
+  naturalEvents: NOT_LOADED,
   measurement: null,
   isMeasuring: false,
   tleSyncStatus: 'syncing',
@@ -121,6 +125,7 @@ interface LightboxState {
 export function App() {
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<EarthEngine | null>(null);
+  const debugAppRef = useRef<DebugApp | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const [progress, setProgress] = useState<LoadProgress>(INITIAL_PROGRESS);
@@ -178,6 +183,21 @@ export function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
+  /** Fly to a saved view: it ends the journey or preset it replaces. */
+  const showSavedView = useCallback((view: CameraViewState) => {
+    setJourney(null);
+    setActivePreset(null);
+    engineRef.current?.restoreViewState(view);
+  }, []);
+
+  /** Open a share link (engine/shareLink.ts), with the layer switches showing the link's layers. */
+  const openSharedLink = useCallback((link: ParsedLink) => {
+    setJourney(null);
+    setActivePreset(null);
+    setLayers({ ...link.state.layers });
+    engineRef.current?.openSharedLink(link);
+  }, []);
+
   // A globe click, event, satellite, or dismissed inspection ends the current journey.
   useEffect(() => {
     if (currentStop && selectedPlaceId !== currentStop) setJourney(null);
@@ -194,14 +214,16 @@ export function App() {
         setLayers((previous) => ({ ...previous, countryBorders: false }));
         showToast('Country borders unavailable');
       },
+      onLinkOpened: (problems) => {
+        if (problems.length === 0) return;
+        const more = problems.length > 1 ? ` (and ${problems.length - 1} more)` : '';
+        showToast(`Part of this link could not be shown: ${problems[0]}${more}`);
+      },
     });
     engineRef.current = engine;
 
-    const initialHashView = parseViewHash(window.location.hash);
-    if (initialHashView) {
-      setActivePreset(null);
-      engine.restoreViewState(initialHashView);
-    }
+    const initialLink = parseShareLink(window.location.hash);
+    if (initialLink) openSharedLink(initialLink);
 
     const onHashChange = () => {
       setJourney(null);
@@ -210,15 +232,21 @@ export function App() {
         engine.applyCameraPreset('orbital');
         return;
       }
-      const parsed = parseViewHash(window.location.hash);
-      if (parsed) {
-        setActivePreset(null);
-        engine.restoreViewState(parsed);
-      }
+      const link = parseShareLink(window.location.hash);
+      if (link) openSharedLink(link);
     };
     window.addEventListener('hashchange', onHashChange);
 
+    // ?debug installs window.__terra for `npm run drive` and the browser tests.
+    let removeDebugHook: (() => void) | null = null;
+    if (new URLSearchParams(window.location.search).has('debug')) {
+      void import('@/debug/terraDebug').then(({ installDebugHook }) => {
+        if (engineRef.current === engine) removeDebugHook = installDebugHook(engine, () => debugAppRef.current);
+      });
+    }
+
     return () => {
+      removeDebugHook?.();
       window.removeEventListener('hashchange', onHashChange);
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -226,7 +254,7 @@ export function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [showToast]);
+  }, [openSharedLink, showToast]);
 
   // Hydrate live Open-Meteo surface weather whenever an inspected coordinate changes (0.1° quantized)
   const weatherLat = telemetry.inspection
@@ -510,25 +538,36 @@ export function App() {
     engineRef.current?.selectSatellite(noradId, follow);
   }, [revealSelection]);
 
+  const handleToggleFollowSatellite = useCallback((noradId: number) => {
+    // Following a satellite that is not selected selects it, which turns its layer on (engine/selection.ts).
+    setLayers((prev) => (prev.satellites ? prev : { ...prev, satellites: true }));
+    engineRef.current?.toggleFollowSatellite(noradId);
+  }, []);
+
   const handleSelectEvent = useCallback((selection: PlanetaryEventSelection) => {
     revealSelection();
     setActivePreset(null);
-    setLayers((prev) => {
-      if (selection.kind === 'earthquake' && !prev.earthquakes) {
-        return { ...prev, earthquakes: true };
-      }
-      if (selection.kind === 'natural') {
-        if (selection.event.category === 'wildfires' && !prev.wildfires) {
-          return { ...prev, wildfires: true };
-        }
-        if (selection.event.category !== 'wildfires' && !prev.naturalEvents) {
-          return { ...prev, naturalEvents: true };
-        }
-      }
-      return prev;
-    });
+    const layer = eventLayer(selection);
+    setLayers((prev) => (prev[layer] ? prev : { ...prev, [layer]: true }));
     engineRef.current?.selectPlanetaryEvent(selection, true);
   }, [revealSelection]);
+
+  // The debug hook runs these actions the way the HUD does, and checks the drawer's layers against the globe's.
+  useLayoutEffect(() => {
+    debugAppRef.current = {
+      actions: {
+        updateLayers: handleUpdateLayers,
+        selectSatellite: handleSelectSatellite,
+        toggleFollowSatellite: handleToggleFollowSatellite,
+        selectPlanetaryEvent: handleSelectEvent,
+        applyCameraPreset: handleSelectPreset,
+        focusLocation: handleSelectLocation,
+        restoreViewState: showSavedView,
+        openSharedLink,
+      },
+      layers,
+    };
+  });
 
   const handleHome = useCallback(() => {
     setOverlay('none');
@@ -553,10 +592,9 @@ export function App() {
   }, []);
 
   const handleShareView = useCallback(() => {
-    const view = engineRef.current?.getCameraViewState();
-    if (!view) return;
-    const hash = formatViewHash(view);
-    window.history.replaceState(null, '', hash);
+    const state = engineRef.current?.getSharedState();
+    if (!state) return;
+    window.history.replaceState(null, '', formatShareLink(state));
     const fullUrl = window.location.href;
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       navigator.clipboard
@@ -686,7 +724,7 @@ export function App() {
             onRestartMeasurement={() => engineRef.current?.startMeasurement()}
             onClose={() => engineRef.current?.clearSelection()}
             onZoomCloser={() => engineRef.current?.zoomCloserToInspection()}
-            onToggleFollowSatellite={(id) => engineRef.current?.toggleFollowSatellite(id)}
+            onToggleFollowSatellite={handleToggleFollowSatellite}
             placeSelectionKey={placeDetailsState.key}
             bookmark={inspectedPlace ? {
               saved: isSaved,

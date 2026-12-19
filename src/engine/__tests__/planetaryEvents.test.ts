@@ -8,16 +8,13 @@ import {
 } from '@/engine/math/geo';
 import { MeasurementLayer } from '@/engine/MeasurementLayer';
 import { PlanetaryEventsLayer } from '@/engine/PlanetaryEventsLayer';
-import {
-  classifyMagnitudeTier,
-  parseEonetEvents,
-  parseUsgsGeoJson,
-} from '@/services/planetaryEventsService';
+import { parseEonetEvents, parseUsgsQuakes } from '../../../api/_lib/planetaryEventsCore';
+import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import { describeWmoWeatherCode } from '@/services/weatherService';
 
 describe('Planetary events & weather parsing', () => {
   it('parses and sorts USGS GeoJSON earthquakes while filtering invalid entries', () => {
-    const parsed = parseUsgsGeoJson({
+    const parsed = parseUsgsQuakes({
       features: [
         {
           id: 'eq-small',
@@ -120,7 +117,9 @@ describe('Planetary events & weather parsing', () => {
     expect(describeWmoWeatherCode(0)).toBe('Clear Sky');
     expect(describeWmoWeatherCode(63)).toBe('Moderate Rain');
     expect(describeWmoWeatherCode(95)).toBe('Thunderstorm');
-    expect(describeWmoWeatherCode(999)).toBe('Fair Conditions');
+    // A code outside the WMO table, or no code, names no condition.
+    expect(describeWmoWeatherCode(999)).toBeNull();
+    expect(describeWmoWeatherCode(null)).toBeNull();
   });
 });
 

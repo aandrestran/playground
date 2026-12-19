@@ -20,19 +20,31 @@ concurrency:
 
 jobs:
   verify:
+    name: verify (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The feature recipes render at desktop size on a software GPU, which is slow on these
+          # runners. Running them beside the rest of the browser tests keeps CI near 11 minutes.
+          - part: suite
+            tests: --ignore=test_features.py
+          - part: recipes
+            tests: test_features.py
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version-file: package.json
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Run unit tests
-        run: npm test
+      - name: Type-check and run unit and static tests
+        if: matrix.part == 'suite'
+        run: npm run check
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
@@ -42,15 +54,15 @@ jobs:
         run: |
           python -m pip install -r tests/e2e/requirements.txt
           python -m playwright install --with-deps --only-shell chromium
-      - name: Type-check, build and run browser regressions
+      - name: Build and run browser regressions
         env:
           E2E_OFFLINE: ${{ inputs.live && '0' || '1' }}
-        run: tests/e2e/run.sh -v
+        run: npm run e2e -- -v ${{ matrix.tests }}
       - name: Upload failure reports
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: browser-failures
+          name: browser-failures-${{ matrix.part }}
           retention-days: 7
           if-no-files-found: ignore
           path: |
@@ -58,3 +70,4 @@ jobs:
             tests/e2e/artifacts/junit.xml
             tests/e2e/artifacts/summary.json
             tests/e2e/artifacts/screenshots/FAIL_*.png
+            tests/e2e/artifacts/recipes/

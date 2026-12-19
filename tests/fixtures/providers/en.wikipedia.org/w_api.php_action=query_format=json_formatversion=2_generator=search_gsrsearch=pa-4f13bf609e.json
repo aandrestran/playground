@@ -1,0 +1,205 @@
+{
+  "url": "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrsearch=paris&gsrlimit=10&gsrnamespace=0&prop=coordinates|pageimages|description|pageprops&piprop=thumbnail&pithumbsize=330&pilimit=max&coprop=type|globe|dim|country&colimit=max&ppprop=disambiguation|wikibase_item",
+  "recordedAt": "2026-12-17T14:21:29.207Z",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "batchcomplete": true,
+    "continue": {
+      "gsroffset": 10,
+      "continue": "gsroffset||"
+    },
+    "query": {
+      "pages": [
+        {
+          "pageid": 22989,
+          "ns": 0,
+          "title": "Paris",
+          "index": 1,
+          "coordinates": [
+            {
+              "lat": 48.8567,
+              "lon": 2.3522,
+              "primary": true,
+              "type": "city",
+              "globe": "earth",
+              "dim": "10000",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4b/La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques%2C_Paris_ao%C3%BBt_2014_%282%29.jpg/330px-La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques%2C_Paris_ao%C3%BBt_2014_%282%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 330,
+            "height": 206
+          },
+          "description": "Capital and largest city of France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q90"
+          }
+        },
+        {
+          "pageid": 59134,
+          "ns": 0,
+          "title": "Paris Commune",
+          "index": 10,
+          "coordinates": [
+            {
+              "lat": 48.8567,
+              "lon": 2.3522,
+              "primary": true,
+              "type": "city",
+              "globe": "earth",
+              "dim": "10000",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Barricade18March1871_%28cropped%29.jpg/330px-Barricade18March1871_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 330,
+            "height": 219
+          },
+          "description": "1871 revolutionary city council in France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q133132"
+          }
+        },
+        {
+          "pageid": 61371,
+          "ns": 0,
+          "title": "Paris (disambiguation)",
+          "index": 2,
+          "description": "Topics referred to by the same term",
+          "descriptionsource": "local",
+          "pageprops": {
+            "disambiguation": "",
+            "wikibase_item": "Q104197"
+          }
+        },
+        {
+          "pageid": 84692,
+          "ns": 0,
+          "title": "University of Paris",
+          "index": 8,
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/ca/Coat_of_arms_of_the_University_of_Paris.svg/330px-Coat_of_arms_of_the_University_of_Paris.svg.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 330,
+            "height": 363
+          },
+          "description": "Historic university in France (1150–1970)",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q209842"
+          }
+        },
+        {
+          "pageid": 89106,
+          "ns": 0,
+          "title": "Paris–Brest–Paris",
+          "index": 7,
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/8e/Paris_Brest_Paris_2015_at_Villaines-la-Juhel.jpg/330px-Paris_Brest_Paris_2015_at_Villaines-la-Juhel.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 330,
+            "height": 219
+          },
+          "description": "Long-distance cycling event",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q1503120"
+          }
+        },
+        {
+          "pageid": 1973841,
+          "ns": 0,
+          "title": "Paris FC",
+          "index": 6,
+          "coordinates": [
+            {
+              "lat": 48.84305556,
+              "lon": 2.25277778,
+              "primary": true,
+              "type": "landmark",
+              "globe": "earth",
+              "dim": "1000",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/en/thumb/7/7c/Paris_Football_Club_logo_%282024%29.svg/330px-Paris_Football_Club_logo_%282024%29.svg.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 330,
+            "height": 392
+          },
+          "description": "Association football club in France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q1051013"
+          }
+        },
+        {
+          "pageid": 11217925,
+          "ns": 0,
+          "title": "Paris Hilton",
+          "index": 3,
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/06/Paris_Hilton_at_WWD_Style_Awards_2026_%28cropped%29.jpg/330px-Paris_Hilton_at_WWD_Style_Awards_2026_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 330,
+            "height": 443
+          },
+          "description": "American media personality (born 1981)",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q47899"
+          }
+        },
+        {
+          "pageid": 23528038,
+          "ns": 0,
+          "title": "Paris Jackson",
+          "index": 5,
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0d/Paris-Michael_Katherine_Jackson_at_82nd_Venice_International_Film_Festival_%28cropped%29.jpg/330px-Paris-Michael_Katherine_Jackson_at_82nd_Venice_International_Film_Festival_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 330,
+            "height": 440
+          },
+          "description": "American model, actress and singer (born 1998)",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q7137312"
+          }
+        },
+        {
+          "pageid": 55340805,
+          "ns": 0,
+          "title": "Paris Paris",
+          "index": 4,
+          "description": "Unreleased Indian film",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q42291481"
+          }
+        },
+        {
+          "pageid": 58411201,
+          "ns": 0,
+          "title": "Emily in Paris",
+          "index": 9,
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a4/Emily_in_Paris_logo.svg/330px-Emily_in_Paris_logo.svg.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 330,
+            "height": 240
+          },
+          "description": "American romantic comedy-drama TV series",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q64584978"
+          }
+        }
+      ]
+    },
+    "limits": {
+      "coordinates": 500,
+      "pageimages": 50
+    }
+  }
+}

@@ -1,0 +1,505 @@
+{
+  "url": "https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=geosearch&ggscoord=48.8567|2.3522&ggsradius=10000&ggslimit=20&ggsglobe=earth&ggsnamespace=0&prop=coordinates|pageimages|description|pageprops&piprop=thumbnail&pithumbsize=120&pilimit=max&coprop=type|globe|country&colimit=max&ppprop=disambiguation|wikibase_item",
+  "recordedAt": "2026-12-17T14:21:29.522Z",
+  "status": 200,
+  "contentType": "application/json; charset=utf-8",
+  "body": {
+    "batchcomplete": true,
+    "query": {
+      "pages": [
+        {
+          "pageid": 22989,
+          "ns": 0,
+          "title": "Paris",
+          "index": -1,
+          "coordinates": [
+            {
+              "lat": 48.8567,
+              "lon": 2.3522,
+              "primary": true,
+              "type": "city",
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4b/La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques%2C_Paris_ao%C3%BBt_2014_%282%29.jpg/120px-La_Tour_Eiffel_vue_de_la_Tour_Saint-Jacques%2C_Paris_ao%C3%BBt_2014_%282%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 75
+          },
+          "description": "Capital and largest city of France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q90"
+          }
+        },
+        {
+          "pageid": 59134,
+          "ns": 0,
+          "title": "Paris Commune",
+          "index": 0,
+          "coordinates": [
+            {
+              "lat": 48.8567,
+              "lon": 2.3522,
+              "primary": true,
+              "type": "city",
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Barricade18March1871_%28cropped%29.jpg/120px-Barricade18March1871_%28cropped%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 80
+          },
+          "description": "1871 revolutionary city council in France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q133132"
+          }
+        },
+        {
+          "pageid": 216066,
+          "ns": 0,
+          "title": "Second French Empire",
+          "index": 1,
+          "coordinates": [
+            {
+              "lat": 48.85638889,
+              "lon": 2.35222222,
+              "primary": true,
+              "type": "country",
+              "globe": "earth"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/en/thumb/c/c3/Flag_of_France.svg/120px-Flag_of_France.svg.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 80
+          },
+          "description": "France under Napoleon III (1852–1870)",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q71092"
+          }
+        },
+        {
+          "pageid": 502265,
+          "ns": 0,
+          "title": "Hôtel de Ville station",
+          "index": 2,
+          "coordinates": [
+            {
+              "lat": 48.857487,
+              "lon": 2.351525,
+              "primary": true,
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/73/Station_M%C3%A9tro_H%C3%B4tel_Ville_Ligne_1_-_Paris_IV_%28FR75%29_-_2022-05-27_-_1.jpg/120px-Station_M%C3%A9tro_H%C3%B4tel_Ville_Ligne_1_-_Paris_IV_%28FR75%29_-_2022-05-27_-_1.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 90
+          },
+          "description": "Metro station in Paris, France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q968939"
+          }
+        },
+        {
+          "pageid": 903867,
+          "ns": 0,
+          "title": "Place de l'Hôtel-de-Ville – Esplanade de la Libération",
+          "index": 3,
+          "coordinates": [
+            {
+              "lat": 48.85666667,
+              "lon": 2.35138889,
+              "primary": true,
+              "type": "landmark",
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/05/Mairie_Paris_Luc_Viatour.jpg/120px-Mairie_Paris_Luc_Viatour.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 62
+          },
+          "description": "Parisian square",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q1469337"
+          }
+        },
+        {
+          "pageid": 1251625,
+          "ns": 0,
+          "title": "Siege of Paris (1870–1871)",
+          "index": 4,
+          "coordinates": [
+            {
+              "lat": 48.8566,
+              "lon": 2.3518,
+              "primary": true,
+              "globe": "earth"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/91/Braun%2C_Adolphe_%281811-1877%29_-_Paris%2C_1871_-_St_Cloud%2C_La_place.jpg/120px-Braun%2C_Adolphe_%281811-1877%29_-_Paris%2C_1871_-_St_Cloud%2C_La_place.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 99
+          },
+          "description": "1870–1871 Franco-Prussian War siege",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q690489"
+          }
+        },
+        {
+          "pageid": 1587534,
+          "ns": 0,
+          "title": "Hôtel de Ville, Paris",
+          "index": 5,
+          "coordinates": [
+            {
+              "lat": 48.8564,
+              "lon": 2.3525,
+              "primary": true,
+              "type": "landmark",
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/70/H%C3%B4tel_ville_fa%C3%A7ade_principale_Paris_11.jpg/120px-H%C3%B4tel_ville_fa%C3%A7ade_principale_Paris_11.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 52
+          },
+          "description": "Town hall of Paris, France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q640968"
+          }
+        },
+        {
+          "pageid": 2065302,
+          "ns": 0,
+          "title": "Festival Paris Cinéma",
+          "index": 6,
+          "coordinates": [
+            {
+              "lat": 48.85666667,
+              "lon": 2.35222222,
+              "primary": true,
+              "type": "city",
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "description": "Annual French film festival",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q3069967"
+          }
+        },
+        {
+          "pageid": 3359633,
+          "ns": 0,
+          "title": "Timeline of Paris",
+          "index": 7,
+          "coordinates": [
+            {
+              "lat": 48.85666667,
+              "lon": 2.35194444,
+              "primary": true,
+              "type": "landmark",
+              "globe": "earth"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/80/Carte_de_France_divis%C3%A9e_suivant_les_quatre_d%C3%A9partements_de_Messieurs_les_secretaires_d%27Etat_-_par_Philippe_Buache_-_btv1b8593230j.jpg/120px-Carte_de_France_divis%C3%A9e_suivant_les_quatre_d%C3%A9partements_de_Messieurs_les_secretaires_d%27Etat_-_par_Philippe_Buache_-_btv1b8593230j.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 95
+          },
+          "description": "",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q857814"
+          }
+        },
+        {
+          "pageid": 3374926,
+          "ns": 0,
+          "title": "International Federation of Film Archives",
+          "index": 8,
+          "coordinates": [
+            {
+              "lat": 48.856614,
+              "lon": 2.352222,
+              "primary": true,
+              "globe": "earth"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/22/FIAF_logo.svg/120px-FIAF_logo.svg.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 62
+          },
+          "description": "French organization",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q586693"
+          }
+        },
+        {
+          "pageid": 20324051,
+          "ns": 0,
+          "title": "BHV (department store)",
+          "index": 9,
+          "coordinates": [
+            {
+              "lat": 48.85745,
+              "lon": 2.35334444,
+              "primary": true,
+              "type": "landmark",
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/14/Bazar_H%C3%B4tel_Ville_-_Paris_IV_%28FR75%29_-_2020-09-30_-_3.jpg/120px-Bazar_H%C3%B4tel_Ville_-_Paris_IV_%28FR75%29_-_2020-09-30_-_3.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 174
+          },
+          "description": "French department store chain",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q2892394"
+          }
+        },
+        {
+          "pageid": 29482851,
+          "ns": 0,
+          "title": "Siege of Paris (1590)",
+          "index": 10,
+          "coordinates": [
+            {
+              "lat": 48.8566,
+              "lon": 2.3518,
+              "primary": true,
+              "globe": "earth"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/af/Henri_IV_assi%C3%A9geant_Paris.jpg/120px-Henri_IV_assi%C3%A9geant_Paris.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 94
+          },
+          "description": "Part of the French Wars of Religion",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q3485984"
+          }
+        },
+        {
+          "pageid": 31615319,
+          "ns": 0,
+          "title": "Café de la Gare",
+          "index": 11,
+          "coordinates": [
+            {
+              "lat": 48.8573719,
+              "lon": 2.3524656,
+              "primary": true,
+              "type": "landmark",
+              "globe": "earth"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a9/Caf%C3%A9_de_la_Gare_Paris.jpg/120px-Caf%C3%A9_de_la_Gare_Paris.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 90
+          },
+          "description": "Theatre in Paris, France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q2382361"
+          }
+        },
+        {
+          "pageid": 37113198,
+          "ns": 0,
+          "title": "Autonomous Port of Paris",
+          "index": 12,
+          "coordinates": [
+            {
+              "lat": 48.8566,
+              "lon": 2.3522,
+              "primary": true,
+              "globe": "earth"
+            }
+          ],
+          "description": "Port in France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q3398439"
+          }
+        },
+        {
+          "pageid": 50526478,
+          "ns": 0,
+          "title": "Siege of Paris (1429)",
+          "index": 13,
+          "coordinates": [
+            {
+              "lat": 48.8566,
+              "lon": 2.3518,
+              "primary": true,
+              "globe": "earth"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/64/Le_si%C3%A8ge_de_Paris_en_1429_par_Jeanne_d%27Arc_-_Martial.jpg/120px-Le_si%C3%A8ge_de_Paris_en_1429_par_Jeanne_d%27Arc_-_Martial.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 86
+          },
+          "description": "1429 battle of the Hundred Years' War",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q3485982"
+          }
+        },
+        {
+          "pageid": 58001280,
+          "ns": 0,
+          "title": "Rivoli Beaubourg cinema bombing",
+          "index": 14,
+          "coordinates": [
+            {
+              "lat": 48.85691667,
+              "lon": 2.35367222,
+              "primary": true,
+              "type": "landmark",
+              "globe": "earth"
+            }
+          ],
+          "description": "1985 attack on a cinema in Paris",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q56064522"
+          }
+        },
+        {
+          "pageid": 66088132,
+          "ns": 0,
+          "title": "Semaine sanglante",
+          "index": 15,
+          "coordinates": [
+            {
+              "lat": 48.8567,
+              "lon": 2.3522,
+              "primary": true,
+              "type": "city",
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/7/70/Commune_de_Paris_25_mai_combat_%C3%A0_Saint-Antoine.jpg/120px-Commune_de_Paris_25_mai_combat_%C3%A0_Saint-Antoine.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 90
+          },
+          "description": "End of the Paris Commune",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q3478362"
+          }
+        },
+        {
+          "pageid": 74055454,
+          "ns": 0,
+          "title": "2024 Summer Olympics opening ceremony",
+          "index": 16,
+          "coordinates": [
+            {
+              "lat": 48.85666667,
+              "lon": 2.35222222,
+              "primary": true,
+              "type": "landmark",
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/19/U_S_Olympic_Team_participates_in_2024_Opening_Ceremonies_in_Paris_%288554785%29.jpg/120px-U_S_Olympic_Team_participates_in_2024_Opening_Ceremonies_in_Paris_%288554785%29.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 80
+          },
+          "description": "",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q110321308"
+          }
+        },
+        {
+          "pageid": 79417644,
+          "ns": 0,
+          "title": "Lobau bombing",
+          "index": 17,
+          "coordinates": [
+            {
+              "lat": 48.8553,
+              "lon": 2.3536,
+              "primary": true,
+              "globe": "earth"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b5/Attentat_de_la_caserne_Lobau_Le_Petit_Journal_16_avril_1892.png/120px-Attentat_de_la_caserne_Lobau_Le_Petit_Journal_16_avril_1892.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 191
+          },
+          "description": "1892 anarchist bombing in Paris, France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q133209569"
+          }
+        },
+        {
+          "pageid": 80493210,
+          "ns": 0,
+          "title": "Saint-Gervais elm",
+          "index": 18,
+          "coordinates": [
+            {
+              "lat": 48.85583333,
+              "lon": 2.35388889,
+              "primary": true,
+              "type": "landmark",
+              "globe": "earth",
+              "country": "FR"
+            }
+          ],
+          "thumbnail": {
+            "source": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/90/P1380770_Paris_IV_orme_St-Gervais_rwk.jpg/120px-P1380770_Paris_IV_orme_St-Gervais_rwk.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail",
+            "width": 120,
+            "height": 159
+          },
+          "description": "Tree in Paris, France",
+          "descriptionsource": "local",
+          "pageprops": {
+            "wikibase_item": "Q30739442"
+          }
+        }
+      ]
+    },
+    "limits": {
+      "coordinates": 500,
+      "pageimages": 50
+    }
+  }
+}

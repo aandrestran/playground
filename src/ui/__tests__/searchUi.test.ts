@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { getLocationById, GLOBAL_LOCATIONS } from '@/data/locations';
 import type { GeoLocation } from '@/types/terra';
+import { readGeoLocation } from '@/services/placeSearchService';
 import { SearchResults } from '@/ui/search/SearchResults';
 import {
   addRecentSearch,
@@ -10,7 +11,6 @@ import {
   loadRecentSearches,
   MAX_RECENT_SEARCHES,
   RECENT_SEARCHES_KEY,
-  sanitizeRecentLocation,
   type StorageLike,
 } from '@/ui/search/recents';
 import {
@@ -421,7 +421,7 @@ describe('recents localStorage persistence', () => {
     expect(loaded[0].id).toBe('good-1');
     expect(loaded[0].countryCode).toBe('JP');
     expect(loaded[0].thumbnailUrl).toBeUndefined();
-    expect(sanitizeRecentLocation({ id: '', name: 'x', category: 'city', lat: 0, lon: 0 })).toBeNull();
+    expect(readGeoLocation({ id: '', name: 'x', category: 'city', lat: 0, lon: 0 })).toBeNull();
   });
 
   it('never throws when storage raises SecurityError or QuotaExceededError', () => {

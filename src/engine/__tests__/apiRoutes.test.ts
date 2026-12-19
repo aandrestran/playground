@@ -104,8 +104,8 @@ describe('Vercel API route handlers & client fallbacks', () => {
     const res1 = await fetchSurfaceWeather(48.85, 2.35);
     expect(fetchErr).toHaveBeenCalledTimes(2);
     expect(res1?.temperatureC).toBe(14.5);
-    expect(res1?.conditionLabel).toBe('Partly Cloudy');
-    expect(res1?.windCompass).toBe('SW');
+    expect(res1?.weatherCode).toBe(2);
+    expect(res1?.windDirectionDeg).toBe(225);
 
     vi.restoreAllMocks();
 
@@ -153,7 +153,7 @@ describe('Vercel API route handlers & client fallbacks', () => {
 
     vi.restoreAllMocks();
 
-    // Case 5: null optional surface_pressure defaults to 1013 hPa instead of 0 hPa
+    // Case 5: optional values Open-Meteo sends as null stay null; nothing is filled in
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('not found', { status: 404 }))
       .mockResolvedValueOnce(
@@ -175,9 +175,18 @@ describe('Vercel API route handlers & client fallbacks', () => {
         ),
       );
     const res5 = await fetchSurfaceWeather(48.85, 2.35);
-    expect(res5?.temperatureC).toBe(9.4);
-    expect(res5?.apparentTempC).toBe(9.4);
-    expect(res5?.pressureHpa).toBe(1013);
+    expect(res5).toMatchObject({
+      temperatureC: 9.4,
+      apparentTempC: null,
+      humidityPct: null,
+      weatherCode: null,
+      cloudCoverPct: null,
+      pressureHpa: null,
+      windSpeedKmh: 5.5,
+      windDirectionDeg: null,
+      // `timezone=auto` times are local, and no UTC offset came with this one.
+      observedTimeUtc: null,
+    });
   });
 
   it('aggregates USGS + split NASA EONET queries, redirects query strings, and preserves null per feed on partial failures', async () => {
@@ -286,7 +295,7 @@ describe('Vercel API route handlers & client fallbacks', () => {
 
     vi.restoreAllMocks();
 
-    // Client retries only the failed EONET feed directly (2 category queries) and preserves proxy fetchedAtIso on failure
+    // Client retries only the failed EONET feed directly (2 category queries) and keeps it null when that fails too
     const clientFetch = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(
@@ -306,7 +315,43 @@ describe('Vercel API route handlers & client fallbacks', () => {
     expect(clientFetch).toHaveBeenCalledTimes(3);
     expect(clientBundle?.earthquakes).toHaveLength(1);
     expect(clientBundle?.naturalEvents).toBeNull();
-    expect(clientBundle?.fetchedAtIso).toBe('2026-12-14T01:00:00Z');
+  });
+
+  it.each([
+    ['storms, volcanoes and ice', 'category=volcanoes'],
+    ['wildfires', 'category=wildfires'],
+  ])('counts natural events as failed when the EONET %s query fails, on the route and the fallback', async (_, failing) => {
+    const quake = {
+      id: 'eq3',
+      properties: { mag: 4.2, place: 'Test Trench', time: 1700000000000 },
+      geometry: { type: 'Point', coordinates: [142.0, 38.0, 30.0] },
+    };
+    const event = (id: string, category: string) => ({
+      id,
+      title: id,
+      categories: [{ id: category }],
+      geometry: [{ date: '2026-12-14T00:00:00Z', type: 'Point', coordinates: [10, 20] }],
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes(failing)) return new Response('eonet down', { status: 503 });
+      if (url.startsWith('/api/planetary-events')) return new Response('route down', { status: 502 });
+      if (url.includes('earthquake.usgs.gov')) return Response.json({ features: [quake] });
+      if (url.includes('category=wildfires')) return Response.json({ events: [event('wf2', 'wildfires')] });
+      if (url.includes('category=volcanoes')) return Response.json({ events: [event('ev2', 'volcanoes')] });
+      throw new Error(`unexpected fetch: ${url}`);
+    });
+
+    const viaRoute = (await (await getPlanetaryEvents(new Request('https://terra.local/api/planetary-events'))).json()) as {
+      earthquakes: unknown[] | null;
+      naturalEvents: unknown[] | null;
+    };
+    expect(viaRoute.earthquakes).toHaveLength(1);
+    expect(viaRoute.naturalEvents).toBeNull();
+
+    const direct = await fetchLivePlanetaryEvents();
+    expect(direct?.earthquakes).toHaveLength(1);
+    expect(direct?.naturalEvents).toBeNull();
   });
 
   it('canonicalizes /api/space-weather queries, caps partial-bundle TTL at 30s, and selectively recovers missing OVATION on client', async () => {
@@ -373,7 +418,7 @@ describe('Vercel API route handlers & client fallbacks', () => {
 });
 
 // ---------------------------------------------------------------------------
-// M1: /api/weather upgrade, /api/place-search, /api/place-details
+// /api/weather, /api/place-search, /api/place-details
 // ---------------------------------------------------------------------------
 
 type RouteTable = Array<[RegExp, () => Response | Promise<Response>]>;
@@ -411,7 +456,7 @@ const WIKI_SEARCH_TOKYO = {
   },
 };
 
-describe('M1 place & weather API routes', () => {
+describe('place & weather API routes', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.mocked(metric).mockClear();
@@ -494,7 +539,7 @@ describe('M1 place & weather API routes', () => {
     const days = body.dailyForecast as Array<Record<string, unknown>>;
     // Day 3 lacks a weather code → skipped; capped at 3 days
     expect(days.map((d) => d.date)).toEqual(['2026-12-14', '2026-12-15', '2026-12-17']);
-    expect(days[1]).toMatchObject({ condition: 'Light Rain', precipProbMax: 80, uvIndexMax: 1.2 });
+    expect(days[1]).toMatchObject({ weatherCode: 61, precipProbMax: 80, uvIndexMax: 1.2 });
     expect(days[2].precipProbMax).toBeNull();
     expect(metric).toHaveBeenCalledWith('weather.fetch', 1, { outcome: 'success' });
     expect(metric).toHaveBeenCalledWith('weather.duration_ms', expect.any(Number), { outcome: 'success' });

@@ -28,7 +28,7 @@ describe('spaceWeatherService', () => {
     expect(parsedObj).not.toBeNull();
     expect(parsedObj?.kpIndex).toBeCloseTo(0.67, 2);
     expect(parsedObj?.scale.code).toBe('Quiet');
-    expect(parsedObj?.timeTagIso).toBe('2026-12-13T18:00:00Z');
+    expect(parsedObj?.timeTagIso).toBe('2026-12-13T18:00:00.000Z');
 
     const legacyPayload = [
       ['time_tag', 'Kp', 'a_running', 'station_count'],
@@ -116,7 +116,7 @@ describe('spaceWeatherService', () => {
     const parsed = parseLatestKp(noisyKp);
     expect(parsed).not.toBeNull();
     expect(parsed?.kpIndex).toBeCloseTo(2.67, 2);
-    expect(parsed?.timeTagIso).toBe('2026-12-13T12:00:00Z');
+    expect(parsed?.timeTagIso).toBe('2026-12-13T12:00:00.000Z');
 
     // Duplicate cell overwrite: later lower value overwrites earlier 95 -> peak must reflect finalized grid (20)
     const dupGrid = parseOvationToGrid({

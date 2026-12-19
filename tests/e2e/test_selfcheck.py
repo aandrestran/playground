@@ -28,6 +28,16 @@ def test_server_serves_app(api):
     assert "terra-canvas-host" in r.text() or "<div id=\"root\"" in r.text()
 
 
+@pytest.mark.skipif(not H.OFFLINE, reason="online runs reach the live providers")
+def test_api_routes_replay_recorded_providers(api):
+    """Offline, the /api/ routes run on the local server against tests/fixtures/providers/ (scripts/localApi.ts)."""
+    r = api.get("/api/weather?lat=48.9&lon=2.4", headers={H.PROVIDERS_HEADER: "replay"})
+    assert r.headers.get(H.PROVIDERS_HEADER) == "replay", (
+        f"{H.BASE_URL} does not replay recorded provider answers, so offline tests would see live data or none."
+        " Serve this checkout with npm run e2e, npm run dev or vite preview.")
+    assert r.status == 200, r.text()
+
+
 def test_webgl2_available(make_page):
     page = make_page(load=False)
     page.goto("about:blank")
@@ -38,5 +48,5 @@ def test_app_boots_and_renders(make_page):
     page = make_page(1440, 900)
     shot_path = H.shot(page, "selfcheck_boot_1440x900")
     assert page.locator("#terra-canvas-host canvas").count() >= 1, "no WebGL canvas mounted"
-    assert H.canvas_nonblank(page, png_path=shot_path) is not False, "WebGL canvas rendered blank"
+    assert H.canvas_nonblank(page, png_path=shot_path), "WebGL canvas rendered blank"
     assert not page.page_errors, f"uncaught page errors: {page.page_errors[:3]}"

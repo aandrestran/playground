@@ -1,25 +1,29 @@
-"""Shared helpers for the TERRA opaque-box Playwright E2E suite.
+"""Shared helpers for the TERRA browser tests.
 
-Everything here talks to the app only through the canonical DOM selector
-contract (PROJECT.md §3) and the public HTTP API contracts (§2).
+Tests reach the app the way a person or client would: through its DOM (ids,
+roles and data-testid attributes) and its public HTTP API.
 """
 from __future__ import annotations
 
+import io
 import os
 import pathlib
 import re
+import shlex
+import sys
 from typing import Iterable, Optional
 
 import pytest
-from playwright.sync_api import Locator, Page, TimeoutError as PWTimeout
+from PIL import Image, ImageStat
+from playwright.sync_api import Error as PlaywrightError, Locator, Page, TimeoutError as PWTimeout
 
 E2E_DIR = pathlib.Path(__file__).resolve().parent
 ARTIFACTS = E2E_DIR / "artifacts"
 SCREENSHOTS = ARTIFACTS / "screenshots"
 
 BASE_URL = os.environ.get("E2E_BASE_URL", "http://127.0.0.1:4173").rstrip("/")
-# M1/M2/M3 are all implemented: strict verification is on by default.
-STRICT = os.environ.get("E2E_STRICT", "1") == "1"
+# Offline by default: deterministic, and the same checks CI runs. E2E_OFFLINE=0 adds live providers.
+OFFLINE = os.environ.get("E2E_OFFLINE", "1") != "0"
 APP_READY_TIMEOUT_MS = int(os.environ.get("E2E_APP_READY_TIMEOUT_MS", "90000"))
 NET_TIMEOUT_MS = int(os.environ.get("E2E_NET_TIMEOUT_MS", "20000"))
 
@@ -30,6 +34,53 @@ LAUNCH_ARGS = [
     "--ignore-gpu-blocklist",
     "--enable-webgl",
 ]
+
+
+def _installed_chromium_builds() -> list[pathlib.Path]:
+    """Chromium builds installed for any Playwright release, headless shells and newest first."""
+    roots = [pathlib.Path.home() / ".cache" / "ms-playwright", pathlib.Path.home() / "Library" / "Caches" / "ms-playwright"]
+    shared = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if shared and shared != "0":
+        roots.insert(0, pathlib.Path(shared))
+    patterns = {
+        "chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell": 1,
+        "chromium-*/chrome-linux64/chrome": 0,
+        "chromium-*/chrome-linux/chrome": 0,
+    }
+    found = []
+    for root in roots:
+        for pattern, is_shell in patterns.items():
+            for exe in root.glob(pattern):
+                revision = exe.parent.parent.name.rsplit("-", 1)[-1]
+                if exe.is_file() and revision.isdigit():
+                    found.append((int(revision), is_shell, exe))
+    return [exe for _, _, exe in sorted(found, reverse=True)]
+
+
+def launch_chromium(browser_type, **kwargs):
+    """Launch Chromium with SwiftShader WebGL2.
+
+    Agent containers often ship a Chromium built for another Playwright release.
+    Use E2E_CHROMIUM_PATH when set. If Playwright's own build is missing, fall back
+    to the newest installed build instead of failing.
+    """
+    kwargs.setdefault("args", LAUNCH_ARGS)
+    explicit = os.environ.get("E2E_CHROMIUM_PATH")
+    if explicit:
+        return browser_type.launch(executable_path=explicit, **kwargs)
+    try:
+        return browser_type.launch(**kwargs)
+    except PlaywrightError as exc:
+        if "Executable doesn't exist" not in str(exc):
+            raise
+        builds = _installed_chromium_builds()
+        if not builds:
+            raise RuntimeError(
+                f"No Chromium found for Playwright. Run `{shlex.quote(sys.executable)} -m playwright install "
+                "--only-shell chromium` or set E2E_CHROMIUM_PATH."
+            ) from exc
+        print(f"[e2e] Playwright's own Chromium is not installed; using {builds[0]}", file=sys.stderr)
+        return browser_type.launch(executable_path=str(builds[0]), **kwargs)
 
 VIEWPORTS = {
     "1440x900": (1440, 900),
@@ -148,14 +199,72 @@ def click(page: Page, selector: str, timeout: int = 5000) -> Locator:
 
 
 # App lifecycle ----------------------------------------------------------------
-def bundled_only(route):
-    # Also block same-origin functions that would reach out to a live service.
-    # Per-test page routes take precedence, so fixtures can supply known responses.
-    url = route.request.url
-    if url.startswith(BASE_URL + "/") and "/api/" not in url:
-        route.continue_()
-    else:
-        route.abort()
+# Offline runs reach the app's own files and its /api/ routes. The local server runs those routes with
+# provider answers recorded in tests/fixtures/providers/ (scripts/localApi.ts); anything else is aborted.
+PROVIDERS_HEADER = "x-terra-providers"
+MISSING_RECORDINGS_HEADER = "x-terra-missing-recordings"
+RECORDINGS_HEADER = "x-terra-recordings"  # on an answer: the provider recordings it was made from, or saved
+SERVER_ERROR_HEADER = "x-terra-error"  # on an answer the local server made itself: what failed
+RECORDINGS = E2E_DIR.parent / "fixtures" / "providers"
+
+
+def offline_route(base_url: str = BASE_URL):
+    """A context route handler for offline runs. A test's own page routes take precedence over it."""
+
+    def handle(route):
+        request = route.request
+        if not request.url.startswith(base_url + "/"):
+            route.abort()
+        elif "/api/" in request.url:
+            route.continue_(headers={**request.headers, PROVIDERS_HEADER: "replay"})
+        else:
+            route.continue_()
+
+    return handle
+
+
+def track_missing_recordings(page: Page, base_url: str = BASE_URL) -> dict[str, set[str]]:
+    """Collect, per /api/ request, the provider URLs its route had no recording for. Returns the live dict."""
+    missing: dict[str, set[str]] = {}
+
+    def on_response(response) -> None:
+        urls = response.headers.get(MISSING_RECORDINGS_HEADER)
+        if urls:
+            missing.setdefault(response.url.removeprefix(base_url), set()).update(urls.split())
+
+    page.on("response", on_response)
+    return missing
+
+
+def missing_recordings_report(missing: dict[str, set[str]], rerun: str) -> str:
+    """Says which provider answers were missing and how to record them, or "" when none were."""
+    if not missing:
+        return ""
+    lines = ["These /api/ requests found no recording for some provider URLs, so the app saw them as unavailable:"]
+    for api_url, urls in sorted(missing.items()):
+        lines.append(f"  {api_url}")
+        lines += [f"    {url}" for url in sorted(urls)]
+    lines += [
+        "To record them, run this. It runs the same steps online and starts its own recording server, which also",
+        "saves any URL a route asks for only once these answer. Then commit the new files in tests/fixtures/providers/:",
+        f"  {rerun}",
+    ]
+    return "\n".join(lines)
+
+
+def recording_used(answer, url_prefix: str) -> dict:
+    """The provider recording an /api/ answer was made from (or saved, in record mode) whose URL starts with
+    `url_prefix`. The server names them on the answer, so this is the file the route read, whatever else is
+    recorded, and in record mode it is on disk before the answer arrives."""
+    import json
+
+    urls = [url for url in (answer.headers.get(RECORDINGS_HEADER) or "").split() if url.startswith(url_prefix)]
+    assert len(urls) == 1, f"{answer.url} names {len(urls)} recordings starting with {url_prefix}: {urls}"
+    for file in RECORDINGS.rglob("*.json"):
+        recording = json.loads(file.read_text())
+        if recording["url"] == urls[0]:
+            return recording
+    raise AssertionError(f"{answer.url} was made from a recording of {urls[0]}, which is not in {RECORDINGS}")
 
 
 def open_app(page: Page, path: str = "/") -> None:
@@ -406,36 +515,29 @@ def out_of_viewport(page: Page, selectors: Iterable[str] = HUD_SURFACES, tol: fl
     return out
 
 
-def canvas_nonblank(page: Page, png_path: Optional[pathlib.Path] = None) -> Optional[bool]:
-    """Check WebGL canvas pixel variance from an existing screenshot or fresh clip capture.
+def canvas_nonblank(page: Page, png_path: Optional[pathlib.Path] = None) -> bool:
+    """Whether the globe's WebGL canvas shows an image: pixel variance in an existing screenshot or a fresh clip.
 
-    Returns None if no canvas is mounted.
+    False when no canvas is mounted, or it is smaller than 2x2 pixels.
     """
-    import io
-
     loc = page.locator("#terra-canvas-host canvas").first
     if page.locator("#terra-canvas-host canvas").count() == 0:
-        return None
-    try:
-        from PIL import Image, ImageStat
-
-        box = loc.bounding_box()
-        if not box or box["width"] < 2 or box["height"] < 2:
-            return False
-        vw, vh = page.viewport_size["width"], page.viewport_size["height"]
-        x0 = max(0, int(box["x"]))
-        y0 = max(0, int(box["y"]))
-        x1 = min(vw, int(box["x"] + box["width"]))
-        y1 = min(vh, int(box["y"] + box["height"]))
-        if png_path is not None and png_path.exists():
-            full = Image.open(png_path)
-            img = full.crop((x0, y0, min(x1, full.width), min(y1, full.height))).convert("L").resize((96, 96))
-        else:
-            clip = {"x": x0, "y": y0, "width": max(1, x1 - x0), "height": max(1, y1 - y0)}
-            img = Image.open(io.BytesIO(page.screenshot(clip=clip, timeout=25000))).convert("L").resize((96, 96))
-        return ImageStat.Stat(img).stddev[0] > 4.0
-    except ImportError:
-        return None
+        return False
+    box = loc.bounding_box()
+    if not box or box["width"] < 2 or box["height"] < 2:
+        return False
+    vw, vh = page.viewport_size["width"], page.viewport_size["height"]
+    x0 = max(0, int(box["x"]))
+    y0 = max(0, int(box["y"]))
+    x1 = min(vw, int(box["x"] + box["width"]))
+    y1 = min(vh, int(box["y"] + box["height"]))
+    if png_path is not None and png_path.exists():
+        full = Image.open(png_path)
+        img = full.crop((x0, y0, min(x1, full.width), min(y1, full.height))).convert("L").resize((96, 96))
+    else:
+        clip = {"x": x0, "y": y0, "width": max(1, x1 - x0), "height": max(1, y1 - y0)}
+        img = Image.open(io.BytesIO(page.screenshot(clip=clip, timeout=25000))).convert("L").resize((96, 96))
+    return ImageStat.Stat(img).stddev[0] > 4.0
 
 
 def image_url_compliant(url: str) -> Optional[str]:

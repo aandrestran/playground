@@ -1,10 +1,12 @@
+import { nowMs } from '../../api/_lib/clock.js';
+
 /** Tiny bounded LRU with per-entry TTL (Map insertion order = recency). */
 export class LruCache<V> {
   private readonly map = new Map<string, { value: V; expiresAt: number }>();
 
   constructor(
     private readonly maxEntries: number,
-    private readonly now: () => number = () => Date.now(),
+    private readonly now: () => number = nowMs,
   ) {}
 
   get(key: string): V | undefined {

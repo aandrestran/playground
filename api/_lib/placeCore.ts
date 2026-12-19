@@ -18,6 +18,8 @@ import type {
   PlaceQuickFacts,
   PlaceSearchResponse,
 } from '../../src/types/terra';
+import { nowIso } from './clock.js';
+import { fetchJson, sanitizeHttpsUrl } from './http.js';
 
 export const TERRA_USER_AGENT = 'TERRA-Earth/1.0 (https://github.com/aandrestran/playground; place explorer)';
 
@@ -47,43 +49,25 @@ export const TITLE_MAX = 160;
 export type JsonFetcher = (url: string) => Promise<unknown | null>;
 
 /**
- * Shared fetcher factory. `headers` go to every upstream; `wikimediaHeaders` (e.g. the browser's
- * `Api-User-Agent`) only to Wikimedia hosts so browser CORS calls to Open-Meteo stay preflight-free.
+ * Binds the place lookups' request options. `headers` go to every upstream; `wikimediaHeaders` (e.g.
+ * the browser's `Api-User-Agent`) only to Wikimedia hosts so browser CORS calls to Open-Meteo stay
+ * preflight-free.
  */
 export function createJsonFetcher(options: {
   timeoutMs: number;
   headers?: Record<string, string>;
   wikimediaHeaders?: Record<string, string>;
   signal?: AbortSignal;
-  fetchImpl?: typeof fetch;
 }): JsonFetcher {
   return async (url: string) => {
-    if (options.signal?.aborted) return null;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), options.timeoutMs);
-    const onAbort = () => controller.abort();
-    options.signal?.addEventListener('abort', onAbort, { once: true });
-    try {
-      const isWikimedia = /^https:\/\/[^/]*\.(wikipedia|wikidata|wikimedia)\.org\//.test(url);
-      const res = await (options.fetchImpl ?? fetch)(url, {
-        signal: controller.signal,
-        headers: {
-          ...(options.headers ?? {}),
-          ...(isWikimedia ? (options.wikimediaHeaders ?? {}) : {}),
-        },
-      });
-      if (!res.ok && res.status !== 404) {
-        await res.body?.cancel().catch(() => {});
-        return null;
-      }
-      const json: unknown = await res.json();
-      return json && typeof json === 'object' ? json : null;
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-      options.signal?.removeEventListener('abort', onAbort);
-    }
+    const isWikimedia = /^https:\/\/[^/]*\.(wikipedia|wikidata|wikimedia)\.org\//.test(url);
+    const json = await fetchJson(url, {
+      timeoutMs: options.timeoutMs,
+      signal: options.signal,
+      headers: { ...options.headers, ...(isWikimedia ? options.wikimediaHeaders : {}) },
+      acceptNotFound: true,
+    });
+    return json !== null && typeof json === 'object' ? json : null;
   };
 }
 
@@ -257,19 +241,6 @@ export function sanitizeWikipediaUrl(raw: unknown): string | undefined {
     const parsed = new URL(raw.startsWith('//') ? `https:${raw}` : raw);
     if (parsed.protocol !== 'https:' || parsed.hostname !== 'en.wikipedia.org') return undefined;
     if (parsed.username || parsed.password || parsed.port) return undefined;
-    return parsed.toString();
-  } catch {
-    return undefined;
-  }
-}
-
-/** Accepts only absolute `https:` URLs (official websites from Wikidata P856). */
-export function sanitizeHttpsUrl(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || raw.length > 300) return undefined;
-  try {
-    const parsed = new URL(raw.trim());
-    if (parsed.protocol !== 'https:' || !parsed.hostname.includes('.')) return undefined;
-    if (parsed.username || parsed.password) return undefined;
     return parsed.toString();
   } catch {
     return undefined;
@@ -646,12 +617,12 @@ export interface SearchAggregate {
 /** Runs both upstreams in parallel and merges them. `query` must already be normalized. */
 export async function aggregatePlaceSearch(
   query: string,
-  fetchJson: JsonFetcher,
+  getJson: JsonFetcher,
   opts?: CoreOptions,
 ): Promise<SearchAggregate> {
   const [geoPayload, wikiPayload] = await Promise.all([
-    fetchJson(buildGeocodingUrl(query)),
-    fetchJson(buildWikiSearchUrl(query, opts)),
+    getJson(buildGeocodingUrl(query)),
+    getJson(buildWikiSearchUrl(query, opts)),
   ]);
   const geoOk = isRecord(geoPayload) && !('error' in geoPayload && geoPayload.error === true);
   const wikiOk = isRecord(wikiPayload) && !('error' in wikiPayload);
@@ -659,7 +630,7 @@ export async function aggregatePlaceSearch(
     geoOk ? parseGeocodingResults(geoPayload, query) : [],
     wikiOk ? parseWikiSearchResults(wikiPayload, query) : [],
   );
-  const response: PlaceSearchResponse = { query, results, fetchedAtIso: new Date().toISOString() };
+  const response: PlaceSearchResponse = { query, results, fetchedAtIso: nowIso() };
   if (geoOk !== wikiOk) response.partial = true;
   return { response, failed: !geoOk && !wikiOk };
 }
@@ -910,8 +881,25 @@ function quantityIn(claims: Json, prop: string, table: Record<string, number>, u
   return undefined;
 }
 
+/**
+ * The Wikidata properties parseWikidataFacts reads. A provider recording of a Wikidata entity keeps only these
+ * claims (scripts/providerRecordings.ts), so read a new property through this list.
+ */
+export const WIKIDATA_FACT_PROPERTIES = {
+  population: 'P1082',
+  elevation: 'P2044',
+  area: 'P2046',
+  height: 'P2048',
+  inception: 'P571',
+  heritageDesignation: 'P1435',
+  worldHeritageId: 'P757',
+  officialWebsite: 'P856',
+} as const;
+
+const FACT = WIKIDATA_FACT_PROPERTIES;
+
 function latestPopulation(claims: Json): number | undefined {
-  const list = asArray(claims.P1082).filter(isRecord).filter((c) => c.rank !== 'deprecated');
+  const list = asArray(claims[FACT.population]).filter(isRecord).filter((c) => c.rank !== 'deprecated');
   let best: { amount: number; time: string; preferred: boolean } | null = null;
   for (const claim of list) {
     const value = claimValue(claim);
@@ -957,16 +945,16 @@ export function parseWikidataFacts(payload: unknown, qid: string): PlaceQuickFac
   const population = latestPopulation(claims);
   if (population !== undefined && population > 0) facts.population = population;
 
-  const elevation = quantityIn(claims, 'P2044', UNIT_TO_METRES);
+  const elevation = quantityIn(claims, FACT.elevation, UNIT_TO_METRES);
   if (elevation !== undefined) facts.elevationM = Math.round(elevation);
 
-  const area = quantityIn(claims, 'P2046', UNIT_TO_KM2);
+  const area = quantityIn(claims, FACT.area, UNIT_TO_KM2);
   if (area !== undefined && area > 0) facts.areaKm2 = area >= 100 ? Math.round(area) : Math.round(area * 100) / 100;
 
-  const height = quantityIn(claims, 'P2048', UNIT_TO_METRES);
+  const height = quantityIn(claims, FACT.height, UNIT_TO_METRES);
   if (height !== undefined && height > 0) facts.heightM = Math.round(height * 10) / 10;
 
-  for (const claim of bestClaims(claims, 'P571')) {
+  for (const claim of bestClaims(claims, FACT.inception)) {
     const value = claimValue(claim);
     const year = isRecord(value) ? parseWikidataYear(value.time) : undefined;
     if (year) {
@@ -975,15 +963,15 @@ export function parseWikidataFacts(payload: unknown, qid: string): PlaceQuickFac
     }
   }
 
-  const heritage = asArray(claims.P1435)
+  const heritage = asArray(claims[FACT.heritageDesignation])
     .filter(isRecord)
     .some((c) => {
       const v = claimValue(c);
       return isRecord(v) && v.id === WORLD_HERITAGE_SITE_QID;
     });
-  if (heritage || asArray(claims.P757).length > 0) facts.isUnescoHeritage = true;
+  if (heritage || asArray(claims[FACT.worldHeritageId]).length > 0) facts.isUnescoHeritage = true;
 
-  for (const claim of bestClaims(claims, 'P856')) {
+  for (const claim of bestClaims(claims, FACT.officialWebsite)) {
     const site = sanitizeHttpsUrl(claimValue(claim));
     if (site) {
       facts.officialWebsite = site;
@@ -1057,11 +1045,11 @@ export interface DetailsAggregate {
 async function detailsForTitle(
   title: string,
   params: PlaceDetailsParams,
-  fetchJson: JsonFetcher,
+  getJson: JsonFetcher,
   opts: CoreOptions | undefined,
   prefetchedGeo: GeoPage[] | null,
 ): Promise<{ details: PlaceDetails | null; partial: boolean; failed: boolean }> {
-  const summaryPayload = await fetchJson(buildSummaryUrl(title));
+  const summaryPayload = await getJson(buildSummaryUrl(title));
   if (summaryPayload === null) return { details: null, partial: false, failed: true };
   const summary = parseSummary(summaryPayload);
   if (!summary) return { details: null, partial: false, failed: false };
@@ -1071,11 +1059,11 @@ async function detailsForTitle(
   const qid = params.qid ?? summary.wikidataId;
 
   const [mediaPayload, geoPayload, wikidataPayload] = await Promise.all([
-    fetchJson(buildMediaListUrl(summary.title)),
+    getJson(buildMediaListUrl(summary.title)),
     prefetchedGeo || lat === undefined || lon === undefined
       ? Promise.resolve(undefined)
-      : fetchJson(buildGeosearchUrl(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4, opts)),
-    qid ? fetchJson(buildWikidataUrl(qid, opts)) : Promise.resolve(undefined),
+      : getJson(buildGeosearchUrl(Math.round(lat * 1e4) / 1e4, Math.round(lon * 1e4) / 1e4, opts)),
+    qid ? getJson(buildWikidataUrl(qid, opts)) : Promise.resolve(undefined),
   ]);
 
   let partial = false;
@@ -1127,41 +1115,39 @@ async function detailsForTitle(
  */
 export async function aggregatePlaceDetails(
   params: PlaceDetailsParams,
-  fetchJson: JsonFetcher,
+  getJson: JsonFetcher,
   opts?: CoreOptions,
 ): Promise<DetailsAggregate> {
-  const fetchedAtIso = () => new Date().toISOString();
-
   if (params.title !== undefined) {
-    const result = await detailsForTitle(params.title, params, fetchJson, opts, null);
+    const result = await detailsForTitle(params.title, params, getJson, opts, null);
     // Missing/disambiguation title with a coordinate hint → reverse discovery instead of nothing.
     if (!result.details && !result.failed && params.lat !== undefined && params.lon !== undefined) {
-      const reverse = await aggregatePlaceDetails({ lat: params.lat, lon: params.lon, cc: params.cc }, fetchJson, opts);
+      const reverse = await aggregatePlaceDetails({ lat: params.lat, lon: params.lon, cc: params.cc }, getJson, opts);
       return { ...reverse, mode: 'title' };
     }
-    const response: PlaceDetailsResponse = { details: result.details, fetchedAtIso: fetchedAtIso() };
+    const response: PlaceDetailsResponse = { details: result.details, fetchedAtIso: nowIso() };
     if (result.partial) response.partial = true;
     return { response, mode: 'title', failed: result.failed };
   }
 
   const lat = params.lat as number;
   const lon = params.lon as number;
-  const geoPayload = await fetchJson(buildGeosearchUrl(lat, lon, opts));
+  const geoPayload = await getJson(buildGeosearchUrl(lat, lon, opts));
   // MediaWiki reports some failures (including throttling) in an HTTP 200 response.
   if (!isRecord(geoPayload) || 'error' in geoPayload || 'errors' in geoPayload) {
-    return { response: { details: null, fetchedAtIso: fetchedAtIso() }, mode: 'reverse', failed: true };
+    return { response: { details: null, fetchedAtIso: nowIso() }, mode: 'reverse', failed: true };
   }
   const pages = parseGeosearchPages(geoPayload).sort(
     (a, b) => haversineKm(lat, lon, a.lat, a.lon) - haversineKm(lat, lon, b.lat, b.lon),
   );
   const nearest = pages.find((p) => !isEventLike(p));
   if (!nearest || haversineKm(lat, lon, nearest.lat, nearest.lon) > NEARBY_RADIUS_M / 1000) {
-    return { response: { details: null, fetchedAtIso: fetchedAtIso() }, mode: 'reverse', failed: false };
+    return { response: { details: null, fetchedAtIso: nowIso() }, mode: 'reverse', failed: false };
   }
   const result = await detailsForTitle(
     nearest.title,
     { ...params, qid: params.qid ?? nearest.wikidataId },
-    fetchJson,
+    getJson,
     opts,
     pages,
   );
@@ -1169,7 +1155,7 @@ export async function aggregatePlaceDetails(
     result.details.resolvedLat = nearest.lat;
     result.details.resolvedLon = nearest.lon;
   }
-  const response: PlaceDetailsResponse = { details: result.details, fetchedAtIso: fetchedAtIso() };
+  const response: PlaceDetailsResponse = { details: result.details, fetchedAtIso: nowIso() };
   if (result.partial) response.partial = true;
   // Nearest article found but its summary was unreachable → upstream failure (502), not "nothing here".
   return { response, mode: 'reverse', failed: result.failed && !result.details };

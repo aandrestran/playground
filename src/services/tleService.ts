@@ -1,16 +1,12 @@
+import { fetchJson } from '../../api/_lib/http.js';
+import { record } from '../../api/_lib/json.js';
+
 export interface TleRecord {
   noradId: number;
   line1: string;
   line2: string;
   epochIso: string;
   source: 'live' | 'cached';
-}
-
-interface TleApiResponse {
-  satelliteId?: number;
-  line1?: string;
-  line2?: string;
-  date?: string;
 }
 
 const TLE_API_BASE = 'https://tle.ivanstanojevic.me/api/tle';
@@ -84,26 +80,15 @@ export function validateAndParseTle(
 }
 
 async function fetchSingleTle(noradId: number): Promise<TleRecord | null> {
-  const controller = new AbortController();
-  const timeout = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  try {
-    const res = await fetch(`${TLE_API_BASE}/${noradId}`, {
-      signal: controller.signal,
+  const data = record(
+    await fetchJson(`${TLE_API_BASE}/${noradId}`, {
+      timeoutMs: REQUEST_TIMEOUT_MS,
       headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
-      return null;
-    }
-    const data = (await res.json()) as TleApiResponse;
-    if (typeof data.line1 !== 'string' || typeof data.line2 !== 'string') return null;
-    if (data.satelliteId !== undefined && Number(data.satelliteId) !== noradId) return null;
-    return validateAndParseTle(noradId, data.line1, data.line2, data.date);
-  } catch {
-    return null;
-  } finally {
-    globalThis.clearTimeout(timeout);
-  }
+    }),
+  );
+  if (!data || typeof data.line1 !== 'string' || typeof data.line2 !== 'string') return null;
+  if (data.satelliteId !== undefined && Number(data.satelliteId) !== noradId) return null;
+  return validateAndParseTle(noradId, data.line1, data.line2, typeof data.date === 'string' ? data.date : undefined);
 }
 
 /**

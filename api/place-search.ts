@@ -11,7 +11,7 @@ const UPSTREAM_TIMEOUT_MS = 5000;
 
 type SearchOutcome = 'success' | 'partial' | 'empty' | 'error';
 
-function record(outcome: SearchOutcome, startedAt: number): void {
+function recordSearchMetrics(outcome: SearchOutcome, startedAt: number): void {
   metric('place_search.fetch', 1, { outcome });
   metric('place_search.duration_ms', Math.round(performance.now() - startedAt), { outcome });
 }
@@ -44,20 +44,20 @@ export async function GET(request: Request): Promise<Response> {
   }
 
   try {
-    const fetchJson = createJsonFetcher({
+    const getJson = createJsonFetcher({
       timeoutMs: UPSTREAM_TIMEOUT_MS,
       headers: { 'User-Agent': TERRA_USER_AGENT, 'Api-User-Agent': TERRA_USER_AGENT, Accept: 'application/json' },
     });
-    const { response, failed } = await aggregatePlaceSearch(query, fetchJson);
+    const { response, failed } = await aggregatePlaceSearch(query, getJson);
     if (failed) {
-      record('error', startedAt);
+      recordSearchMetrics('error', startedAt);
       return Response.json(
         { error: 'Place search upstreams unavailable' },
         { status: 502, headers: { 'Cache-Control': 'no-store' } },
       );
     }
     const outcome: SearchOutcome = response.results.length === 0 ? 'empty' : response.partial ? 'partial' : 'success';
-    record(outcome, startedAt);
+    recordSearchMetrics(outcome, startedAt);
     return Response.json(response, {
       headers: {
         // Partial (one upstream down) answers are cached briefly so a recovered upstream is picked up quickly.
@@ -67,7 +67,7 @@ export async function GET(request: Request): Promise<Response> {
       },
     });
   } catch {
-    record('error', startedAt);
+    recordSearchMetrics('error', startedAt);
     return Response.json(
       { error: 'Place search failed' },
       { status: 502, headers: { 'Cache-Control': 'no-store' } },

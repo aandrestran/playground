@@ -1,4 +1,4 @@
-"""Tier 1 — feature coverage, one block per selector-contract area (PROJECT.md §3)."""
+"""Tier 1 — feature coverage, one block per area of the HUD."""
 import re
 
 import pytest
@@ -217,6 +217,92 @@ class TestControlDrawer:
         H.wait_hidden(page, H.DRAWER)
 
 
+# ------------------------------------------------------------ live event feeds
+_ONE_VOLCANO = {"events": [{
+    "id": "EONET_1", "title": "Etna", "categories": [{"id": "volcanoes"}],
+    "geometry": [{"date": "2026-12-15T00:00:00Z", "type": "Point", "coordinates": [15.0, 37.75]}],
+}]}
+
+
+class TestEventFeeds:
+    def test_a_feed_that_never_answered_is_unavailable_not_zero(self, make_page):
+        page = make_page(load=False)
+        cors = {"access-control-allow-origin": "*"}
+        page.route(re.compile(r"/api/planetary-events"), lambda route: route.fulfill(status=502, json={"error": "down"}))
+        page.route(re.compile(r"^https://earthquake\.usgs\.gov/"),
+                   lambda route: route.fulfill(status=503, body="down", headers=cors))
+        page.route(re.compile(r"^https://eonet\.gsfc\.nasa\.gov/"), lambda route: route.fulfill(
+            json=_ONE_VOLCANO if "volcanoes" in route.request.url else {"events": []}, headers=cors))
+        H.open_app(page)
+        _open_drawer(page)
+        page.locator("#drawer-info-btn").click()
+        expect(page.locator("#telemetry-hazards")).to_have_text("1 EONET", timeout=H.NET_TIMEOUT_MS)
+        expect(page.locator("#telemetry-quakes")).to_have_text("Unavailable")
+        page.locator("#drawer-info-btn").click()
+        quakes = page.locator(".toggle-row", has=page.locator("#toggle-earthquakes"))
+        expect(quakes.locator(".status-badge")).to_have_text("OFFLINE")
+        expect(quakes.locator(".toggle-sub")).to_have_text("Feed unavailable")
+        # The Events tab lists both feeds, so its header is live while either one is.
+        page.locator("#tab-events").click()
+        expect(page.locator("#events-status-badge")).to_have_text("LIVE")
+        expect(page.locator(".sat-row", has_text="Etna")).to_be_visible()
+
+    def test_values_a_provider_left_out_show_as_unknown(self, make_page):
+        """Before slice 3c a quake without a depth read "Depth 10 km" and an undated event read today's date."""
+        quake = {"id": "us1", "properties": {"mag": 5.8, "place": "Off Miyako, Japan", "time": 1765900000000},
+                 "geometry": {"type": "Point", "coordinates": [142.4, 39.6]}}
+        undated = {"events": [{**_ONE_VOLCANO["events"][0],
+                               "geometry": [{"type": "Point", "coordinates": [15.0, 37.75]}]}]}
+        page = make_page(load=False)
+        cors = {"access-control-allow-origin": "*"}
+        page.route(re.compile(r"/api/planetary-events"), lambda route: route.fulfill(status=502, json={"error": "down"}))
+        page.route(re.compile(r"^https://earthquake\.usgs\.gov/"),
+                   lambda route: route.fulfill(json={"features": [quake]}, headers=cors))
+        page.route(re.compile(r"^https://eonet\.gsfc\.nasa\.gov/"), lambda route: route.fulfill(
+            json=undated if "volcanoes" in route.request.url else {"events": []}, headers=cors))
+        H.open_app(page)
+        _open_drawer(page)
+        page.locator("#tab-events").click()
+        quake_row = page.locator(".sat-row", has_text="Off Miyako, Japan")
+        expect(quake_row.locator(".sat-row-metrics")).to_contain_text("Depth —", timeout=H.NET_TIMEOUT_MS)
+        expect(page.locator(".sat-row", has_text="Etna").locator(".sat-row-metrics")).to_contain_text("Active")
+        quake_row.click()
+        depth = page.locator(H.INSPECTOR).locator(".metric-cell", has_text="Focal Depth").locator(".metric-value")
+        expect(depth).to_have_text("—")
+        H.shot(page, "t1_event_values_left_out")
+
+
+# ---------------------------------------------------------- satellite follow
+class TestSatelliteFollow:
+    def test_hiding_satellites_drops_the_followed_satellite(self, page):
+        """Before 584ead4 the ISS stayed selected, and followed, after its layer was hidden."""
+        H.click(page, "#views-menu-btn")
+        H.need(page, "#views-popover", visible=True)
+        page.locator("#preset-iss").click()
+        follow = H.need(page, "#follow-satellite-btn", visible=True)
+        expect(follow).to_have_text("Following Orbit (Stop)")
+
+        # The follow switch flips following and keeps the ISS selected.
+        follow.click()
+        expect(follow).to_have_text("Follow Spacecraft")
+        follow.click()
+        expect(follow).to_have_text("Following Orbit (Stop)")
+
+        _open_drawer(page)
+        page.locator("#tab-layers").click()
+        toggle = H.need(page, "#toggle-satellites", visible=True)
+        assert toggle.is_checked(), "satellites should start visible"
+        toggle.click()
+        try:
+            H.wait_hidden(page, H.INSPECTOR)
+        finally:
+            # The shared page keeps layer switches between tests.
+            if not toggle.is_checked():
+                toggle.click()
+        page.wait_for_timeout(300)
+        assert not H.is_visible(page, H.INSPECTOR), "showing satellites again must not reselect the ISS"
+
+
 # ----------------------------------------------------------------- time pill
 class TestTimePill:
     def test_pill_controls(self, page):
@@ -297,6 +383,92 @@ class TestInspector:
         assert 1 <= thumbs.count() <= 6, f"expected 1..6 gallery thumbs, got {thumbs.count()}"
         loaded = H.wait_some_image_loaded(page, '[data-testid="place-gallery-thumb"] img')
         assert loaded >= 1, "expected gallery thumbnail images to load"
+
+
+# -------------------------------------------------------------- place weather
+# Open-Meteo sent only the two values the card cannot do without. /api/weather forwards the rest as null.
+_SPARSE_FORECAST = {"current": {"temperature_2m": 9.4, "wind_speed_10m": 12.2}}
+_SPARSE_ROUTE_BODY = {
+    "lat": 48.9, "lon": 2.4, "temperatureC": 9.4, "windSpeedKmh": 12.2, "dailyForecast": [],
+    **dict.fromkeys((
+        "apparentTempC", "humidityPct", "weatherCode", "cloudCoverPct", "pressureHpa", "windDirectionDeg",
+        "observedTimeUtc", "timezone", "timezoneAbbreviation", "utcOffsetSeconds", "isDay",
+        "forecastDateLocal", "dailyHighC", "dailyLowC", "sunriseLocal", "sunsetLocal",
+    )),
+}
+
+
+class TestPlaceWeather:
+    @pytest.mark.parametrize("path", ["route", "direct"])
+    def test_values_the_provider_left_out_show_as_unknown(self, make_page, path):
+        page = make_page(load=False)
+        weather_route = re.compile(r"/api/weather\?")
+        if path == "route":
+            page.route(weather_route, lambda route: route.fulfill(json=_SPARSE_ROUTE_BODY))
+        else:  # the route is down, so the card asks Open-Meteo itself
+            page.route(weather_route, lambda route: route.fulfill(status=502, json={"error": "upstream"}))
+            page.route(re.compile(r"^https://api\.open-meteo\.com/v1/forecast\?"), lambda route: route.fulfill(
+                json=_SPARSE_FORECAST, headers={"access-control-allow-origin": "*"}))
+        H.open_app(page)
+        H.open_place(page, "Paris")
+        strip = page.locator("#weather-strip")
+        expect(strip.locator("#weather-temp")).to_have_text("9.4°C", timeout=H.NET_TIMEOUT_MS)
+        expect(strip.locator(".weather-cond")).to_have_text("—")
+        expect(strip.locator(".weather-feels")).to_have_text("Feels —")
+        expect(strip.locator(".weather-meta > span")).to_have_text(
+            ["Wind 12 km/h", "·", "Clouds —", "·", "— hPa"])
+        expect(strip.locator(".weather-submeta")).to_have_count(0)
+        expect(strip.get_by_test_id("weather-forecast")).to_have_count(0)
+        strip.scroll_into_view_if_needed()
+        H.shot(page, f"t1_place_weather_unknown_{path}")
+
+
+# ------------------------------------------------------------ recorded place flow
+def _number(text: str) -> float:
+    return float(re.search(r"-?\d+(?:\.\d+)?", text).group())
+
+
+class TestRecordedPlaceFlow:
+    """Search → place card, through the real /api/ routes and parsers, against recorded providers.
+
+    The expected values come from the raw provider answers in tests/fixtures/providers/, not from the
+    routes, so a parser that drops or bends a value fails here. Re-record with
+    TERRA_PROVIDERS=record E2E_OFFLINE=0 npm run e2e -- -k TestRecordedPlaceFlow
+    """
+
+    def test_card_shows_what_the_providers_sent(self, page):
+        with (page.expect_response(re.compile(r"/api/weather\?"), timeout=H.NET_TIMEOUT_MS) as weather_answer,
+              page.expect_response(re.compile(r"/api/place-details\?"), timeout=H.NET_TIMEOUT_MS) as details_answer):
+            card = H.open_place(page, "Paris")
+        if weather_answer.value.headers.get(H.PROVIDERS_HEADER) not in ("replay", "record"):
+            pytest.skip("the providers answered live, so there is no recording to compare with")
+        forecast = H.recording_used(weather_answer.value, "https://api.open-meteo.com/v1/forecast?")["body"]
+        summary = H.recording_used(details_answer.value, "https://en.wikipedia.org/api/rest_v1/page/summary/")["body"]
+        now = forecast["current"]
+
+        strip = card.locator("#weather-strip")
+        temp = strip.locator("#weather-temp")
+        expect(temp).to_have_text(re.compile(r"^-?\d+\.\d°[CF]$"), timeout=H.NET_TIMEOUT_MS)
+        fahrenheit = temp.inner_text().endswith("°F")
+        to_unit = (lambda c: c * 9 / 5 + 32) if fahrenheit else (lambda c: c)
+        assert _number(temp.inner_text()) == pytest.approx(to_unit(now["temperature_2m"]), abs=0.051)
+        feels = strip.locator(".weather-feels").inner_text()
+        assert _number(feels) == pytest.approx(to_unit(now["apparent_temperature"]), abs=0.51), feels
+        meta = strip.locator(".weather-meta").inner_text()
+        pressure = re.search(r"(\d+) hPa", meta)
+        assert pressure, f"no pressure in {meta!r}"
+        assert int(pressure[1]) == pytest.approx(now["surface_pressure"], abs=0.51), meta
+        clouds = re.search(r"Clouds (\d+)%", meta)
+        assert clouds and int(clouds[1]) == pytest.approx(now["cloud_cover"], abs=0.51), meta
+        expect(strip.locator(".weather-cond")).not_to_have_text("—")
+        expect(strip.get_by_test_id("weather-forecast").locator(".weather-forecast-row")).to_have_count(
+            len(forecast["daily"]["time"]))
+
+        expect(card.locator("#inspector-place-title")).to_have_text("Paris")
+        opening = " ".join(summary["extract"].split())[:60]
+        expect(card.get_by_test_id("place-summary")).to_contain_text(opening, timeout=H.NET_TIMEOUT_MS)
+        strip.scroll_into_view_if_needed()
+        H.shot(page, "t1_recorded_place_flow")
 
 
 def _open_lightbox(page):

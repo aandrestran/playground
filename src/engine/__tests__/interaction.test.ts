@@ -148,6 +148,30 @@ describe('camera chase acquisition, displaced terrain picking & landmark alignme
     controller.dispose();
   });
 
+  it('reframes the chase view on request, and only while following', () => {
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(0, 0, 3.5);
+    const element = Object.assign(new EventTarget(), { style: {}, ownerDocument: new EventTarget() });
+    const controller = new CameraController(camera, element as unknown as HTMLElement);
+    const satellite = new THREE.Vector3(1.07, 0, 0);
+    const chase = computeChaseCameraPosition(satellite);
+
+    controller.reframeFollow();
+    for (let frame = 0; frame < 30; frame++) controller.update(0.12, satellite);
+    expect(camera.position.distanceTo(new THREE.Vector3(0, 0, 3.5))).toBeLessThan(1e-6);
+
+    controller.setFollowMode(true);
+    for (let frame = 0; frame < 30; frame++) controller.update(0.12, satellite);
+    controller.controls.rotateLeft(0.5);
+    for (let frame = 0; frame < 30; frame++) controller.update(0.12, satellite);
+    expect(camera.position.distanceTo(chase)).toBeGreaterThan(0.001);
+
+    controller.reframeFollow();
+    for (let frame = 0; frame < 30; frame++) controller.update(0.12, satellite);
+    expect(camera.position.distanceTo(chase)).toBeLessThan(1e-6);
+    controller.dispose();
+  });
+
   it('completes antipodal chase-camera acquisition cleanly without ever entering Earth', () => {
     const pausedSatellite = new THREE.Vector3(1.07, 0, 0);
     const cameraPos = new THREE.Vector3(-3.35, 0, 0);

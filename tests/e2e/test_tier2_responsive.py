@@ -138,35 +138,8 @@ def test_mobile_touch_targets(make_page, name, wh):
 
 
 # Phones keep :hover on a tapped element until the next tap, so a hover style would
-# look stuck on. Every :hover rule must sit inside @media (hover: hover).
-LOOSE_HOVER_RULES = """() => {
-  const loose = [];
-  const walk = (rules, guarded) => {
-    for (const rule of rules) {
-      if (rule instanceof CSSMediaRule) {
-        walk(rule.cssRules, guarded || /\\(\\s*hover\\s*:\\s*hover\\s*\\)/.test(rule.media.mediaText));
-      } else if (rule instanceof CSSStyleRule) {
-        if (!guarded && rule.selectorText.includes(':hover')) loose.push(rule.selectorText);
-        if (rule.cssRules && rule.cssRules.length) walk(rule.cssRules, guarded);
-      } else if (rule.cssRules) {
-        walk(rule.cssRules, guarded);
-      }
-    }
-  };
-  for (const sheet of document.styleSheets) {
-    let rules;
-    try { rules = sheet.cssRules; } catch (e) { continue; }  // cross-origin font CSS
-    walk(rules, false);
-  }
-  return loose;
-}"""
-
-
-def test_hover_styles_only_apply_where_a_pointer_can_hover(make_page):
-    page = make_page(1440, 900)
-    assert page.evaluate(LOOSE_HOVER_RULES) == []
-
-
+# look stuck on. src/styles/__tests__/hover.test.ts requires every :hover rule to sit
+# inside @media (hover: hover); this test checks what a phone and a mouse actually show.
 def test_phones_show_no_hover_highlight(make_page):
     hover_bg = "rgba(255, 255, 255, 0.07)"  # --surface-hover
     desktop = make_page(1440, 900)
