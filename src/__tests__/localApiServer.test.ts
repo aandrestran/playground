@@ -215,6 +215,36 @@ describe('cached answers', () => {
     watcher.emit('all', 'change', path.join(root, 'api', '_lib', 'http.ts'));
     expect(await answered()).toEqual({ version: 2 });
   });
+
+  it('are not refilled by a route that was still running when a file under api/ changed', async () => {
+    let version = 1;
+    let started = (): void => {};
+    let finish = (): void => {};
+    const running = new Promise<void>((resolve) => (started = resolve));
+    const root = project({ 'api/counter.ts': '' });
+    const counter: RouteModule = {
+      GET: async () => {
+        const seen = version;
+        if (seen === 1) {
+          started();
+          await new Promise<void>((resolve) => (finish = resolve));
+        }
+        return Response.json({ version: seen }, { headers: { 'cache-control': 'public, s-maxage=3600' } });
+      },
+    };
+    const api = server(root, { 'counter.ts': counter });
+    const watcher = new EventEmitter();
+    forgetAnswersOnApiEdits(watcher as unknown as FSWatcher, root, api);
+    const answered = async () => JSON.parse((await get(api, '/api/counter')).body) as { version: number };
+
+    const first = answered();
+    await running;
+    version = 2;
+    watcher.emit('all', 'change', path.join(root, 'api', 'counter.ts'));
+    finish();
+    expect(await first).toEqual({ version: 1 });
+    expect(await answered()).toEqual({ version: 2 });
+  });
 });
 
 describe('headers', () => {
