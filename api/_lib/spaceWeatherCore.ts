@@ -73,7 +73,7 @@ function newestKpRow(rows: unknown): { row: unknown; kpIndex: number; timeTag: u
     const row: unknown = rows[i];
     const rec = record(row);
     if (rec) {
-      const kpIndex = kpValue(rec.Kp ?? rec.kp ?? rec.kp_index);
+      const kpIndex = kpValue(rec.Kp) ?? kpValue(rec.kp) ?? kpValue(rec.kp_index);
       if (kpIndex !== null) return { row, kpIndex, timeTag: rec.time_tag };
     } else if (Array.isArray(row) && row.length >= 2) {
       const kpIndex = kpValue(row[1]);
