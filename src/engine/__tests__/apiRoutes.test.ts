@@ -763,4 +763,21 @@ describe('place & weather API routes', () => {
     expect(down.headers.get('cache-control')).toBe('no-store');
     expect(metric).toHaveBeenCalledWith('place_details.fetch', 1, { outcome: 'error', mode: 'title' });
   });
+
+  it('serves place names containing an apostrophe instead of 308-redirecting to themselves forever', async () => {
+    mockFetchRoutes([]);
+    // WHATWG URLs always serialize `'` in a query as %27, so that is the only form the routes ever see.
+    for (const first of [
+      "https://terra.local/api/place-search?q=xi'an",
+      "https://terra.local/api/place-details?title=Xi'an",
+    ]) {
+      const handler = first.includes('place-search') ? getPlaceSearch : getPlaceDetails;
+      let res = await handler(new Request(first));
+      if (res.status === 308) {
+        res = await handler(new Request(new URL(res.headers.get('location') as string, first)));
+      }
+      expect(res.status).not.toBe(308);
+      expect(res.status).not.toBe(400);
+    }
+  });
 });

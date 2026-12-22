@@ -271,8 +271,16 @@ export function normalizeSearchQuery(raw: string | null | undefined): string | n
   return collapsed;
 }
 
+/**
+ * `encodeURIComponent` leaves `'` bare, but WHATWG URLs always serialize it as `%27` in a query — so a
+ * canonical string containing a bare apostrophe could never equal `url.search` (endless 308).
+ */
+function encodeQueryValue(value: string): string {
+  return encodeURIComponent(value).replace(/'/g, '%27');
+}
+
 export function canonicalSearchQueryString(normalized: string): string {
-  return `?q=${encodeURIComponent(normalized)}`;
+  return `?q=${encodeQueryValue(normalized)}`;
 }
 
 export interface PlaceDetailsParams {
@@ -335,7 +343,7 @@ export function normalizeDetailsParams(input: {
 /** Canonical `?title=&lat=&lon=&qid=&cc=` (fixed order, title as underscore slug). */
 export function canonicalDetailsQueryString(params: PlaceDetailsParams): string {
   const parts: string[] = [];
-  if (params.title !== undefined) parts.push(`title=${encodeURIComponent(wikiTitleToSlug(params.title))}`);
+  if (params.title !== undefined) parts.push(`title=${encodeQueryValue(wikiTitleToSlug(params.title))}`);
   if (params.lat !== undefined && params.lon !== undefined) {
     parts.push(`lat=${params.lat}`, `lon=${params.lon}`);
   }
