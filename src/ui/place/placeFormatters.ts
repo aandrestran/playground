@@ -392,7 +392,8 @@ export function formatTemp(tempC: number | null, unit: 'C' | 'F', decimals = 1):
   if (tempC === null) return MISSING_VALUE;
   const val = convertTempC(tempC, unit);
   const rounded = decimals === 0 ? String(Math.round(val)) : val.toFixed(decimals);
-  return `${rounded}°${unit}`;
+  // A value that rounds to zero from below would otherwise read "-0.0".
+  return `${Number(rounded) === 0 ? rounded.replace('-', '') : rounded}°${unit}`;
 }
 
 export function formatWind(speedKmh: number, directionDeg: number | null, unit: 'C' | 'F'): string {

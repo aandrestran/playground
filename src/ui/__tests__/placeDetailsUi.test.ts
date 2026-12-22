@@ -331,6 +331,13 @@ describe('weather C/F conversion, wind & 3-day forecast helpers', () => {
     expect(formatTemp(20, 'F', 0)).toBe('68°F');
   });
 
+  it('never shows a negative zero for a temperature that rounds to zero', () => {
+    expect(formatTemp(-0.04, 'C', 1)).toBe('0.0°C');
+    expect(formatTemp(-17.8, 'F', 1)).toBe('0.0°F');
+    expect(formatTemp(-0.4, 'C', 0)).toBe('0°C');
+    expect(formatTemp(-0.06, 'C', 1)).toBe('-0.1°C');
+  });
+
   it('formats wind speed in km/h or mph and extracts local ISO clock times', () => {
     expect(formatWind(20, 315, 'C')).toBe('20 km/h NW');
     expect(formatWind(20, 315, 'F')).toBe('12 mph NW');
