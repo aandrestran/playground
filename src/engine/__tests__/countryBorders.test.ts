@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Vector3 } from 'three';
 import { boundaryVertices, CountryBorders } from '@/engine/CountryBorders';
 import { vector3ToLatLon } from '@/engine/math/geo';
+import { countryCodeFromName } from '@/data/countries';
 
 describe('geographic boundaries', () => {
   it('takes short arcs at the date line without joining independent borders', () => {
@@ -37,5 +38,12 @@ describe('geographic boundaries', () => {
     borders.segments.material.addEventListener('dispose', onDispose);
     borders.dispose();
     expect(onDispose).toHaveBeenCalledTimes(2);
+  });
+
+  it('recognises country names that providers prefix with an article', () => {
+    expect(countryCodeFromName('The Bahamas')).toBe('BS');
+    expect(countryCodeFromName('The Gambia')).toBe('GM');
+    expect(countryCodeFromName('The Netherlands')).toBe('NL');
+    expect(countryCodeFromName('The')).toBeNull();
   });
 });
