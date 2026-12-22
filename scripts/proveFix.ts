@@ -214,7 +214,7 @@ export function localImports(file: string, source: string, files: ReadonlySet<st
   const specifiers = source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.{1,2}\/[^'"]+)['"]/g);
   for (const [, spec] of specifiers) {
     const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
-    const candidates = [target, `${target}.ts`, `${target}.tsx`, `${target}/index.ts`, `${target}/index.tsx`, target.replace(/\.js$/, '.ts')];
+    const candidates = [target, `${target}.ts`, `${target}.tsx`, `${target}/index.ts`, `${target}/index.tsx`, target.replace(/\.js$/, '.ts'), target.replace(/\.jsx?$/, '.tsx')];
     const hit = candidates.find((c) => files.has(c));
     if (hit) found.push(hit);
   }

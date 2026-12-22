@@ -171,6 +171,16 @@ describe('readTypeErrors and uncompiled', () => {
     const out = uncompiled(['src/__tests__/view.test.tsx'], broken, sources);
     expect(out.get('src/__tests__/view.test.tsx')).toMatch(/in src\/__tests__\/harness\/index.tsx, which it imports\)$/);
   });
+
+  it('rules out a test that imports a changed .tsx file by its .js name', () => {
+    const broken = new Map([['src/__tests__/Widget.tsx', "line 2: Cannot find name 'Globe'."]]);
+    const sources = new Map([
+      ['src/__tests__/Widget.tsx', 'export const Widget = () => <Globe />;'],
+      ['src/__tests__/widget.test.tsx', "import { Widget } from './Widget.js';"],
+    ]);
+    const out = uncompiled(['src/__tests__/widget.test.tsx'], broken, sources);
+    expect(out.get('src/__tests__/widget.test.tsx')).toMatch(/in src\/__tests__\/Widget.tsx, which it imports\)$/);
+  });
 });
 
 describe('readJunit', () => {
