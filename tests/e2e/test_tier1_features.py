@@ -193,28 +193,31 @@ class TestControlDrawer:
 
     def test_highlight_slides_to_the_active_segment(self, page):
         """The highlight is one element placed by CSS, so nothing else ties it to the active button."""
-        def offset(group):
-            return page.locator(group).evaluate("""el => {
+        def settles(group, shown=True):
+            # Waits for frames, not a fixed time: software rendering may draw only a few a second.
+            page.wait_for_function("""([group, shown]) => {
+              const el = document.querySelector(group);
               const thumb = getComputedStyle(el, '::before');
-              if (thumb.opacity !== '1') return null;
+              if (!shown) return thumb.opacity === '0';
               const x = parseFloat(thumb.left) + new DOMMatrix(thumb.transform).m41;
               const active = el.querySelector('.is-active');
-              return Math.max(Math.abs(x - active.offsetLeft), Math.abs(parseFloat(thumb.width) - active.offsetWidth));
-            }""")
+              return thumb.opacity === '1' && active !== null
+                && Math.abs(x - active.offsetLeft) < 1
+                && Math.abs(parseFloat(thumb.width) - active.offsetWidth) < 1;
+            }""", arg=[group, shown], timeout=8000)
 
         _open_drawer(page)
         for tab in ("explore", "events", "satellites", "layers"):
             page.locator(f"#tab-{tab}").click()
-            page.wait_for_timeout(500)
-            assert offset(".drawer-tabs") < 1, tab
+            expect(page.locator(f"#tab-{tab}")).to_have_attribute("aria-selected", "true")
+            settles(".drawer-tabs")
         H.click(page, "#time-expand-btn")
         for speed in reversed(H.SPEEDS):  # 1× while live stays live
             page.locator(speed).click()
-            page.wait_for_timeout(500)
-            assert offset("#time-popover .segments") < 1, speed
+            expect(page.locator(speed)).to_have_attribute("aria-pressed", "true")
+            settles("#time-popover .segments")
         page.locator("#time-live-btn").click()
-        page.wait_for_timeout(500)
-        assert offset("#time-popover .segments") is None, "no speed is active while live"
+        settles("#time-popover .segments", shown=False)
 
     def test_advanced_accordion_reveals_specialist_controls(self, page):
         _open_drawer(page)
