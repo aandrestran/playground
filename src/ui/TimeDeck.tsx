@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
+import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group';
 import { formatCoordDD } from '@/engine/math/geo';
+import { GlassSegments, HUD_GLASS, HudSlider } from '@/ui/glassControls';
 
 interface TimeDeckProps {
   simulationDateMs: number;
@@ -68,7 +70,7 @@ export function TimeDeck({
   useEffect(() => {
     if (!expanded) return;
     const first =
-      popoverRef.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]') ??
+      popoverRef.current?.querySelector<HTMLButtonElement>('button[aria-checked="true"]') ??
       popoverRef.current?.querySelector<HTMLButtonElement>('button');
     first?.focus({ preventScroll: true });
   }, [expanded]);
@@ -102,62 +104,40 @@ export function TimeDeck({
         >
           <div className="time-popover-row">
             <span className="time-popover-label">Speed</span>
-            <div className="speed-group" role="group" aria-label="Simulation speed">
-              {SPEED_OPTIONS.map((opt) => {
-                const isSelectedSpeed = !isLiveUtc && timeScale === opt.scale;
-                return (
-                  <button
-                    key={opt.scale}
-                    id={`speed-${opt.scale}`}
-                    type="button"
-                    className={`pill-btn mono${isSelectedSpeed ? ' is-active' : ''}`}
-                    aria-pressed={isSelectedSpeed}
-                    onClick={() => onSetTimeScale(opt.scale)}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
+            <GlassSegments
+              role="radio"
+              aria-label="Simulation speed"
+              className="speed-group mono"
+              options={SPEED_OPTIONS.map((opt) => ({ value: opt.scale, label: opt.label, id: `speed-${opt.scale}` }))}
+              value={!isLiveUtc && SPEED_OPTIONS.some((opt) => opt.scale === timeScale) ? timeScale : null}
+              fallback={SPEED_OPTIONS[0].scale}
+              onChange={onSetTimeScale}
+            />
           </div>
 
-          <label className="slider-group">
-            <span className="slider-meta">
-              <span>Time of day</span>
-              <span className="mono">{timeLabel}</span>
-            </span>
-            <input
-              id="scrub-time-of-day"
-              type="range"
-              className="terra-range"
-              min={0}
-              max={1439}
-              step={1}
-              value={utcMinutes}
-              aria-valuetext={timeLabel}
-              onChange={(e) => handleTimeScrub(Number(e.target.value))}
-            />
-          </label>
+          <HudSlider
+            id="scrub-time-of-day"
+            label="Time of day"
+            valueLabel={timeLabel}
+            valueText={timeLabel}
+            min={0}
+            max={1439}
+            step={1}
+            value={utcMinutes}
+            onChange={handleTimeScrub}
+          />
 
-          <label className="slider-group">
-            <span className="slider-meta">
-              <span>Season · day of year</span>
-              <span className="mono">
-                {dateLabel} · Day {dayOfYear}
-              </span>
-            </span>
-            <input
-              id="scrub-day-of-year"
-              type="range"
-              className="terra-range"
-              min={1}
-              max={daysInYear}
-              step={1}
-              value={dayOfYear}
-              aria-valuetext={`${dateLabel} (Day ${dayOfYear} of ${daysInYear})`}
-              onChange={(e) => handleDayScrub(Number(e.target.value))}
-            />
-          </label>
+          <HudSlider
+            id="scrub-day-of-year"
+            label="Season · day of year"
+            valueLabel={`${dateLabel} · Day ${dayOfYear}`}
+            valueText={`${dateLabel} (Day ${dayOfYear} of ${daysInYear})`}
+            min={1}
+            max={daysInYear}
+            step={1}
+            value={dayOfYear}
+            onChange={handleDayScrub}
+          />
 
           <div className="time-popover-foot mono">
             <span>Subsolar point</span>
@@ -168,16 +148,15 @@ export function TimeDeck({
         </div>
       )}
 
-      <section className="time-pill glass-panel" aria-label="Simulation time">
+      <GlassButtonGroup size="lg" className={`time-pill ${HUD_GLASS}`} aria-label="Simulation time">
         <span
           className={`time-status-dot${isLiveUtc ? ' is-live' : isPlaying ? ' is-running' : ''}`}
           role="img"
           aria-label={statusLabel}
           title={statusLabel}
         />
-        <button
+        <GlassButtonGroupItem
           id="time-play-pause-btn"
-          type="button"
           className="time-icon-btn"
           aria-pressed={isPlaying}
           onClick={onTogglePlay}
@@ -194,7 +173,7 @@ export function TimeDeck({
               <path d="M7 5v14l12-7z" />
             </svg>
           )}
-        </button>
+        </GlassButtonGroupItem>
 
         <time id="utc-clock" className="utc-clock mono" dateTime={d.toISOString()} aria-live="off">
           <span className="utc-clock-date">{isoDate} </span>
@@ -202,20 +181,18 @@ export function TimeDeck({
           <span className="utc-clock-zone"> UTC</span>
         </time>
 
-        <button
+        <GlassButtonGroupItem
           id="time-live-btn"
-          type="button"
-          className={`live-chip mono${isLiveUtc ? ' is-live' : ''}`}
+          className="time-live-btn mono"
           aria-pressed={isLiveUtc}
           onClick={onSetLiveUtc}
           title={isLiveUtc ? 'Synced to live UTC' : 'Return to live UTC time'}
         >
           {isLiveUtc ? 'LIVE' : '↺ LIVE'}
-        </button>
+        </GlassButtonGroupItem>
 
-        <button
+        <GlassButtonGroupItem
           id="time-expand-btn"
-          type="button"
           className={`time-icon-btn${expanded ? ' is-active' : ''}`}
           aria-expanded={expanded}
           aria-controls="time-popover"
@@ -235,8 +212,8 @@ export function TimeDeck({
           >
             <path d="m6 15 6-6 6 6" />
           </svg>
-        </button>
-      </section>
+        </GlassButtonGroupItem>
+      </GlassButtonGroup>
     </div>
   );
 }

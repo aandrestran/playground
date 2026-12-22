@@ -8,12 +8,21 @@ import { describe, expect, it } from 'vitest';
 
 const ROOT = new URL('../../', import.meta.url);
 
-/** Every .ts and .tsx file under api/ and src/, except tests and type declarations, as `api/x.ts`. */
+/** Copied from the Liquid Glass kit and kept as published, so these rules do not apply to it. */
+const VENDORED = 'src/components/liquid-glass/';
+
+/** Every .ts and .tsx file under api/ and src/, except tests, type declarations and the vendored kit, as `api/x.ts`. */
 function sourceFiles(): string[] {
   return ['api', 'src'].flatMap((dir) =>
     readdirSync(new URL(`${dir}/`, ROOT), { recursive: true, encoding: 'utf8' })
       .map((file) => `${dir}/${file.replaceAll('\\', '/')}`)
-      .filter((file) => /\.tsx?$/.test(file) && !file.endsWith('.d.ts') && !file.includes('/__tests__/')),
+      .filter(
+        (file) =>
+          /\.tsx?$/.test(file) &&
+          !file.endsWith('.d.ts') &&
+          !file.includes('/__tests__/') &&
+          !file.startsWith(VENDORED),
+      ),
   );
 }
 

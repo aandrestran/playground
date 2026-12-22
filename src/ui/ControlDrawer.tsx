@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { formatCoordDD } from '@/engine/math/geo';
 import { ExplorePanel, type ExplorePanelProps } from './explore/ExplorePanel';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import { itemsToShow } from '@/engine/eventFeeds';
 import { combinedFeedStatus } from '@/ui/feedStatus';
+import { CloseIcon, GlassSegments, HudButton, HudIconButton, HudSlider, LayerSwitch } from '@/ui/glassControls';
 import { formatDepthKm } from '@/ui/place/placeFormatters';
 import type {
   EventFeed,
@@ -99,7 +100,8 @@ interface SwitchRowProps {
   /** Tooltip-only description, keeps the core list calm. */
   hint?: string;
   checked: boolean;
-  onToggle: () => void;
+  setting: keyof LayerSettings;
+  onUpdate: (patch: Partial<LayerSettings>) => void;
   nested?: boolean;
   /** Parent layer is off: still operable, visually de-emphasised. */
   inactive?: boolean;
@@ -109,13 +111,13 @@ interface SwitchRowProps {
   };
 }
 
-function SwitchRow({ id, label, sublabel, hint, checked, onToggle, nested, inactive, badge }: SwitchRowProps) {
+function SwitchRow({ id, label, sublabel, hint, checked, setting, onUpdate, nested, inactive, badge }: SwitchRowProps) {
   return (
     <div
       className={`toggle-row${nested ? ' is-nested' : ''}${inactive ? ' is-inactive' : ''}`}
       title={hint}
     >
-      <div className="toggle-text" onClick={onToggle}>
+      <div className="toggle-text" onClick={() => onUpdate({ [setting]: !checked })}>
         <span className="toggle-title-row">
           <span className="toggle-title">{label}</span>
           {badge && (
@@ -126,15 +128,7 @@ function SwitchRow({ id, label, sublabel, hint, checked, onToggle, nested, inact
         </span>
         {sublabel && <span className="toggle-sub">{sublabel}</span>}
       </div>
-      <button
-        id={id}
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        className={`switch-btn${checked ? ' is-on' : ''}`}
-        onClick={onToggle}
-      />
+      <LayerSwitch id={id} label={label} checked={checked} setting={setting} onUpdate={onUpdate} />
     </div>
   );
 }
@@ -174,16 +168,11 @@ export function ControlDrawer({
   const [eventFilter, setEventFilter] = useState<EventFilter>('all');
   const [infoOpen, setInfoOpen] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const tabRefs = useRef<Partial<Record<DrawerTab, HTMLButtonElement | null>>>({});
 
   // Move focus into the drawer when it opens so keyboard users land on the tablist.
   useEffect(() => {
-    tabRefs.current.layers?.focus({ preventScroll: true });
+    document.getElementById('tab-layers')?.focus({ preventScroll: true });
   }, []);
-
-  const toggle = (key: keyof LayerSettings) => {
-    onUpdateLayers({ [key]: !layers[key] } as Partial<LayerSettings>);
-  };
 
   const cloudBadge = !layers.liveClouds
     ? { text: 'NASA', isLive: false }
@@ -268,20 +257,9 @@ export function ControlDrawer({
     }
   }, [eventFilter, telemetry.earthquakes, telemetry.naturalEvents]);
 
-  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
-    let nextIdx: number | null = null;
-    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % DRAWER_TABS.length;
-    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + DRAWER_TABS.length) % DRAWER_TABS.length;
-    else if (e.key === 'Home') nextIdx = 0;
-    else if (e.key === 'End') nextIdx = DRAWER_TABS.length - 1;
-
-    if (nextIdx !== null) {
-      e.preventDefault();
-      const nextTab = DRAWER_TABS[nextIdx].id;
-      setTab(nextTab);
-      setInfoOpen(false);
-      tabRefs.current[nextTab]?.focus();
-    }
+  const openTab = (next: DrawerTab) => {
+    setTab(next);
+    setInfoOpen(false);
   };
 
   const elevationFactorLabel = `${(layers.displacementScale / 0.018).toFixed(1)}×`;
@@ -295,10 +273,9 @@ export function ControlDrawer({
       <div className="drawer-header">
         <h2 className="drawer-title">{infoOpen ? 'Telemetry & credits' : 'Layers & data'}</h2>
         <div className="drawer-header-actions">
-          <button
+          <HudIconButton
             id="drawer-info-btn"
-            type="button"
-            className={`drawer-icon-btn${infoOpen ? ' is-active' : ''}`}
+            tone={infoOpen ? 'primary' : 'quiet'}
             aria-expanded={infoOpen}
             aria-controls={infoOpen ? 'drawer-info-panel' : undefined}
             aria-label={infoOpen ? 'Hide telemetry, shortcuts and credits' : 'Show telemetry, shortcuts and credits'}
@@ -309,47 +286,27 @@ export function ControlDrawer({
               <circle cx="12" cy="12" r="9" />
               <path d="M12 11v6M12 7.5v.01" />
             </svg>
-          </button>
-          <button
+          </HudIconButton>
+          <HudIconButton
             id="drawer-close-btn"
-            type="button"
-            className="drawer-icon-btn"
             aria-label="Close layers panel"
             title="Close (Esc)"
             onClick={onClose}
           >
-            ✕
-          </button>
+            <CloseIcon />
+          </HudIconButton>
         </div>
       </div>
 
-      <div className="drawer-tabs" role="tablist" aria-label="Control panels">
-        {DRAWER_TABS.map((t, idx) => {
-          const isActive = !infoOpen && tab === t.id;
-          return (
-            <button
-              key={t.id}
-              id={`tab-${t.id}`}
-              ref={(el) => {
-                tabRefs.current[t.id] = el;
-              }}
-              type="button"
-              role="tab"
-              tabIndex={tab === t.id ? 0 : -1}
-              aria-selected={isActive}
-              aria-controls={isActive ? `panel-${t.id}` : undefined}
-              className={`drawer-tab${isActive ? ' is-active' : ''}`}
-              onClick={() => {
-                setTab(t.id);
-                setInfoOpen(false);
-              }}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
-            >
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
+      <GlassSegments
+        role="tab"
+        aria-label="Control panels"
+        className="drawer-tabs"
+        options={DRAWER_TABS.map((t) => ({ value: t.id, label: t.label, id: `tab-${t.id}`, controls: `panel-${t.id}` }))}
+        value={infoOpen ? null : tab}
+        fallback={tab}
+        onChange={openTab}
+      />
 
       {!infoOpen && (
       <div
@@ -367,7 +324,8 @@ export function ControlDrawer({
               label="Clouds"
               hint={layers.liveClouds && telemetry.cloudSyncStatus === 'live' ? 'Live EUMETSAT weather satellite imagery' : 'Animated NASA cloud mosaic'}
               checked={layers.clouds}
-              onToggle={() => toggle('clouds')}
+              setting="clouds"
+              onUpdate={onUpdateLayers}
               badge={layers.clouds ? cloudBadge : undefined}
             />
             <SwitchRow
@@ -375,14 +333,16 @@ export function ControlDrawer({
               label="City lights"
               hint="HDR night-side urban illumination (Black Marble)"
               checked={layers.cityLights}
-              onToggle={() => toggle('cityLights')}
+              setting="cityLights"
+              onUpdate={onUpdateLayers}
             />
             <SwitchRow
               id="toggle-auroras"
               label="Auroras"
               hint="Volumetric night-side auroral curtains"
               checked={layers.auroras}
-              onToggle={() => toggle('auroras')}
+              setting="auroras"
+              onUpdate={onUpdateLayers}
               badge={layers.auroras ? auroraBadge : undefined}
             />
             <SwitchRow
@@ -390,7 +350,8 @@ export function ControlDrawer({
               label="3D terrain"
               hint="GEBCO vertex displacement & mountain normals"
               checked={layers.terrainRelief}
-              onToggle={() => toggle('terrainRelief')}
+              setting="terrainRelief"
+              onUpdate={onUpdateLayers}
             />
 
             <SwitchRow
@@ -398,14 +359,16 @@ export function ControlDrawer({
               label="Country borders"
               hint="Approximate land borders from Natural Earth"
               checked={layers.countryBorders}
-              onToggle={() => toggle('countryBorders')}
+              setting="countryBorders"
+              onUpdate={onUpdateLayers}
             />
             <SwitchRow
               id="toggle-graticule"
               label="Latitude & longitude"
               hint="15° grid with a brighter equator and prime meridian"
               checked={layers.graticule}
-              onToggle={() => toggle('graticule')}
+              setting="graticule"
+              onUpdate={onUpdateLayers}
             />
             <span className="section-label">Live events</span>
             <SwitchRow
@@ -417,7 +380,8 @@ export function ControlDrawer({
                 loaded: (quakes, cached) => `${quakes.length} ${cached ? 'cached' : 'live'} · USGS M2.5+ 24h`,
               })}
               checked={layers.earthquakes}
-              onToggle={() => toggle('earthquakes')}
+              setting="earthquakes"
+              onUpdate={onUpdateLayers}
               badge={quakesBadge}
             />
             <SwitchRow
@@ -430,7 +394,8 @@ export function ControlDrawer({
                   `${events.filter(isNotWildfire).length} ${cached ? 'cached' : 'active'} · NASA EONET`,
               })}
               checked={layers.naturalEvents}
-              onToggle={() => toggle('naturalEvents')}
+              setting="naturalEvents"
+              onUpdate={onUpdateLayers}
             />
 
             <span className="section-label">Space</span>
@@ -439,21 +404,24 @@ export function ControlDrawer({
               label="Satellites"
               hint="Live SGP4 trajectories (ISS, Hubble, NOAA…)"
               checked={layers.satellites}
-              onToggle={() => toggle('satellites')}
+              setting="satellites"
+              onUpdate={onUpdateLayers}
             />
             <SwitchRow
               id="toggle-landmarks"
               label="Landmarks"
               hint="Cities, natural wonders & spaceports"
               checked={layers.landmarks}
-              onToggle={() => toggle('landmarks')}
+              setting="landmarks"
+              onUpdate={onUpdateLayers}
             />
             <SwitchRow
               id="toggle-moon"
               label="Moon"
               hint="Real-time phase & NASA LRO crater relief"
               checked={layers.moon}
-              onToggle={() => toggle('moon')}
+              setting="moon"
+              onUpdate={onUpdateLayers}
             />
 
             <button
@@ -481,14 +449,16 @@ export function ControlDrawer({
                   label="Rayleigh / Mie atmosphere"
                   sublabel="Horizon glow & terminator scattering"
                   checked={layers.atmosphere}
-                  onToggle={() => toggle('atmosphere')}
+                  setting="atmosphere"
+                  onUpdate={onUpdateLayers}
                 />
                 <SwitchRow
                   id="toggle-live-clouds"
                   label="Live satellite clouds"
                   sublabel={layers.clouds ? liveCloudSub : 'Applies when Clouds is on'}
                   checked={layers.liveClouds}
-                  onToggle={() => toggle('liveClouds')}
+                  setting="liveClouds"
+                  onUpdate={onUpdateLayers}
                   nested
                   inactive={!layers.clouds}
                   badge={cloudBadge}
@@ -498,7 +468,8 @@ export function ControlDrawer({
                   label="Cloud shadows"
                   sublabel={layers.clouds ? 'Solar shadow raycast onto the surface' : 'Applies when Clouds is on'}
                   checked={layers.cloudShadows}
-                  onToggle={() => toggle('cloudShadows')}
+                  setting="cloudShadows"
+                  onUpdate={onUpdateLayers}
                   nested
                   inactive={!layers.clouds}
                 />
@@ -509,28 +480,24 @@ export function ControlDrawer({
                   label="Live NOAA OVATION"
                   sublabel={layers.auroras ? liveAuroraSub : 'Applies when Auroras is on'}
                   checked={layers.liveAurora}
-                  onToggle={() => toggle('liveAurora')}
+                  setting="liveAurora"
+                  onUpdate={onUpdateLayers}
                   nested
                   inactive={!layers.auroras}
                   badge={auroraBadge}
                 />
-                <label className={`slider-group is-nested${layers.terrainRelief ? '' : ' is-inactive'}`}>
-                  <span className="slider-meta">
-                    <span>Elevation exaggeration</span>
-                    <span className="mono">{elevationFactorLabel}</span>
-                  </span>
-                  <input
-                    id="slider-displacement"
-                    type="range"
-                    className="terra-range"
-                    min={0.004}
-                    max={0.048}
-                    step={0.002}
-                    value={layers.displacementScale}
-                    aria-valuetext={`${elevationFactorLabel} vertical exaggeration`}
-                    onChange={(e) => onUpdateLayers({ displacementScale: Number(e.target.value) })}
-                  />
-                </label>
+                <HudSlider
+                  id="slider-displacement"
+                  className={`is-nested${layers.terrainRelief ? '' : ' is-inactive'}`}
+                  label="Elevation exaggeration"
+                  valueLabel={elevationFactorLabel}
+                  valueText={`${elevationFactorLabel} vertical exaggeration`}
+                  min={0.004}
+                  max={0.048}
+                  step={0.002}
+                  value={layers.displacementScale}
+                  onChange={(displacementScale) => onUpdateLayers({ displacementScale })}
+                />
 
                 <span className="section-label">Events</span>
                 <SwitchRow
@@ -543,7 +510,8 @@ export function ControlDrawer({
                       `${events.filter(isWildfire).length} ${cached ? 'cached' : 'open'} EONET hotspots (opt-in)`,
                   })}
                   checked={layers.wildfires}
-                  onToggle={() => toggle('wildfires')}
+                  setting="wildfires"
+                  onUpdate={onUpdateLayers}
                 />
 
                 <span className="section-label">Moon &amp; orbit</span>
@@ -552,7 +520,8 @@ export function ControlDrawer({
                   label="True Moon distance (60.3 R⊕)"
                   sublabel={layers.moon ? 'Physical scale vs orbital showcase' : 'Applies when Moon is on'}
                   checked={layers.trueMoonScale}
-                  onToggle={() => toggle('trueMoonScale')}
+                  setting="trueMoonScale"
+                  onUpdate={onUpdateLayers}
                   nested
                   inactive={!layers.moon}
                 />
@@ -561,7 +530,8 @@ export function ControlDrawer({
                   label="23.44° axial obliquity"
                   sublabel="Tilt Earth’s axis relative to the ecliptic"
                   checked={layers.eclipticTilt}
-                  onToggle={() => toggle('eclipticTilt')}
+                  setting="eclipticTilt"
+                  onUpdate={onUpdateLayers}
                 />
               </div>
             )}
@@ -592,16 +562,15 @@ export function ControlDrawer({
                   { id: 'wildfires', label: `Fires (${feedTally(telemetry.naturalEvents, isWildfire)})` },
                 ] as { id: EventFilter; label: string }[]
               ).map((f) => (
-                <button
+                <HudButton
                   key={f.id}
                   id={`event-filter-${f.id}`}
-                  type="button"
                   aria-pressed={eventFilter === f.id}
-                  className={`event-filter-btn mono${eventFilter === f.id ? ' is-active' : ''}`}
+                  tone={eventFilter === f.id ? 'primary' : 'quiet'}
                   onClick={() => setEventFilter(f.id)}
                 >
                   {f.label}
-                </button>
+                </HudButton>
               ))}
             </div>
 

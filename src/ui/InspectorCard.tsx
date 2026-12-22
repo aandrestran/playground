@@ -18,6 +18,7 @@ import type {
 import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
 import { formatDepthKm } from '@/ui/place/placeFormatters';
 import { BookmarkIcon } from '@/ui/explore/ExplorePanel';
+import { CloseIcon, HudButton, HudIconButton } from '@/ui/glassControls';
 
 interface InspectorCardProps {
   bookmark?: { saved: boolean; onToggle: () => void };
@@ -142,15 +143,13 @@ export function InspectorCard({
                   : 'Measure 3D Distance'}
             </h2>
           </div>
-          <button
+          <HudIconButton
             id="inspector-close-btn"
-            type="button"
-            className="inspector-close"
             onClick={onClearMeasurement}
             aria-label="Close measurement"
           >
-            ✕
-          </button>
+            <CloseIcon />
+          </HudIconButton>
         </div>
 
         {!measurement && (
@@ -216,23 +215,22 @@ export function InspectorCard({
 
         <div className="inspector-actions">
           {measurement?.end && (
-            <button
+            <HudButton
               id="measure-new-btn"
-              type="button"
-              className="action-btn is-primary"
+              tone="primary"
+              className="flex-1"
               onClick={onRestartMeasurement}
             >
               New Arc
-            </button>
+            </HudButton>
           )}
-          <button
+          <HudButton
             id="measure-clear-btn"
-            type="button"
-            className="action-btn"
+            className="flex-1"
             onClick={onClearMeasurement}
           >
             {measurement ? 'Clear Arc' : 'Cancel'}
-          </button>
+          </HudButton>
         </div>
       </section>
     );
@@ -261,15 +259,13 @@ export function InspectorCard({
               </div>
               <h2 className="inspector-title">{eq.place}</h2>
             </div>
-            <button
+            <HudIconButton
               id="inspector-close-btn"
-              type="button"
-              className="inspector-close"
               onClick={onClose}
               aria-label="Close inspector"
             >
-              ✕
-            </button>
+              <CloseIcon />
+            </HudIconButton>
           </div>
 
           <div className="metric-grid">
@@ -295,18 +291,17 @@ export function InspectorCard({
           </div>
 
           <div className="inspector-actions">
-            <button
+            <HudButton
               id="inspector-zoom-btn"
-              type="button"
-              className="action-btn is-primary"
+              tone="primary"
+              className="flex-1"
               onClick={onZoomCloser}
             >
               Fly Closer
-            </button>
-            <button
+            </HudButton>
+            <HudButton
               id="inspector-measure-btn"
-              type="button"
-              className="action-btn"
+              className="flex-1"
               onClick={() =>
                 onStartMeasureFrom({
                   lat: eq.lat,
@@ -316,16 +311,13 @@ export function InspectorCard({
               }
             >
               Measure
-            </button>
+            </HudButton>
             {safeUrl && (
-              <a
-                className="action-btn action-link"
-                href={safeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                USGS ↗
-              </a>
+              <HudButton asChild className="flex-1">
+                <a href={safeUrl} target="_blank" rel="noopener noreferrer">
+                  USGS ↗
+                </a>
+              </HudButton>
             )}
           </div>
         </section>
@@ -350,15 +342,13 @@ export function InspectorCard({
             </div>
             <h2 className="inspector-title">{ev.title}</h2>
           </div>
-          <button
+          <HudIconButton
             id="inspector-close-btn"
-            type="button"
-            className="inspector-close"
             onClick={onClose}
             aria-label="Close inspector"
           >
-            ✕
-          </button>
+            <CloseIcon />
+          </HudIconButton>
         </div>
 
         <div className="metric-grid">
@@ -375,31 +365,27 @@ export function InspectorCard({
         </div>
 
         <div className="inspector-actions">
-          <button
+          <HudButton
             id="inspector-zoom-btn"
-            type="button"
-            className="action-btn is-primary"
+            tone="primary"
+            className="flex-1"
             onClick={onZoomCloser}
           >
             Fly Closer
-          </button>
-          <button
+          </HudButton>
+          <HudButton
             id="inspector-measure-btn"
-            type="button"
-            className="action-btn"
+            className="flex-1"
             onClick={() => onStartMeasureFrom({ lat: ev.lat, lon: ev.lon, label: ev.title })}
           >
             Measure
-          </button>
+          </HudButton>
           {safeUrl && (
-            <a
-              className="action-btn action-link"
-              href={safeUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Source ↗
-            </a>
+            <HudButton asChild className="flex-1">
+              <a href={safeUrl} target="_blank" rel="noopener noreferrer">
+                Source ↗
+              </a>
+            </HudButton>
           )}
         </div>
       </section>
@@ -417,15 +403,13 @@ export function InspectorCard({
             </div>
             <h2 className="inspector-title">{selectedSatellite.name}</h2>
           </div>
-          <button
+          <HudIconButton
             id="inspector-close-btn"
-            type="button"
-            className="inspector-close"
             onClick={onClose}
             aria-label="Close inspector"
           >
-            ✕
-          </button>
+            <CloseIcon />
+          </HudIconButton>
         </div>
 
         <p className="inspector-sub" style={{ margin: 0 }}>
@@ -456,14 +440,14 @@ export function InspectorCard({
         </div>
 
         <div className="inspector-actions">
-          <button
+          <HudButton
             id="follow-satellite-btn"
-            type="button"
-            className={`action-btn${isFollowingSatellite ? ' is-primary' : ''}`}
+            tone={isFollowingSatellite ? 'primary' : 'quiet'}
+            className="flex-1"
             onClick={() => onToggleFollowSatellite(selectedSatellite.noradId)}
           >
             {isFollowingSatellite ? 'Following Orbit (Stop)' : 'Follow Spacecraft'}
-          </button>
+          </HudButton>
         </div>
       </section>
     );
@@ -524,15 +508,20 @@ export function InspectorCard({
         </div>
         <div className="place-header-actions">
           {bookmark && (
-            <button id="bookmark-place-btn" type="button" className="bookmark-btn"
-              aria-pressed={bookmark.saved} aria-label="Save place"
+            <HudIconButton
+              id="bookmark-place-btn"
+              className="bookmark-btn"
+              aria-pressed={bookmark.saved}
+              aria-label="Save place"
               title={bookmark.saved ? 'Remove from saved places' : 'Save place'}
-              onClick={bookmark.onToggle}>
+              onClick={bookmark.onToggle}
+            >
               <BookmarkIcon filled={bookmark.saved} />
-            </button>
+            </HudIconButton>
           )}
-          <button id="inspector-close-btn" type="button" className="inspector-close"
-            onClick={onClose} aria-label="Close inspector">✕</button>
+          <HudIconButton id="inspector-close-btn" onClick={onClose} aria-label="Close inspector">
+            <CloseIcon />
+          </HudIconButton>
         </div>
       </div>
 

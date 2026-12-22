@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { localApi } from './scripts/localApi.ts';
 import { textureVariants } from './scripts/textureVariants.ts';
 
 export default defineConfig({
-  plugins: [react(), textureVariants(), localApi()],
+  plugins: [react(), tailwindcss(), textureVariants(), localApi()],
   resolve: {
     alias: {
       '@': decodeURIComponent(new URL('./src', import.meta.url).pathname),
