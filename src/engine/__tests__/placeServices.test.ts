@@ -488,6 +488,12 @@ describe('placeDetailsService', () => {
     expect(sanitizePlaceDetails({ photos: [] })).toBeNull();
     expect(sanitizePlaceDetails({ title: 'X' })).toMatchObject({ title: 'X', photos: [], nearby: [], source: 'wikipedia' });
   });
+
+  it('sanitizePlaceDetails never cuts an astral character in half when capping long text', () => {
+    const details = sanitizePlaceDetails({ title: 'X', wikiTitle: `${'a'.repeat(199)}\u{1F30D}tail` });
+    expect(details?.wikiTitle).toBe('a'.repeat(199));
+    expect(() => encodeURIComponent(details?.wikiTitle ?? '')).not.toThrow();
+  });
 });
 
 describe('weatherService upgrades', () => {
