@@ -623,9 +623,68 @@ kbd {
   color: var(--text-muted);
 }
 
-.speed-group {
-  display: flex;
-  gap: 4px;
+/* Segmented control for tabs and speeds: equal columns, and one highlight that slides to the active one. */
+.segments {
+  --segment-pad: 3px;
+  --segment-gap: 4px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--segment-gap);
+  padding: var(--segment-pad);
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.segments::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--segment-pad);
+  left: var(--segment-pad);
+  width: calc((100% - 2 * var(--segment-pad) - 3 * var(--segment-gap)) / 4);
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.17);
+  opacity: 0;
+  transform: translateX(calc(var(--segment, 0) * (100% + var(--segment-gap))));
+  transition: transform var(--transition-smooth), opacity var(--transition-fast);
+}
+
+.segments:has(> .is-active)::before {
+  opacity: 1;
+}
+
+.segments:has(> .is-active:nth-child(2)) {
+  --segment: 1;
+}
+
+.segments:has(> .is-active:nth-child(3)) {
+  --segment: 2;
+}
+
+.segments:has(> .is-active:nth-child(4)) {
+  --segment: 3;
+}
+
+.segment {
+  position: relative;
+  min-height: var(--hud-button-h);
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: color var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .segment:hover {
+    color: var(--text-primary);
+  }
+}
+
+.segment.is-active {
+  color: var(--text-primary);
 }
 
 .time-popover-foot {
@@ -635,30 +694,6 @@ kbd {
   color: var(--text-muted);
   padding-top: 8px;
   border-top: 1px solid var(--border-subtle);
-}
-
-.pill-btn {
-  min-height: 28px;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  font-size: 0.7rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  border: 1px solid transparent;
-  transition: all var(--transition-fast);
-}
-
-@media (hover: hover) {
-  .pill-btn:hover {
-    color: var(--text-primary);
-    background: var(--surface-hover);
-  }
-}
-
-.pill-btn.is-active {
-  color: var(--text-primary);
-  background: var(--surface-active);
-  border-color: var(--border-strong);
 }
 
 .slider-group {
@@ -719,9 +754,9 @@ kbd {
 .terra-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -5px;
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
   border-radius: 50%;
   background: var(--text-primary);
   border: 2px solid #0b111b;
@@ -736,8 +771,8 @@ kbd {
 }
 
 .terra-range::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--text-primary);
   border: 2px solid #0b111b;
@@ -797,8 +832,8 @@ kbd {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 12px;
   border-radius: var(--radius-pill);
   font-size: 0.72rem;
   font-weight: 500;
@@ -845,7 +880,7 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 8px 4px 16px;
+  padding: 8px 12px 8px 16px;
 }
 
 .drawer-title {
@@ -858,12 +893,12 @@ kbd {
 
 .drawer-header-actions {
   display: flex;
-  gap: 2px;
+  gap: 8px;
 }
 
 .drawer-icon-btn {
-  width: 32px;
-  height: 32px;
+  width: var(--hud-button-h);
+  height: var(--hud-button-h);
   border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
@@ -886,35 +921,11 @@ kbd {
 }
 
 .drawer-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  margin: 0 8px;
-  padding: 3px;
-  gap: 3px;
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.035);
+  margin: 0 12px;
 }
 
-.drawer-tab {
-  min-height: 30px;
-  padding: 5px 4px;
-  border-radius: 6px;
-  font-size: 0.72rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  transition: all var(--transition-fast);
-  white-space: nowrap;
-}
-
-@media (hover: hover) {
-  .drawer-tab:hover {
-    color: var(--text-primary);
-  }
-}
-
-.drawer-tab.is-active {
-  color: var(--text-primary);
-  background: var(--surface-active);
+.drawer-tabs .segment {
+  padding: 0 4px;
 }
 
 .accordion-toggle {
@@ -1069,10 +1080,10 @@ kbd {
 
 .switch-btn {
   position: relative;
-  width: 34px;
-  height: 19px;
+  width: 40px;
+  height: 24px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.22);
   transition: background var(--transition-fast);
   flex-shrink: 0;
 }
@@ -1082,20 +1093,20 @@ kbd {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 15px;
-  height: 15px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
-  background: var(--text-secondary);
-  transition: transform var(--transition-fast), background var(--transition-fast);
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform var(--transition-fast);
 }
 
 .switch-btn.is-on {
-  background: rgba(56, 189, 248, 0.45);
+  background: var(--accent-orbital-strong);
 }
 
 .switch-btn.is-on::after {
-  transform: translateX(15px);
-  background: #e0f2fe;
+  transform: translateX(16px);
 }
 
 /* Satellite Roster */
@@ -1202,13 +1213,14 @@ kbd {
 .event-filter-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px;
 }
 
 .event-filter-btn {
-  padding: 4px 8px;
+  min-height: var(--hud-button-h);
+  padding: 0 11px;
   border-radius: var(--radius-pill);
-  font-size: 0.65rem;
+  font-size: 0.7rem;
   color: var(--text-secondary);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-subtle);
@@ -1496,9 +1508,10 @@ kbd {
 }
 
 .inspector-close {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  flex-shrink: 0;
+  width: var(--hud-button-h);
+  height: var(--hud-button-h);
+  border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1520,7 +1533,8 @@ kbd {
 
 .action-btn {
   flex: 1;
-  padding: 7px 10px;
+  min-height: var(--hud-button-h);
+  padding: 0 10px;
   border-radius: var(--radius-sm);
   font-size: 0.74rem;
   font-weight: 500;
@@ -1546,11 +1560,17 @@ kbd {
 }
 
 .action-btn.is-primary {
-  background: var(--accent-orbital-soft);
-  border-color: rgba(56, 189, 248, 0.36);
-  color: #e0f2fe;
+  background: var(--accent-orbital);
+  border-color: transparent;
+  color: var(--text-on-accent);
+  font-weight: 600;
 }
 
+@media (hover: hover) {
+  .action-btn.is-primary:hover {
+    background: var(--accent-orbital-hover);
+  }
+}
 
 /* Transient Toast Feedback Pill */
 @keyframes toastEnter {
@@ -1648,10 +1668,6 @@ kbd {
     margin-right: 0;
   }
 
-  .hud-action-pill {
-    padding: 2px;
-  }
-
   .action-pill-btn {
     width: var(--hud-control-h);
     padding: 0;
@@ -1701,19 +1717,10 @@ kbd {
     padding: 0 10px;
   }
 
-  .pill-btn {
-    min-height: var(--hud-control-h);
-    padding: 4px 12px;
-  }
-
   .time-popover-row {
     flex-direction: column;
     align-items: stretch;
     gap: 6px;
-  }
-
-  .speed-group .pill-btn {
-    flex: 1;
   }
 
   .control-drawer {
@@ -1721,36 +1728,22 @@ kbd {
     width: auto;
   }
 
-  .drawer-icon-btn {
-    width: var(--hud-control-h);
-    height: var(--hud-control-h);
-  }
-
-  .drawer-tab {
-    min-height: var(--hud-control-h);
-  }
-
   .toggle-row {
     min-height: 44px;
   }
 
   .switch-btn {
-    width: 40px;
-    height: 24px;
+    width: 46px;
+    height: 28px;
   }
 
   .switch-btn::after {
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
   }
 
   .switch-btn.is-on::after {
-    transform: translateX(16px);
-  }
-
-  .event-filter-btn {
-    min-height: var(--hud-control-h);
-    padding: 4px 10px;
+    transform: translateX(18px);
   }
 
   .inspector-card {
@@ -1760,16 +1753,6 @@ kbd {
     width: auto;
     max-height: min(56dvh, calc(100dvh - var(--hud-dock-top) - var(--hud-bottom-reserve)));
     animation-name: popoverEnterUp;
-  }
-
-  .inspector-close {
-    width: var(--hud-control-h);
-    height: var(--hud-control-h);
-    margin: -6px -8px 0 0;
-  }
-
-  .action-btn {
-    min-height: var(--hud-control-h);
   }
 
   .unit-toggle {
@@ -1828,6 +1811,10 @@ kbd {
   .time-popover {
     padding-block: 8px;
     gap: 6px;
+  }
+
+  .time-popover .segment {
+    min-height: 32px;
   }
 
   .time-popover-row {

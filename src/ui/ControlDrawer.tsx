@@ -323,7 +323,7 @@ export function ControlDrawer({
         </div>
       </div>
 
-      <div className="drawer-tabs" role="tablist" aria-label="Control panels">
+      <div className="segments drawer-tabs" role="tablist" aria-label="Control panels">
         {DRAWER_TABS.map((t, idx) => {
           const isActive = !infoOpen && tab === t.id;
           return (
@@ -338,7 +338,7 @@ export function ControlDrawer({
               tabIndex={tab === t.id ? 0 : -1}
               aria-selected={isActive}
               aria-controls={isActive ? `panel-${t.id}` : undefined}
-              className={`drawer-tab${isActive ? ' is-active' : ''}`}
+              className={`segment${isActive ? ' is-active' : ''}`}
               onClick={() => {
                 setTab(t.id);
                 setInfoOpen(false);

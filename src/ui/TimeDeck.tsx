@@ -102,7 +102,7 @@ export function TimeDeck({
         >
           <div className="time-popover-row">
             <span className="time-popover-label">Speed</span>
-            <div className="speed-group" role="group" aria-label="Simulation speed">
+            <div className="segments" role="group" aria-label="Simulation speed">
               {SPEED_OPTIONS.map((opt) => {
                 const isSelectedSpeed = !isLiveUtc && timeScale === opt.scale;
                 return (
@@ -110,7 +110,7 @@ export function TimeDeck({
                     key={opt.scale}
                     id={`speed-${opt.scale}`}
                     type="button"
-                    className={`pill-btn mono${isSelectedSpeed ? ' is-active' : ''}`}
+                    className={`segment mono${isSelectedSpeed ? ' is-active' : ''}`}
                     aria-pressed={isSelectedSpeed}
                     onClick={() => onSetTimeScale(opt.scale)}
                   >
