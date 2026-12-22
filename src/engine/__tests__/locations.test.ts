@@ -197,6 +197,14 @@ describe('parseCoordinateQuery', () => {
     close(parseCoordinateQuery("40°42' 74°0'"), 40.7, 74);
   });
 
+  it('reads a doubled prime or curly apostrophe as the seconds mark', () => {
+    const lat = 40 + 42 / 60 + 51 / 3600;
+    const lon = -(74 + 21 / 3600);
+    close(parseCoordinateQuery("40°42'51''N 74°0'21''W"), lat, lon);
+    close(parseCoordinateQuery('40°42′51′′N 74°0′21′′W'), lat, lon);
+    close(parseCoordinateQuery('40°42’51’’N 74°0’21’’W'), lat, lon);
+  });
+
   it.each([
     [''],
     ['   '],

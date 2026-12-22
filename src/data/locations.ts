@@ -309,8 +309,8 @@ function tokenizeCoordinates(input: string): CoordToken[] | null {
     .trim()
     .toUpperCase()
     .replace(/[º˚]/g, '°')
-    .replace(/(?:''|″|”|“|〃)/g, '"')
     .replace(/[′’‘´`]/g, "'")
+    .replace(/(?:''|″|”|“|〃)/g, '"')
     .replace(/[−–—]/g, '-');
   if (!s) return null;
 
