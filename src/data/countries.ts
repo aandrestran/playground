@@ -353,7 +353,8 @@ export function getCountryByCode(code: string | null | undefined): CountryProfil
 /** Lookup by English common name or alias (diacritic/case-insensitive). */
 export function getCountryByName(name: string | null | undefined): CountryProfile | null {
   if (!name || typeof name !== 'string') return null;
-  return BY_NAME.get(foldName(name)) ?? null;
+  const folded = foldName(name);
+  return BY_NAME.get(folded) ?? BY_NAME.get(folded.replace(/^the /, '')) ?? null;
 }
 
 /** Best-effort ISO code for a country name ('Japan' → 'JP'); null when unknown. */

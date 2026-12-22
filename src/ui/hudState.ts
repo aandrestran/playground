@@ -80,12 +80,14 @@ export function overlayAfterSearchOpened(
 /**
  * A new selection (surface click, place, satellite, event, measurement) just
  * appeared. On narrow viewports the inspector wins over the drawer and the time
- * popover, because both would otherwise cover it.
+ * popover, because both would otherwise cover it. The time popover also yields
+ * below 1200px, where `shouldShowInspector` hides the inspector behind it.
  */
 export function overlayAfterSelection(
   current: ActiveHudOverlay,
   viewportWidth: number,
 ): ActiveHudOverlay {
+  if (current === 'time' && viewportWidth < TIME_POPOVER_INSPECTOR_MIN_PX) return 'none';
   if (!isNarrowViewport(viewportWidth)) return current;
   if (current === 'layers' || current === 'time') return 'none';
   if (isMobileViewport(viewportWidth) && current !== 'none') return 'none';

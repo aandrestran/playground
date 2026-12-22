@@ -195,7 +195,7 @@ export function buildHybridSearchResults({
     }
 
     const featuredLocs = searchLocations('', featuredLimit + recents.length)
-      .filter((loc) => !recentIds.has(loc.id))
+      .filter((loc) => !recentIds.has(loc.id) && !recents.some((recent) => isDuplicateLocation(loc, recent)))
       .slice(0, featuredLimit);
 
     if (featuredLocs.length > 0) {
@@ -344,7 +344,8 @@ export function resolveLocationCountryCode(loc: GeoLocation): string | null {
 /** Compact population formatting ('14.0M', '436K', '850'). */
 export function formatCompactPopulation(population: number): string {
   if (!Number.isFinite(population) || population < 0) return '';
-  if (population >= 1_000_000) {
+  // 999,500+ would round to '1000K'; show it as '1.0M'.
+  if (population >= 999_500) {
     const millions = population / 1_000_000;
     return `${millions >= 100 ? Math.round(millions) : millions.toFixed(1)}M`;
   }

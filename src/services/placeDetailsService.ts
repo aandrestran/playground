@@ -67,7 +67,9 @@ function finiteNum(val: unknown): number | undefined {
 }
 
 function optStr(val: unknown, max = 2000): string | undefined {
-  return typeof val === 'string' && val.trim() ? val.trim().slice(0, max) : undefined;
+  if (typeof val !== 'string' || !val.trim()) return undefined;
+  // Never end on half of a surrogate pair: a lone high surrogate renders as "�" and makes encodeURIComponent throw.
+  return val.trim().slice(0, max).replace(/[\uD800-\uDBFF]$/, '') || undefined;
 }
 
 function sanitizePhoto(raw: unknown): PlacePhoto | null {

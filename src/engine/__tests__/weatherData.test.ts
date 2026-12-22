@@ -136,6 +136,20 @@ describe('weather from a damaged Open-Meteo response', () => {
     expect(await weatherFor(response(), 'direct')).toEqual(viaRoute);
   });
 
+  it('has no sunrise or sunset when Open-Meteo sends its 1970 placeholder for a polar day or night', async () => {
+    const polar = response();
+    (polar.daily as Json).sunrise = ['1970-01-01T00:00', '1970-01-01T00:00', '1970-01-01T00:00'];
+    (polar.daily as Json).sunset = ['1970-01-01T00:00', '1970-01-01T00:00', '1970-01-01T00:00'];
+    for (const path of ['route', 'direct'] as const) {
+      expect(await weatherFor(polar, path), path).toMatchObject({
+        forecastDateLocal: '2026-12-14',
+        dailyHighC: 11,
+        sunriseLocal: null,
+        sunsetLocal: null,
+      });
+    }
+  });
+
   for (const { path, damage, becomesNull } of FIELDS) {
     for (const value of damage) {
       const label = `${path.join('.')} ${value === MISSING ? 'missing' : `= ${show(value)}`}`;

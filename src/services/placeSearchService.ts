@@ -96,7 +96,7 @@ export function readGeoLocation(raw: unknown): GeoLocation | null {
   if (wikiTitle) loc.wikiTitle = wikiTitle;
   if (wikidataId) loc.wikidataId = wikidataId;
   if (thumbnailUrl) loc.thumbnailUrl = thumbnailUrl;
-  if (population !== null && population > 0) loc.population = Math.round(population);
+  if (population !== null && Math.round(population) > 0) loc.population = Math.round(population);
   if (timezone) loc.timezone = timezone;
   if (aliases) loc.aliases = aliases;
   if (highlights) loc.highlights = highlights;

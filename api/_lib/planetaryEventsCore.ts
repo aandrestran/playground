@@ -97,7 +97,8 @@ function eonetEvent(ev: Record<string, unknown> | null, i: number): LiveNaturalE
   const latest = latestGeometry(geoms);
   if (!kind || !latest) return null;
   return {
-    id: typeof ev.id === 'string' ? ev.id : `eonet-${i}`,
+    // The stand-in id names the category, so the two EONET queries' lists can't collide when merged.
+    id: typeof ev.id === 'string' ? ev.id : `eonet-${kind}-${i}`,
     category: kind,
     title: optionalString(ev.title) ?? 'Active Natural Event',
     lon: round(latest.point[0], 3),

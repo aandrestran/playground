@@ -96,6 +96,12 @@ function firstOf(val: unknown): unknown {
   return Array.isArray(val) ? val[0] : undefined;
 }
 
+/** A sunrise or sunset. Open-Meteo sends the Unix epoch (`1970-01-01T00:00`) for a polar day or night. */
+function sunEventLocal(raw: unknown): string | null {
+  const local = localWallClock(raw);
+  return local && !local.startsWith('1970-01-01T') ? local : null;
+}
+
 /** Open-Meteo starts at the location's calendar day. Keep that date even if its data is incomplete. */
 export function parseDailyOutlook(daily: unknown) {
   const raw = record(daily) ?? {};
@@ -106,8 +112,8 @@ export function parseDailyOutlook(daily: unknown) {
     forecastDateLocal,
     dailyHighC: today?.tempMaxC ?? null,
     dailyLowC: today?.tempMinC ?? null,
-    sunriseLocal: localWallClock(firstOf(raw.sunrise)),
-    sunsetLocal: localWallClock(firstOf(raw.sunset)),
+    sunriseLocal: sunEventLocal(firstOf(raw.sunrise)),
+    sunsetLocal: sunEventLocal(firstOf(raw.sunset)),
     dailyForecast,
   };
 }
@@ -209,8 +215,8 @@ export function readWeatherResponse(data: unknown, lat: number, lon: number): Su
     forecastDateLocal: localDate(raw.forecastDateLocal),
     dailyHighC: toFiniteNumber(raw.dailyHighC),
     dailyLowC: toFiniteNumber(raw.dailyLowC),
-    sunriseLocal: localWallClock(raw.sunriseLocal),
-    sunsetLocal: localWallClock(raw.sunsetLocal),
+    sunriseLocal: sunEventLocal(raw.sunriseLocal),
+    sunsetLocal: sunEventLocal(raw.sunsetLocal),
     dailyForecast: days
       .map((day) => record(day))
       .map((day) => (day ? forecastDay(day) : null))
