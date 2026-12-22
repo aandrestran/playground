@@ -471,7 +471,8 @@ export function parseGeocodingResults(payload: unknown, query: string): ScoredLo
     const admin1 = str(raw.admin1, 80);
     const timezone = str(raw.timezone, 64);
     const popRaw = finite(raw.population);
-    const population = popRaw !== null && popRaw > 0 ? Math.round(popRaw) : undefined;
+    const popRounded = popRaw !== null ? Math.round(popRaw) : 0;
+    const population = popRounded > 0 ? popRounded : undefined;
     const elevRaw = finite(raw.elevation);
     const elevationM = elevRaw === null || elevRaw <= -9000 ? null : elevRaw;
     const label = (featureCode && OM_FEATURE_LABEL[featureCode]) ?? (category === 'city' ? 'Place' : 'Location');
