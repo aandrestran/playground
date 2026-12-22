@@ -192,7 +192,7 @@ function createSurfaceSamplers(
   };
 
   const sampleElevationMeters = (latDeg: number, lonDeg: number) => {
-    if (!elevData || !specData) {
+    if (!elevData) {
       return { elevationM: 0, isOcean: false };
     }
     const u = ((((lonDeg + 180) % 360) + 360) % 360) / 360;
@@ -202,7 +202,8 @@ function createSurfaceSamplers(
     const idx = (py * w + px) * 4;
 
     const elevNorm = sampleBilinearElevNorm(latDeg, lonDeg);
-    const specNorm = specData[idx] / 255;
+    // A missing ocean mask reads as land, like its black fallback texture; the DEM readout stays valid.
+    const specNorm = specData ? specData[idx] / 255 : 0;
     const isOcean = specNorm > 0.5;
 
     let elevationM: number;
