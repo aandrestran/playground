@@ -145,8 +145,9 @@ export function computeSurfaceSolarInfo(
 
 const MS_PER_DAY = 86_400_000;
 const MS_PER_HOUR = 3_600_000;
-/** Geometric altitude of the Sun's centre at apparent rise/set (34' refraction + 16' semi-diameter). */
-const SUN_RISE_SET_ALT_DEG = -0.833;
+/** Refraction lift at the horizon: the Sun is up while its upper limb is above -34' (SearchRiseSet's model). */
+const HORIZON_REFRACTION_DEG = 34 / 60;
+const SUN_RADIUS_AU = 695_700 / AU_TO_KM;
 const MAX_OBSERVER_LAT = 89.9999;
 
 /** Finite coordinates with a latitude in [-90, 90]. Any finite longitude counts, since longitude wraps. */
@@ -164,6 +165,13 @@ function isEarthPosition(lat: number, lon: number): boolean {
 function geometricSunAltitudeDeg(date: Date, observer: Observer): number {
   const equ = Equator(Body.Sun, date, observer, true, true);
   return Horizon(date, observer, equ.ra, equ.dec).altitude;
+}
+
+/** Whether the Sun's upper limb is above the refracted horizon, by the same test SearchRiseSet solves for. */
+function isSunUp(date: Date, observer: Observer): boolean {
+  const equ = Equator(Body.Sun, date, observer, true, true);
+  const semiDiameterDeg = THREE.MathUtils.radToDeg(Math.asin(SUN_RADIUS_AU / equ.dist));
+  return Horizon(date, observer, equ.ra, equ.dec).altitude + semiDiameterDeg > -HORIZON_REFRACTION_DEG;
 }
 
 /**
@@ -230,7 +238,7 @@ export function computeSolarRiseSet(
 
     if (rises.length === 0 && sets.length === 0) {
       // No horizon crossings: the Sun's up/down state is constant all day, so transit altitude decides.
-      const polarDay = solarNoonAltDeg > SUN_RISE_SET_ALT_DEG;
+      const polarDay = isSunUp(noon.time.date, observer);
       return {
         sunriseUtcMs: null,
         sunsetUtcMs: null,
