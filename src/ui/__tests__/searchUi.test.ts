@@ -435,6 +435,12 @@ describe('recents localStorage persistence', () => {
 
     expect(() => clearRecentSearches(throwing)).not.toThrow();
   });
+
+  it('drops a fractional population that would round down to zero', () => {
+    const place = { id: 'p-1', name: 'Hamlet', category: 'city', lat: 10, lon: 20 };
+    expect(readGeoLocation({ ...place, population: 0.4 })?.population).toBeUndefined();
+    expect(readGeoLocation({ ...place, population: 1499.6 })?.population).toBe(1500);
+  });
 });
 
 describe('search row formatters & country helpers', () => {
@@ -445,6 +451,13 @@ describe('search row formatters & country helpers', () => {
     expect(formatCompactPopulation(436_000)).toBe('436K');
     expect(formatCompactPopulation(12_400)).toBe('12.4K');
     expect(formatCompactPopulation(850)).toBe('850');
+  });
+
+  it('rolls a population just under one million over to 1.0M instead of 1000K', () => {
+    expect(formatCompactPopulation(999_499)).toBe('999K');
+    expect(formatCompactPopulation(999_500)).toBe('1.0M');
+    expect(formatCompactPopulation(999_999)).toBe('1.0M');
+    expect(formatPlaceBadge({ ...getLocationById('tokyo')!, population: 999_780 })).toBe('City · 1.0M');
   });
 
   it('formats place badges for cities, natural peaks/trenches, spaceports, and coordinates', () => {
