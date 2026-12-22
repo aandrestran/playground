@@ -195,7 +195,7 @@ export function buildHybridSearchResults({
     }
 
     const featuredLocs = searchLocations('', featuredLimit + recents.length)
-      .filter((loc) => !recentIds.has(loc.id))
+      .filter((loc) => !recentIds.has(loc.id) && !recents.some((recent) => isDuplicateLocation(loc, recent)))
       .slice(0, featuredLimit);
 
     if (featuredLocs.length > 0) {

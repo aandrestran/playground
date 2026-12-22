@@ -157,6 +157,14 @@ describe('hybrid search grouping', () => {
     const ksc = buildHybridSearchResults({ query: 'KSC', remoteResults: [], recents: [] });
     expect(ksc.flatResults[0].kind === 'location' && ksc.flatResults[0].item.id).toBe('ksc');
   });
+
+  it('does not repeat a recent remote place in the Featured group on an empty query', () => {
+    const curated = GLOBAL_LOCATIONS[0];
+    const remoteTwin: GeoLocation = { ...curated, id: `remote-${curated.id}` };
+    const built = buildHybridSearchResults({ query: '', remoteResults: [], recents: [remoteTwin] });
+    const featured = built.groups.find((g) => g.id === 'featured');
+    expect(featured?.items.some((r) => r.kind === 'location' && r.item.id === curated.id)).toBe(false);
+  });
 });
 
 describe('coordinate query priority', () => {
