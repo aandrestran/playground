@@ -213,10 +213,11 @@ export function getHeroFallbackTheme(solarAltitudeDeg: number): HeroFallbackThem
 /** Compact human-readable count ('124.0M', '8.26M', '455K', '3,200'). */
 export function formatCompactNumber(value: number | null | undefined): string | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
-  if (value >= 1_000_000_000) {
+  // Thresholds sit where the smaller unit would round up to 1000 ("1000K", "1000M").
+  if (value >= 999_500_000) {
     return `${(value / 1_000_000_000).toFixed(2).replace(/\.?0+$/, '')}B`;
   }
-  if (value >= 1_000_000) {
+  if (value >= 999_500) {
     const decimals = value >= 100_000_000 ? 0 : value >= 10_000_000 ? 1 : 2;
     return `${(value / 1_000_000).toFixed(decimals).replace(/\.0+$/, '')}M`;
   }

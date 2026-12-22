@@ -94,6 +94,14 @@ describe('number, area, elevation, distance & duration formatters', () => {
     expect(formatCompactNumber(undefined)).toBeNull();
   });
 
+  it('rolls a compact population over to the next unit instead of showing 1000K or 1000M', () => {
+    expect(formatCompactNumber(999_499)).toBe('999K');
+    expect(formatCompactNumber(999_500)).toBe('1M');
+    expect(formatCompactNumber(999_960)).toBe('1M');
+    expect(formatCompactNumber(999_499_999)).toBe('999M');
+    expect(formatCompactNumber(999_700_000)).toBe('1B');
+  });
+
   it('formats areas, elevations, heights and distances cleanly', () => {
     expect(formatAreaKm2(377_930)).toBe('377,930 km²');
     expect(formatAreaKm2(42.5)).toBe('42.5 km²');
