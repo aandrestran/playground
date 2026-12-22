@@ -3,8 +3,7 @@
   position: relative;
   width: 100%;
   height: 100%;
-  /* Not hidden: that still scrolls by script or focus, and the glass draws past its own edges. */
-  overflow: clip;
+  overflow: hidden;
   background: var(--bg-space);
   user-select: none;
 }
@@ -128,13 +127,6 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-}
-
-/* Glass buttons melt into any glass near them, hidden or covered glass included. Taking the HUD out of
-   rendering keeps the "Show HUD" button and the photo viewer's buttons from melting into it. */
-.hud-layer.is-zen,
-body:has(.photo-lightbox-backdrop) .hud-layer {
-  content-visibility: hidden;
 }
 
 .hud-layer.is-zen .hud-interactive {
@@ -287,6 +279,27 @@ kbd {
   background: rgba(255, 255, 255, 0.03);
 }
 
+.search-clear-btn {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  margin-right: 3px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  transition: all var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .search-clear-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
+}
+
 .search-dropdown {
   position: absolute;
   top: calc(100% + 8px);
@@ -314,9 +327,41 @@ kbd {
   flex: none;
 }
 
-/* The open or active item of a glass button group. */
+.hud-action-pill {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: var(--hud-anchor-h);
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-pill), var(--inner-highlight);
+}
+
+.action-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: var(--hud-control-h);
+  min-width: var(--hud-control-h);
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .action-pill-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
+}
+
 .action-pill-btn.is-active,
-.time-icon-btn.is-active {
+.action-pill-btn[aria-expanded='true'] {
   color: var(--text-primary);
   background: var(--surface-active);
 }
@@ -447,8 +492,14 @@ kbd {
 }
 
 .time-pill {
+  display: flex;
+  align-items: center;
   gap: 4px;
-  padding-left: 16px;
+  height: var(--hud-anchor-h);
+  padding: 3px 3px 3px 14px;
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-pill), var(--inner-highlight);
+  white-space: nowrap;
 }
 
 .time-status-dot {
@@ -471,18 +522,27 @@ kbd {
 }
 
 .time-icon-btn {
+  flex-shrink: 0;
   width: var(--hud-control-h);
-  padding: 0;
+  height: var(--hud-control-h);
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  transition: color var(--transition-fast), background var(--transition-fast);
 }
 
-.time-live-btn {
-  padding: 0 12px;
-  font-size: 0.68rem;
-  letter-spacing: 0.06em;
+.time-icon-btn.is-active {
+  color: var(--text-primary);
+  background: var(--surface-hover);
 }
 
-.time-live-btn[aria-pressed='true'] {
-  color: var(--accent-emerald);
+@media (hover: hover) {
+  .time-icon-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
 }
 
 .time-expand-chevron {
@@ -504,6 +564,32 @@ kbd {
 .utc-clock-date,
 .utc-clock-zone {
   color: var(--text-secondary);
+}
+
+.live-chip {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  transition: all var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .live-chip:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+}
+
+.live-chip.is-live {
+  color: var(--accent-emerald);
+  background: var(--accent-emerald-soft);
+  border-color: rgba(52, 211, 153, 0.3);
 }
 
 .time-popover {
@@ -537,71 +623,68 @@ kbd {
   color: var(--text-muted);
 }
 
-/* Segmented controls: tabs and speeds. The highlight's fill is the colour of the glass lens. */
-.glass-segments {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
+/* Segmented control for tabs and speeds: equal columns, and one highlight that slides to the active one. */
+.segments {
+  --segment-pad: 3px;
+  --segment-gap: 4px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--segment-gap);
+  padding: var(--segment-pad);
   border-radius: var(--radius-pill);
-  background: #1d2736;
+  background: rgba(255, 255, 255, 0.06);
 }
 
-.glass-segment {
+.segments::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--segment-pad);
+  left: var(--segment-pad);
+  width: calc((100% - 2 * var(--segment-pad) - 3 * var(--segment-gap)) / 4);
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.17);
+  opacity: 0;
+  transform: translateX(calc(var(--segment, 0) * (100% + var(--segment-gap))));
+  transition: transform var(--transition-smooth), opacity var(--transition-fast);
+}
+
+.segments:has(> .is-active)::before {
+  opacity: 1;
+}
+
+.segments:has(> .is-active:nth-child(2)) {
+  --segment: 1;
+}
+
+.segments:has(> .is-active:nth-child(3)) {
+  --segment: 2;
+}
+
+.segments:has(> .is-active:nth-child(4)) {
+  --segment: 3;
+}
+
+.segment {
   position: relative;
-  flex: 1;
-  min-height: 32px;
+  min-height: var(--hud-button-h);
   padding: 0 10px;
   border-radius: var(--radius-pill);
-  font-size: 0.74rem;
-  font-weight: 600;
-  white-space: nowrap;
+  font-size: 0.72rem;
+  font-weight: 500;
   color: var(--text-secondary);
+  white-space: nowrap;
+  transition: color var(--transition-fast);
 }
 
 @media (hover: hover) {
-  .glass-segment:hover {
+  .segment:hover {
     color: var(--text-primary);
   }
 }
 
-.glass-segment.is-active {
+.segment.is-active {
   color: var(--text-primary);
-}
-
-/* The label left behind reads as unselected while the lens is on its way. */
-[data-glass-traveling] .glass-segment.is-active {
-  color: var(--text-secondary);
-}
-
-.glass-segment-highlight {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-pill);
-  background: #3a4a61;
-}
-
-[data-glass-moving] .glass-segment-highlight {
-  opacity: 0;
-}
-
-.glass-segment-label {
-  position: relative;
-  z-index: 20;
-}
-
-/* The kit's switches and sliders draw on a canvas wider than they are, and hold a hidden input. This box
-   contains both, so neither makes a panel or the page scroll. */
-.glass-control {
-  position: relative;
-  display: block;
-  flex-shrink: 0;
-  overflow: clip;
-  overflow-clip-margin: 14px;
-}
-
-/* No line box around the switch, so it centres on its row. */
-span.glass-control {
-  display: flex;
 }
 
 .time-popover-foot {
@@ -645,6 +728,61 @@ span.glass-control {
 }
 
 /* Range: 24px hit area, 4px visual track */
+.terra-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 24px;
+  margin: 0;
+  background: transparent;
+  outline: none;
+  cursor: pointer;
+}
+
+.terra-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.terra-range::-moz-range-track {
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.terra-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 2px solid #0b111b;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+  transition: transform var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .terra-range::-webkit-slider-thumb:hover {
+    transform: scale(1.15);
+  }
+}
+
+.terra-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 2px solid #0b111b;
+}
+
+.terra-range:focus-visible {
+  outline: 2px solid var(--accent-orbital);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 
 /* Responsive Measure-mode banner (all viewports) sits just above the time pill */
 .measure-banner {
@@ -689,6 +827,27 @@ span.glass-control {
   font-weight: 600;
 }
 
+.measure-banner-cancel {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.08);
+  transition: background var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .measure-banner-cancel:hover {
+    background: rgba(255, 255, 255, 0.15);
+  }
+}
+
 /* Progressive-disclosure Control Drawer (docked right, between top row & time pill) */
 .control-drawer {
   background: var(--surface-glass-strong);
@@ -721,7 +880,7 @@ span.glass-control {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px 4px 16px;
+  padding: 8px 12px 8px 16px;
 }
 
 .drawer-title {
@@ -737,11 +896,35 @@ span.glass-control {
   gap: 8px;
 }
 
-.drawer-tabs {
-  margin: 4px 12px 0;
+.drawer-icon-btn {
+  width: var(--hud-button-h);
+  height: var(--hud-button-h);
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  transition: all var(--transition-fast);
 }
 
-.drawer-tabs .glass-segment {
+@media (hover: hover) {
+  .drawer-icon-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
+}
+
+.drawer-icon-btn.is-active {
+  color: var(--accent-orbital);
+  background: var(--accent-orbital-soft);
+}
+
+.drawer-tabs {
+  margin: 0 12px;
+}
+
+.drawer-tabs .segment {
   padding: 0 4px;
 }
 
@@ -895,6 +1078,37 @@ span.glass-control {
   line-height: 1.35;
 }
 
+.switch-btn {
+  position: relative;
+  width: 40px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.22);
+  transition: background var(--transition-fast);
+  flex-shrink: 0;
+}
+
+.switch-btn::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform var(--transition-fast);
+}
+
+.switch-btn.is-on {
+  background: var(--accent-orbital-strong);
+}
+
+.switch-btn.is-on::after {
+  transform: translateX(16px);
+}
+
 /* Satellite Roster */
 .sat-status-bar {
   display: flex;
@@ -1000,6 +1214,30 @@ span.glass-control {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.event-filter-btn {
+  min-height: var(--hud-button-h);
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  transition: all var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .event-filter-btn:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
+}
+
+.event-filter-btn.is-active {
+  color: #e0f2fe;
+  background: var(--accent-orbital-soft);
+  border-color: rgba(56, 189, 248, 0.38);
 }
 
 .event-mag-pill {
@@ -1206,6 +1444,30 @@ span.glass-control {
   gap: 8px;
 }
 
+.unit-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.65rem;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  transition: all var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .unit-toggle:hover {
+    border-color: var(--border-strong);
+  }
+}
+
+.unit-toggle .is-active {
+  color: var(--accent-orbital);
+  font-weight: 600;
+}
+
 .weather-primary {
   display: flex;
   align-items: baseline;
@@ -1245,11 +1507,70 @@ span.glass-control {
   color: var(--text-muted);
 }
 
+.inspector-close {
+  flex-shrink: 0;
+  width: var(--hud-button-h);
+  height: var(--hud-button-h);
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  transition: all var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .inspector-close:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+  }
+}
+
 .inspector-actions {
   display: flex;
   gap: 8px;
 }
 
+.action-btn {
+  flex: 1;
+  min-height: var(--hud-button-h);
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--border-subtle);
+  transition: all var(--transition-fast);
+}
+
+.action-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  flex: 0.8;
+}
+
+@media (hover: hover) {
+  .action-btn:hover {
+    background: rgba(255, 255, 255, 0.13);
+    border-color: var(--border-strong);
+  }
+}
+
+.action-btn.is-primary {
+  background: var(--accent-orbital);
+  border-color: transparent;
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .action-btn.is-primary:hover {
+    background: var(--accent-orbital-hover);
+  }
+}
 
 /* Transient Toast Feedback Pill */
 @keyframes toastEnter {
@@ -1288,13 +1609,18 @@ span.glass-control {
   top: calc(var(--hud-inset) + env(safe-area-inset-top, 0px));
   right: calc(var(--hud-inset) + env(safe-area-inset-right, 0px));
   z-index: var(--z-zen-exit);
+  padding: 7px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  color: var(--text-secondary);
   opacity: 0.45;
-  transition: opacity var(--transition-fast);
+  transition: opacity var(--transition-fast), color var(--transition-fast);
 }
 
 @media (hover: hover) {
   .zen-exit-btn:hover {
     opacity: 1;
+    color: var(--text-primary);
   }
 }
 
@@ -1334,6 +1660,12 @@ span.glass-control {
   .search-input {
     padding-left: 4px;
     font-size: 16px; /* prevents iOS focus zoom */
+  }
+
+  .search-clear-btn {
+    width: var(--hud-control-h);
+    height: var(--hud-control-h);
+    margin-right: 0;
   }
 
   .action-pill-btn {
@@ -1380,6 +1712,11 @@ span.glass-control {
     padding: 0 4px;
   }
 
+  .live-chip {
+    height: var(--hud-control-h);
+    padding: 0 10px;
+  }
+
   .time-popover-row {
     flex-direction: column;
     align-items: stretch;
@@ -1395,6 +1732,20 @@ span.glass-control {
     min-height: 44px;
   }
 
+  .switch-btn {
+    width: 46px;
+    height: 28px;
+  }
+
+  .switch-btn::after {
+    width: 24px;
+    height: 24px;
+  }
+
+  .switch-btn.is-on::after {
+    transform: translateX(18px);
+  }
+
   .inspector-card {
     top: auto;
     right: calc(var(--hud-inset) + var(--hud-safe-right));
@@ -1402,6 +1753,11 @@ span.glass-control {
     width: auto;
     max-height: min(56dvh, calc(100dvh - var(--hud-dock-top) - var(--hud-bottom-reserve)));
     animation-name: popoverEnterUp;
+  }
+
+  .unit-toggle {
+    min-height: 32px;
+    padding: 2px 10px;
   }
 
   .measure-banner {
@@ -1455,6 +1811,10 @@ span.glass-control {
   .time-popover {
     padding-block: 8px;
     gap: 6px;
+  }
+
+  .time-popover .segment {
+    min-height: 32px;
   }
 
   .time-popover-row {

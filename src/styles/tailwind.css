@@ -1,5 +1,0 @@
-/* Tailwind, for the Liquid Glass components (src/components/liquid-glass). */
-@import 'tailwindcss' source('../');
-
-/* TERRA is always dark: index.html sets the class. */
-@custom-variant dark (&:where(.dark, .dark *));

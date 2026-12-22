@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import { JOURNEYS, type JourneyPosition } from '@/data/journeys';
 import { formatCoordDD } from '@/engine/math/geo';
 import type { GeoLocation } from '@/types/terra';
-import { HudButton, HudIconButton } from '@/ui/glassControls';
 import '@/styles/explore.css';
 
 export function BookmarkIcon({ filled = false }: { filled?: boolean }) {
@@ -82,10 +81,10 @@ export function ExplorePanel({ saved, onVisit, onRemove, onJourney }: ExplorePan
                         .filter(Boolean).join(' · ')}
                 </span>
               </button>
-              <HudIconButton className="bookmark-btn is-saved" title="Remove from saved places"
+              <button type="button" className="bookmark-btn is-saved" title="Remove from saved places"
                 aria-label={'Remove ' + place.name + ' from saved places'} onClick={() => onRemove(place)}>
                 <BookmarkIcon filled />
-              </HudIconButton>
+              </button>
             </li>
           ))}
         </ul>
@@ -113,12 +112,12 @@ export function JourneyGuide({ position: { journey, index }, onJourney }: Journe
       </div>
       <p id="journey-note">{journey.stops[index].note}</p>
       <div className="journey-actions">
-        {!last && <HudButton className="journey-end" onClick={() => onJourney(null)}>End journey</HudButton>}
-        <HudButton disabled={!index} onClick={() => onJourney({ journey, index: index - 1 })}>Back</HudButton>
-        <HudButton tone="primary" ref={next} aria-describedby="inspector-place-title journey-heading journey-note"
+        {!last && <button type="button" className="journey-end" onClick={() => onJourney(null)}>End journey</button>}
+        <button type="button" disabled={!index} onClick={() => onJourney({ journey, index: index - 1 })}>Back</button>
+        <button type="button" ref={next} aria-describedby="inspector-place-title journey-heading journey-note"
           onClick={() => onJourney(last ? null : { journey, index: index + 1 })}>
           {last ? 'Finish' : 'Next stop'}
-        </HudButton>
+        </button>
       </div>
     </section>
   );

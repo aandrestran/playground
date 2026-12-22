@@ -33,14 +33,6 @@ The Node.js version is set by `engines` in `package.json`. Vercel and CI both re
 
 `npm run dev` and `npm run preview` also serve the functions in `api/` at `/api/<name>`, as Vercel does.
 
-## Interface Components
-
-Buttons, switches, sliders and segmented controls come from [Liquid Glass UI](https://liquidglass.onemorethink.dev/docs), on Tailwind CSS v4.
-
-- `src/components/liquid-glass/` holds the kit's files exactly as published. Do not edit them. Change how a control looks in `src/ui/glassControls.tsx`, through props and classes.
-- To add or update a component, run `npx shadcn@4.24.1 add https://liquidglass.onemorethink.dev/r/<name>.json`. The command drops each file's header comment, licence note included, so compare the result with the `content` in that JSON and restore it. Keep `@ui-sdk/*` pinned to an exact version while it is in beta.
-- Use `material="tinted"` over the globe. Clear glass bends a picture of the page behind it, and that picture cannot follow a canvas that redraws every frame.
-
 ## Testing & Production Build
 
 ```bash

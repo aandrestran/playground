@@ -23,7 +23,6 @@ import type {
 import { ControlDrawer } from '@/ui/ControlDrawer';
 import { JourneyGuide } from '@/ui/explore/ExplorePanel';
 import { loadSavedPlaces, placeForInspection, samePlace, SAVED_PLACES_KEY, updateSavedPlaces } from '@/ui/explore/savedPlaces';
-import { HudButton } from '@/ui/glassControls';
 import { InspectorCard } from '@/ui/InspectorCard';
 import { LoadingCurtain } from '@/ui/LoadingCurtain';
 import { PhotoLightbox } from '@/ui/PhotoLightbox';
@@ -641,20 +640,20 @@ export function App() {
       <div
         ref={canvasHostRef}
         id="terra-canvas-host"
-        data-glass-skip=""
         className={`terra-canvas-host${telemetry.isMeasuring ? ' is-measuring' : ''}`}
       />
 
       <LoadingCurtain progress={progress} />
 
       {zenMode && (
-        <HudButton
+        <button
           id="exit-zen-btn"
-          className="zen-exit-btn"
+          type="button"
+          className="zen-exit-btn glass-panel"
           onClick={() => setZenMode(false)}
         >
           Show HUD (H)
-        </HudButton>
+        </button>
       )}
 
       <div id="hud-toast-region" role="status" aria-live="polite" aria-atomic="true">
@@ -751,12 +750,14 @@ export function App() {
                 {telemetry.measurement ? 'Click a second point' : 'Click Earth to drop point A'}
               </span>
             </span>
-            <HudButton
+            <button
               id="measure-banner-cancel-btn"
+              type="button"
+              className="measure-banner-cancel"
               onClick={() => engineRef.current?.clearMeasurement()}
             >
               Cancel <kbd className="mono">Esc</kbd>
-            </HudButton>
+            </button>
           </div>
         )}
 

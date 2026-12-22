@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import '@/styles/place.css';
 import type { PlacePhoto } from '@/types/terra';
-import { CloseIcon, HudIconButton } from '@/ui/glassControls';
 import { sanitizeCommonsUrl, sanitizeImageUrl } from '@/ui/place/placeFormatters';
 
 export interface PhotoLightboxProps {
@@ -175,19 +174,22 @@ export function PhotoLightbox({
               {activeIndex + 1} / {safeCount}
             </span>
           </div>
-          <HudIconButton
+          <button
             ref={closeBtnRef}
             data-testid="lightbox-close-btn"
+            type="button"
+            className="photo-lightbox-close"
             onClick={onClose}
             aria-label="Close photo viewer"
           >
-            <CloseIcon />
-          </HudIconButton>
+            ✕
+          </button>
         </div>
 
         <div className="photo-lightbox-stage">
-          <HudIconButton
+          <button
             data-testid="lightbox-prev-btn"
+            type="button"
             className="photo-lightbox-nav is-prev"
             onClick={goPrev}
             disabled={!canNavigate}
@@ -196,7 +198,7 @@ export function PhotoLightbox({
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <polyline points="15 18 9 12 15 6" />
             </svg>
-          </HudIconButton>
+          </button>
 
           <div className="photo-lightbox-frame">
             {activeSrc ? (
@@ -226,8 +228,9 @@ export function PhotoLightbox({
             )}
           </div>
 
-          <HudIconButton
+          <button
             data-testid="lightbox-next-btn"
+            type="button"
             className="photo-lightbox-nav is-next"
             onClick={goNext}
             disabled={!canNavigate}
@@ -236,7 +239,7 @@ export function PhotoLightbox({
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <polyline points="9 18 15 12 9 6" />
             </svg>
-          </HudIconButton>
+          </button>
         </div>
 
         <div className="photo-lightbox-footer">

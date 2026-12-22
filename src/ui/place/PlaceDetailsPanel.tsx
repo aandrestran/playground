@@ -20,7 +20,6 @@ import type {
   SurfaceInspection,
   SurfaceWeather,
 } from '@/types/terra';
-import { HudButton } from '@/ui/glassControls';
 import {
   buildHeroCandidates,
   buildPlacePhotos,
@@ -377,28 +376,30 @@ export function PlaceDetailsPanel({
 
       {/* 3. Primary Navigation / Measurement Actions (always accessible above the fold) */}
       <div className="inspector-actions">
-        <HudButton
+        <button
           id="inspector-zoom-btn"
-          tone="primary"
-          className="flex-1"
+          type="button"
+          className="action-btn is-primary"
           onClick={onZoomCloser}
         >
           Fly Closer
-        </HudButton>
-        <HudButton
+        </button>
+        <button
           id="inspector-measure-btn"
-          className="flex-1"
+          type="button"
+          className="action-btn"
           onClick={onStartMeasure}
         >
           Measure
-        </HudButton>
-        <HudButton
+        </button>
+        <button
           id="inspector-clear-btn"
-          className="flex-1"
+          type="button"
+          className="action-btn"
           onClick={onClear}
         >
           Clear
-        </HudButton>
+        </button>
       </div>
 
       {/* 4. Live Local Wall-Clock Time & Daylight Phase */}
@@ -639,9 +640,10 @@ export function PlaceDetailsPanel({
       <div id="weather-strip" className="weather-strip">
         <div className="weather-head">
           <span className="metric-label">Live Surface Weather</span>
-          <HudButton
+          <button
             id="weather-unit-toggle"
-            className="mono unit-toggle"
+            type="button"
+            className="unit-toggle mono"
             onClick={onToggleWeatherUnit}
             aria-label={`Switch temperature and wind units to ${weatherUnit === 'C' ? 'Fahrenheit and mph' : 'Celsius and km/h'}`}
             aria-pressed={weatherUnit === 'F'}
@@ -654,7 +656,7 @@ export function PlaceDetailsPanel({
             <span className={weatherUnit === 'F' ? 'is-active' : ''} aria-hidden="true">
               °F
             </span>
-          </HudButton>
+          </button>
         </div>
 
         {weatherLoading && !weather ? (

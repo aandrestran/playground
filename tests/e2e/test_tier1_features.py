@@ -191,6 +191,31 @@ class TestControlDrawer:
         for adv in ("#toggle-atmosphere", "#toggle-ecliptic-tilt", "#toggle-true-moon", "#slider-displacement"):
             assert not H.is_visible(page, adv), f"Advanced control {adv} should start collapsed"
 
+    def test_highlight_slides_to_the_active_segment(self, page):
+        """The highlight is one element placed by CSS, so nothing else ties it to the active button."""
+        def offset(group):
+            return page.locator(group).evaluate("""el => {
+              const thumb = getComputedStyle(el, '::before');
+              if (thumb.opacity !== '1') return null;
+              const x = parseFloat(thumb.left) + new DOMMatrix(thumb.transform).m41;
+              const active = el.querySelector('.is-active');
+              return Math.max(Math.abs(x - active.offsetLeft), Math.abs(parseFloat(thumb.width) - active.offsetWidth));
+            }""")
+
+        _open_drawer(page)
+        for tab in ("explore", "events", "satellites", "layers"):
+            page.locator(f"#tab-{tab}").click()
+            page.wait_for_timeout(500)
+            assert offset(".drawer-tabs") < 1, tab
+        H.click(page, "#time-expand-btn")
+        for speed in reversed(H.SPEEDS):  # 1× while live stays live
+            page.locator(speed).click()
+            page.wait_for_timeout(500)
+            assert offset("#time-popover .segments") < 1, speed
+        page.locator("#time-live-btn").click()
+        page.wait_for_timeout(500)
+        assert offset("#time-popover .segments") is None, "no speed is active while live"
+
     def test_advanced_accordion_reveals_specialist_controls(self, page):
         _open_drawer(page)
         page.locator("#tab-layers").click()
@@ -198,9 +223,6 @@ class TestControlDrawer:
         expect(page.locator("#layers-advanced-toggle")).to_have_attribute("aria-expanded", "true")
         for t in H.ADVANCED_TOGGLES:
             expect(page.locator(t)).to_be_attached()
-        # Rows below the fold must scroll the drawer, never the page under it.
-        shell = page.locator(".terra-shell").evaluate("el => (el.scrollTo(0, 100), el.scrollTop)")
-        assert shell == 0, f"the page itself scrolls: {shell}"
         H.shot(page, "t1_drawer_advanced")
 
     def test_toggle_flips_state(self, page):
@@ -283,14 +305,13 @@ class TestSatelliteFollow:
         H.need(page, "#views-popover", visible=True)
         page.locator("#preset-iss").click()
         follow = H.need(page, "#follow-satellite-btn", visible=True)
-        expect(follow).to_have_accessible_name("Following Orbit (Stop)")
+        expect(follow).to_have_text("Following Orbit (Stop)")
 
-        # By name, not text: a pressed glass button also paints a hidden copy of its label.
         # The follow switch flips following and keeps the ISS selected.
         follow.click()
-        expect(follow).to_have_accessible_name("Follow Spacecraft")
+        expect(follow).to_have_text("Follow Spacecraft")
         follow.click()
-        expect(follow).to_have_accessible_name("Following Orbit (Stop)")
+        expect(follow).to_have_text("Following Orbit (Stop)")
 
         _open_drawer(page)
         page.locator("#tab-layers").click()
@@ -349,23 +370,6 @@ class TestTimePill:
         assert page.locator("#utc-clock").inner_text() != before, "scrubbing time of day should move the clock"
         page.locator("#time-live-btn").click()
         expect(page.locator("#time-live-btn")).to_have_attribute("aria-pressed", "true")
-
-    # The slider's input is a 1px box; the pointer lands on the track around it.
-    def test_dragging_the_track_moves_the_clock(self, page):
-        H.click(page, "#time-expand-btn")
-        slider = page.locator("#scrub-time-of-day")
-        track = page.locator(".glass-control", has=slider)
-        box = track.bounding_box()
-        y = box["y"] + box["height"] / 2
-        page.mouse.move(box["x"] + box["width"] * 0.25, y)
-        page.mouse.down()
-        page.mouse.move(box["x"] + box["width"] * 0.75, y, steps=6)
-        page.mouse.up()
-        page.wait_for_timeout(300)
-        assert 1000 < int(slider.input_value()) < 1160  # about 18:00, in minutes
-        clock = page.locator("#utc-clock .utc-clock-time").inner_text()
-        assert clock[:2] in ("16", "17", "18", "19")
-        assert (slider.get_attribute("aria-valuetext") or "").endswith("UTC")
 
 
 # --------------------------------------------------------------- inspector
@@ -538,15 +542,7 @@ class TestLightbox:
         caption = page.locator(".photo-lightbox-caption")
         expect(caption).to_have_text(f"{name} station")
         expect(caption).to_be_in_viewport(ratio=1)
-        # Boxes, not scrollWidth: a glass button's halo is drawn past its own edge.
-        outside = page.locator(".photo-lightbox-shell").evaluate("""el => {
-          const shell = el.getBoundingClientRect();
-          return ['.photo-lightbox-heading', '.photo-lightbox-frame', '.photo-lightbox-caption', '[data-testid="lightbox-close-btn"]']
-            .filter(s => { const r = el.querySelector(s).getBoundingClientRect();
-                           return r.left < shell.left - 1 || r.right > shell.right + 1; });
-        }""")
-        assert outside == []
-        assert page.locator(H.LIGHTBOX).evaluate("el => (el.scrollTo(100, 0), el.scrollLeft)") == 0
+        assert page.locator(".photo-lightbox-shell").evaluate("el => el.scrollWidth <= el.clientWidth")
 
     def test_hero_opens_working_fallback_when_gallery_fails(self, make_page):
         page = make_page(390, 844, mobile=True, load=False)

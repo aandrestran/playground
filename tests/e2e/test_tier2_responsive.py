@@ -144,12 +144,12 @@ def test_phones_show_no_hover_highlight(make_page):
     hover_bg = "rgba(255, 255, 255, 0.07)"  # --surface-hover
     desktop = make_page(1440, 900)
     assert desktop.evaluate("matchMedia('(hover: hover)').matches")
-    desktop.locator("#brand-home-btn").hover()
-    expect(desktop.locator("#brand-home-btn")).to_have_css("background-color", hover_bg)
+    desktop.locator("#views-menu-btn").hover()
+    expect(desktop.locator("#views-menu-btn")).to_have_css("background-color", hover_bg)
 
     phone = make_page(390, 844, mobile=True)
     assert not phone.evaluate("matchMedia('(hover: hover)').matches")
-    button = phone.locator("#brand-home-btn")
+    button = phone.locator("#views-menu-btn")
     rest = button.evaluate("el => getComputedStyle(el).backgroundColor")
     button.hover()
     phone.wait_for_timeout(400)  # longer than the hover transition

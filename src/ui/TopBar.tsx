@@ -2,9 +2,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import '@/styles/search.css';
 import type { CameraPresetId, GeoLocation } from '@/types/terra';
 import type { ActiveHudOverlay } from '@/ui/hudState';
-import { GlassButtonGroup, GlassButtonGroupItem } from '@/components/liquid-glass/glass-button-group';
-import { CloseIcon, HUD_GLASS, HudIconButton } from '@/ui/glassControls';
-import { useIsCompactViewport } from '@/ui/useIsCompactViewport';
 import { SearchResults } from '@/ui/search/SearchResults';
 import { searchResultKey, type SearchResult } from '@/ui/search/searchModel';
 import { useHybridSearch } from '@/ui/search/useHybridSearch';
@@ -125,6 +122,23 @@ function handleMenuKeyDown(e: React.KeyboardEvent<HTMLElement>) {
 
 function useNoopResults(_query: string): SearchResult[] | null {
   return null;
+}
+
+function useIsCompactViewport(): boolean {
+  const [compact, setCompact] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 768px)').matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setCompact(e.matches);
+    setCompact(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return compact;
 }
 
 export function TopBar({
@@ -350,8 +364,10 @@ export function TopBar({
             }}
           />
           {hasRawQuery ? (
-            <HudIconButton
+            <button
               id="search-clear-btn"
+              type="button"
+              className="search-clear-btn"
               aria-label="Clear search"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
@@ -360,8 +376,8 @@ export function TopBar({
                 onSearchOpenChange(true);
               }}
             >
-              <CloseIcon />
-            </HudIconButton>
+              ✕
+            </button>
           ) : (
             <span className="search-kbd mono" aria-hidden="true">
               /
@@ -412,9 +428,10 @@ export function TopBar({
 
       {/* 2. Top-right unified 3-trigger action pill */}
       <div className="action-anchor hud-interactive" data-hud-overlay-root="actions">
-        <GlassButtonGroup size="lg" className={`hud-action-pill ${HUD_GLASS}`} aria-label="Views, layers and tools">
-          <GlassButtonGroupItem
+        <nav className="hud-action-pill glass-panel" aria-label="Views, layers and tools">
+          <button
             id="views-menu-btn"
+            type="button"
             className={`action-pill-btn${overlay === 'views' ? ' is-active' : ''}`}
             aria-haspopup="true"
             aria-expanded={overlay === 'views'}
@@ -424,9 +441,10 @@ export function TopBar({
           >
             {Icon.views}
             <span className="action-pill-label">Views</span>
-          </GlassButtonGroupItem>
-          <GlassButtonGroupItem
+          </button>
+          <button
             id="toggle-controls-btn"
+            type="button"
             className={`action-pill-btn${overlay === 'layers' ? ' is-active' : ''}`}
             aria-expanded={overlay === 'layers'}
             aria-controls="control-drawer"
@@ -435,9 +453,10 @@ export function TopBar({
           >
             {Icon.layers}
             <span className="action-pill-label">Layers</span>
-          </GlassButtonGroupItem>
-          <GlassButtonGroupItem
+          </button>
+          <button
             id="tools-menu-btn"
+            type="button"
             className={`action-pill-btn${overlay === 'tools' || hasMeasurement ? ' is-active' : ''}`}
             aria-haspopup="true"
             aria-expanded={overlay === 'tools'}
@@ -448,8 +467,8 @@ export function TopBar({
           >
             {Icon.tools}
             <span className="action-pill-label">Tools</span>
-          </GlassButtonGroupItem>
-        </GlassButtonGroup>
+          </button>
+        </nav>
 
         {overlay === 'views' && (
           <div
