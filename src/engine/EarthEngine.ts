@@ -581,6 +581,7 @@ export class EarthEngine {
       this.layers.terrainRelief,
       this.layers.displacementScale,
       textures.sampleShapedLandHeight,
+      textures.sampleElevationMeters,
     );
     this.earthSpinGroup.add(this.measurementLayer.group);
 
@@ -1483,6 +1484,10 @@ export class EarthEngine {
   public clearMeasurement(): void {
     this.dispatch({ type: 'clearMeasurement' });
     this.emitTelemetryNow();
+  }
+
+  public setMeasurementCursor(fraction: number | null): void {
+    this.measurementLayer?.setCursor(fraction);
   }
 
   public clearSelection(): void {

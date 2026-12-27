@@ -645,6 +645,10 @@ export function App() {
     engineRef.current?.startMeasurement(endpoint);
   }, []);
 
+  const handleScrubMeasurement = useCallback((fraction: number | null) => {
+    engineRef.current?.setMeasurementCursor(fraction);
+  }, []);
+
   const handleShareView = useCallback(() => {
     const state = engineRef.current?.getSharedState();
     if (!state) return;
@@ -776,6 +780,7 @@ export function App() {
             onStartMeasureFrom={handleStartMeasureFrom}
             onClearMeasurement={() => engineRef.current?.clearMeasurement()}
             onRestartMeasurement={() => engineRef.current?.startMeasurement()}
+            onScrubMeasurement={handleScrubMeasurement}
             onClose={() => engineRef.current?.clearSelection()}
             onZoomCloser={() => engineRef.current?.zoomCloserToInspection()}
             onToggleFollowSatellite={handleToggleFollowSatellite}

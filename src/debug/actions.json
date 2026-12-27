@@ -46,6 +46,11 @@
       "example": "clearMeasurement",
       "does": "Cancel the measurement."
     },
+    "setMeasurementCursor": {
+      "args": "fraction|null",
+      "example": "setMeasurementCursor 0.5",
+      "does": "Move (or clear with null) the 3D scrub marker along an active measurement arc."
+    },
     "clearSelection": {
       "args": "",
       "example": "clearSelection",

@@ -736,6 +736,44 @@ class TestMeasureBanner:
         assert not H.out_of_viewport(page, ["#measure-banner"])
         H.shot(page, "t1_measure_banner_390x844")
 
+    def test_elevation_profile_and_scrubbing(self, make_page):
+        page = make_page(1280, 800, path="/?debug")
+        page.wait_for_function("() => window.__terra?.state().ready", timeout=H.APP_READY_TIMEOUT_MS)
+        page.evaluate(
+            """async () => {
+                __terra.freeze('2026-06-21T16:30:00Z');
+                await __terra.act('startMeasurement', { lat: -12.0464, lon: -77.0428, label: 'Lima' });
+                await __terra.act('dropMeasurementPoint', { lat: -22.9068, lon: -43.1729, label: 'Rio' });
+                await __terra.act('restoreViewState', { lat: -18, lon: -60, altKm: 6200 });
+                await __terra.idle();
+            }"""
+        )
+        profile = H.need(page, "#measure-elevation-profile", visible=True)
+        svg = H.need(page, "#measure-elevation-svg", visible=True)
+        readout = profile.get_by_test_id("elevation-profile-readout")
+        extrema = profile.get_by_test_id("elevation-profile-extrema")
+
+        expect(extrema).to_contain_text(re.compile(r"Peak \+[1-9],?\d* m"))
+        idle_text = readout.inner_text()
+        assert "Land" in idle_text or "Ocean" in idle_text, idle_text
+
+        # Hover over the Andean cordillera segment (~20% along Lima -> Rio) to scrub the 3D arc
+        box = svg.bounding_box()
+        assert box is not None and box["width"] > 100
+        page.mouse.move(box["x"] + box["width"] * 0.2, box["y"] + box["height"] * 0.5)
+        expect(readout).to_have_class(re.compile(r"is-scrubbing"))
+        expect(readout).to_contain_text(re.compile(r"km · [+\u2212]?\d[\d,]* m · (Land|Ocean)"))
+        expect(svg.locator(".elevation-cursor")).to_be_visible()
+        page.wait_for_timeout(250)
+        assert not H.overlaps(page), f"overlapping HUD surfaces: {H.overlaps(page)}"
+        assert not H.out_of_viewport(page), f"clipped HUD surfaces: {H.out_of_viewport(page)}"
+        H.shot(page, "t1_measure_elevation_profile")
+
+        # Leaving the chart restores the idle summary and clears the cursor
+        page.mouse.move(10, 10)
+        expect(readout).not_to_have_class(re.compile(r"is-scrubbing"))
+        expect(svg.locator(".elevation-cursor")).to_have_count(0)
+
 
 # ------------------------------------------------------------------ zen mode
 def _enter_zen(page):

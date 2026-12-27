@@ -17,6 +17,7 @@ import type {
   SurfaceInspection,
   SurfaceWeather,
 } from '@/types/terra';
+import { ElevationProfileChart } from '@/ui/ElevationProfileChart';
 import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
 import { formatDepthKm } from '@/ui/place/placeFormatters';
 import { BookmarkIcon } from '@/ui/explore/ExplorePanel';
@@ -36,6 +37,7 @@ interface InspectorCardProps {
   onStartMeasureFrom: (endpoint: MeasurementEndpoint) => void;
   onClearMeasurement: () => void;
   onRestartMeasurement: () => void;
+  onScrubMeasurement?: (fraction: number | null) => void;
   onClose: () => void;
   onZoomCloser: () => void;
   onToggleFollowSatellite: (noradId: number) => void;
@@ -115,6 +117,7 @@ export function InspectorCard({
   onStartMeasureFrom,
   onClearMeasurement,
   onRestartMeasurement,
+  onScrubMeasurement,
   onClose,
   onZoomCloser,
   onToggleFollowSatellite,
@@ -184,40 +187,49 @@ export function InspectorCard({
           measurement.initialBearingDeg !== null &&
           measurement.jetFlightHours !== null &&
           measurement.issTransitMin !== null && (
-            <div className="metric-grid">
-              <div className="metric-cell">
-                <span className="metric-label">Surface Distance</span>
-                <span id="measure-distance-km" className="metric-value mono">
-                  {Math.round(measurement.distanceKm).toLocaleString()} km
-                </span>
-                <span className="metric-sub mono">
-                  {Math.round(measurement.distanceMi).toLocaleString()} mi ·{' '}
-                  {Math.round(measurement.distanceNm).toLocaleString()} nm
-                </span>
+            <>
+              <div className="metric-grid">
+                <div className="metric-cell">
+                  <span className="metric-label">Surface Distance</span>
+                  <span id="measure-distance-km" className="metric-value mono">
+                    {Math.round(measurement.distanceKm).toLocaleString()} km
+                  </span>
+                  <span className="metric-sub mono">
+                    {Math.round(measurement.distanceMi).toLocaleString()} mi ·{' '}
+                    {Math.round(measurement.distanceNm).toLocaleString()} nm
+                  </span>
+                </div>
+                <div className="metric-cell">
+                  <span className="metric-label">Initial Bearing</span>
+                  <span className="metric-value mono">
+                    {Math.round(measurement.initialBearingDeg) % 360}° {measurement.bearingCompass}
+                  </span>
+                </div>
+                <div className="metric-cell">
+                  <span className="metric-label">Jet Flight (880 km/h)</span>
+                  <span className="metric-value mono">
+                    {formatFlightDuration(measurement.jetFlightHours)}
+                  </span>
+                </div>
+                <div className="metric-cell">
+                  <span className="metric-label">ISS Ground Track (7.19 km/s)</span>
+                  <span className="metric-value mono">
+                    {measurement.issTransitMin * 60 < 0.5
+                      ? '<1 sec'
+                      : measurement.issTransitMin < 1
+                        ? `${Math.round(measurement.issTransitMin * 60)} sec`
+                        : `${measurement.issTransitMin.toFixed(1)} min`}
+                  </span>
+                </div>
               </div>
-              <div className="metric-cell">
-                <span className="metric-label">Initial Bearing</span>
-                <span className="metric-value mono">
-                  {Math.round(measurement.initialBearingDeg) % 360}° {measurement.bearingCompass}
-                </span>
-              </div>
-              <div className="metric-cell">
-                <span className="metric-label">Jet Flight (880 km/h)</span>
-                <span className="metric-value mono">
-                  {formatFlightDuration(measurement.jetFlightHours)}
-                </span>
-              </div>
-              <div className="metric-cell">
-                <span className="metric-label">ISS Ground Track (7.19 km/s)</span>
-                <span className="metric-value mono">
-                  {measurement.issTransitMin * 60 < 0.5
-                    ? '<1 sec'
-                    : measurement.issTransitMin < 1
-                      ? `${Math.round(measurement.issTransitMin * 60)} sec`
-                      : `${measurement.issTransitMin.toFixed(1)} min`}
-                </span>
-              </div>
-            </div>
+
+              {measurement.elevationProfile && (
+                <ElevationProfileChart
+                  profile={measurement.elevationProfile}
+                  onHoverFraction={onScrubMeasurement}
+                />
+              )}
+            </>
           )}
 
         <div className="inspector-actions">

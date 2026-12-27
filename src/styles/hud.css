@@ -1579,6 +1579,92 @@ kbd {
   }
 }
 
+/* Interactive Geodesic Elevation & Bathymetry Profile inside Measurement InspectorCard */
+.elevation-profile {
+  padding: 9px 10px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.45);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.elevation-profile-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.elevation-profile-readout {
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.elevation-profile-readout.is-scrubbing {
+  color: #fde68a;
+}
+
+.elevation-profile-readout.is-scrubbing strong {
+  color: #fef3c7;
+  font-weight: 600;
+}
+
+.elevation-profile-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 320 / 84;
+  border-radius: 5px;
+  background: rgba(2, 6, 23, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+
+.elevation-profile-svg:focus-visible {
+  outline: 2px solid var(--accent-orbital);
+  outline-offset: 2px;
+}
+
+.elevation-datum-label {
+  font-size: 8.5px;
+  fill: rgba(148, 163, 184, 0.72);
+  pointer-events: none;
+}
+
+.elevation-profile-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.63rem;
+  color: var(--text-muted);
+}
+
+.elevation-peak {
+  color: #6ee7b7;
+  white-space: nowrap;
+}
+
+.elevation-depth {
+  color: #7dd3fc;
+  white-space: nowrap;
+}
+
+.elevation-hint {
+  color: var(--text-muted);
+  text-align: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .inspector-actions {
   display: flex;
   gap: 8px;
