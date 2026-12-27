@@ -794,3 +794,216 @@ describe('place & weather API routes', () => {
     }
   });
 });
+
+describe('API Cache-Control header policy', () => {
+  const DETAILS_SUMMARY = {
+    type: 'standard',
+    title: 'Eiffel Tower',
+    wikibase_item: 'Q243',
+    description: 'Tower in Paris, France',
+    extract: 'The Eiffel Tower is a wrought-iron lattice tower in Paris.',
+    coordinates: { lat: 48.85822, lon: 2.2945 },
+    content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Eiffel_Tower' } },
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(metric).mockClear();
+  });
+
+  it('sets exact complete 200 Cache-Control headers and omits CDN-Cache-Control on all 5 routes', async () => {
+    mockFetchRoutes([
+      [
+        /api\.open-meteo\.com\/v1\/forecast/,
+        () => json({ current: { time: '2026-12-14T00:45Z', temperature_2m: 6.2, wind_speed_10m: 6.5 } }),
+      ],
+      [/geocoding-api\.open-meteo\.com/, () => json(GEOCODING_TOKYO)],
+      [/en\.wikipedia\.org\/w\/api\.php.*generator=search/, () => json(WIKI_SEARCH_TOKYO)],
+      [/rest_v1\/page\/summary\/Eiffel_Tower/, () => json(DETAILS_SUMMARY)],
+      [/rest_v1\/page\/media-list\/Eiffel_Tower/, () => json({ items: [] })],
+      [/generator=geosearch/, () => json({ query: { pages: [] } })],
+      [/wikidata\.org.*ids=Q243/, () => json({ entities: { Q243: { claims: {} } } })],
+      [/earthquake\.usgs\.gov/, () => json({ features: [] })],
+      [/eonet\.gsfc\.nasa\.gov/, () => json({ events: [] })],
+      [
+        /ovation_aurora_latest\.json/,
+        () =>
+          json({
+            'Observation Time': '2026-12-14T01:00:00Z',
+            'Forecast Time': '2026-12-14T02:00:00Z',
+            coordinates: [[18, 69, 44]],
+          }),
+      ],
+      [/noaa-planetary-k-index\.json/, () => json([{ time_tag: '2026-12-14T00:00:00', Kp: 3.33 }])],
+    ]);
+
+    const cases: Array<{
+      name: string;
+      res: Response;
+      expectedCacheControl: string;
+      assertComplete: (body: Record<string, unknown>) => void;
+    }> = [
+      {
+        name: '/api/weather',
+        res: await getWeather(new Request('https://terra.local/api/weather?lat=35.7&lon=139.7')),
+        expectedCacheControl: 'public, max-age=180, s-maxage=300, stale-while-revalidate=600, stale-if-error=1800',
+        assertComplete: (body) => expect(body.temperatureC).toBe(6.2),
+      },
+      {
+        name: '/api/place-search',
+        res: await getPlaceSearch(new Request('https://terra.local/api/place-search?q=tokyo')),
+        expectedCacheControl: 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=86400',
+        assertComplete: (body) => expect(body.partial).toBeUndefined(),
+      },
+      {
+        name: '/api/place-details',
+        res: await getPlaceDetails(new Request('https://terra.local/api/place-details?title=Eiffel_Tower&lat=48.86&lon=2.29')),
+        expectedCacheControl: 'public, max-age=300, s-maxage=43200, stale-while-revalidate=86400, stale-if-error=86400',
+        assertComplete: (body) => expect(body.partial).toBeUndefined(),
+      },
+      {
+        name: '/api/planetary-events',
+        res: await getPlanetaryEvents(new Request('https://terra.local/api/planetary-events')),
+        expectedCacheControl: 'public, max-age=180, s-maxage=300, stale-while-revalidate=3600, stale-if-error=7200',
+        assertComplete: (body) => {
+          expect(body.earthquakes).not.toBeNull();
+          expect(body.naturalEvents).not.toBeNull();
+        },
+      },
+      {
+        name: '/api/space-weather',
+        res: await getSpaceWeather(new Request('https://terra.local/api/space-weather')),
+        expectedCacheControl: 'public, max-age=180, s-maxage=300, stale-while-revalidate=600, stale-if-error=3600',
+        assertComplete: (body) => {
+          expect(body.ovation).not.toBeNull();
+          expect(body.kp).not.toBeNull();
+        },
+      },
+    ];
+
+    for (const { name, res, expectedCacheControl, assertComplete } of cases) {
+      expect(res.status, name).toBe(200);
+      expect(res.headers.get('cache-control'), name).toBe(expectedCacheControl);
+      expect(res.headers.get('cdn-cache-control'), name).toBeNull();
+      expect(res.headers.get('vercel-cdn-cache-control'), name).toBeNull();
+      assertComplete((await res.json()) as Record<string, unknown>);
+    }
+  });
+
+  it('sets exact 308 redirect Cache-Control header on all 5 routes', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    const redirects: Array<[string, Response]> = [
+      ['/api/weather', await getWeather(new Request('https://terra.local/api/weather?lat=35.6762&lon=139.6503'))],
+      ['/api/place-search', await getPlaceSearch(new Request('https://terra.local/api/place-search?q=%20Tokyo%20'))],
+      [
+        '/api/place-details',
+        await getPlaceDetails(
+          new Request('https://terra.local/api/place-details?cc=fr&lon=2.2945&title=Eiffel%20Tower&lat=48.8582'),
+        ),
+      ],
+      ['/api/planetary-events', await getPlanetaryEvents(new Request('https://terra.local/api/planetary-events?v=1'))],
+      ['/api/space-weather', await getSpaceWeather(new Request('https://terra.local/api/space-weather?v=1'))],
+    ];
+
+    for (const [name, res] of redirects) {
+      expect(res.status, name).toBe(308);
+      expect(res.headers.get('cache-control'), name).toBe('public, max-age=3600, s-maxage=86400');
+      expect(res.headers.get('cdn-cache-control'), name).toBeNull();
+      expect(res.headers.get('vercel-cdn-cache-control'), name).toBeNull();
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps partial 200 Cache-Control headers unchanged and free of browser max-age or stale-if-error on all 4 partial-capable routes', async () => {
+    mockFetchRoutes([
+      [/geocoding-api\.open-meteo\.com/, () => new Response('down', { status: 503 })],
+      [/en\.wikipedia\.org\/w\/api\.php.*generator=search/, () => json(WIKI_SEARCH_TOKYO)],
+      [/rest_v1\/page\/summary\/Eiffel_Tower/, () => json(DETAILS_SUMMARY)],
+      [/rest_v1\/page\/media-list\/Eiffel_Tower/, () => new Response('down', { status: 503 })],
+      [/generator=geosearch/, () => json({ query: { pages: [] } })],
+      [/wikidata\.org.*ids=Q243/, () => json({ entities: { Q243: { claims: {} } } })],
+      [/earthquake\.usgs\.gov/, () => json({ features: [] })],
+      [/eonet\.gsfc\.nasa\.gov/, () => new Response('down', { status: 503 })],
+      [/ovation_aurora_latest\.json/, () => new Response('down', { status: 503 })],
+      [/noaa-planetary-k-index\.json/, () => json([{ time_tag: '2026-12-14T00:00:00', Kp: 3.33 }])],
+    ]);
+
+    const partialCases: Array<{
+      name: string;
+      res: Response;
+      expectedCacheControl: string;
+      assertPartial: (body: Record<string, unknown>) => void;
+    }> = [
+      {
+        name: '/api/place-search',
+        res: await getPlaceSearch(new Request('https://terra.local/api/place-search?q=tokyo')),
+        expectedCacheControl: 'public, s-maxage=120, stale-while-revalidate=600',
+        assertPartial: (body) => expect(body.partial).toBe(true),
+      },
+      {
+        name: '/api/place-details',
+        res: await getPlaceDetails(new Request('https://terra.local/api/place-details?title=Eiffel_Tower&lat=48.86&lon=2.29')),
+        expectedCacheControl: 'public, s-maxage=300, stale-while-revalidate=3600',
+        assertPartial: (body) => expect(body.partial).toBe(true),
+      },
+      {
+        name: '/api/planetary-events',
+        res: await getPlanetaryEvents(new Request('https://terra.local/api/planetary-events')),
+        expectedCacheControl: 'public, s-maxage=30, stale-while-revalidate=60',
+        assertPartial: (body) => {
+          expect(body.earthquakes).not.toBeNull();
+          expect(body.naturalEvents).toBeNull();
+        },
+      },
+      {
+        name: '/api/space-weather',
+        res: await getSpaceWeather(new Request('https://terra.local/api/space-weather')),
+        expectedCacheControl: 'public, s-maxage=30, stale-while-revalidate=60',
+        assertPartial: (body) => {
+          expect(body.ovation).toBeNull();
+          expect(body.kp).not.toBeNull();
+        },
+      },
+    ];
+
+    for (const { name, res, expectedCacheControl, assertPartial } of partialCases) {
+      expect(res.status, name).toBe(200);
+      const cacheControl = res.headers.get('cache-control');
+      expect(cacheControl, name).toBe(expectedCacheControl);
+      expect(cacheControl, `${name} must not set browser max-age`).not.toMatch(/(?:^|,\s*)max-age=/);
+      expect(cacheControl, `${name} must not set stale-if-error`).not.toContain('stale-if-error=');
+      expect(res.headers.get('cdn-cache-control'), name).toBeNull();
+      assertPartial((await res.json()) as Record<string, unknown>);
+    }
+  });
+
+  it('keeps exact no-store Cache-Control on 400 and 502 error responses across all routes', async () => {
+    const badRequests: Array<[string, Response]> = [
+      ['/api/weather 400', await getWeather(new Request('https://terra.local/api/weather?lat=999&lon=0'))],
+      ['/api/place-search 400', await getPlaceSearch(new Request('https://terra.local/api/place-search?q=a'))],
+      ['/api/place-details 400', await getPlaceDetails(new Request('https://terra.local/api/place-details?lat=100&lon=0'))],
+    ];
+    for (const [name, res] of badRequests) {
+      expect(res.status, name).toBe(400);
+      expect(res.headers.get('cache-control'), name).toBe('no-store');
+      expect(res.headers.get('cdn-cache-control'), name).toBeNull();
+    }
+
+    mockFetchRoutes([]);
+    const upstreamFailures: Array<[string, Response]> = [
+      ['/api/weather 502', await getWeather(new Request('https://terra.local/api/weather?lat=35.7&lon=139.7'))],
+      ['/api/place-search 502', await getPlaceSearch(new Request('https://terra.local/api/place-search?q=tokyo'))],
+      [
+        '/api/place-details 502',
+        await getPlaceDetails(new Request('https://terra.local/api/place-details?title=Eiffel_Tower&lat=48.86&lon=2.29')),
+      ],
+      ['/api/planetary-events 502', await getPlanetaryEvents(new Request('https://terra.local/api/planetary-events'))],
+      ['/api/space-weather 502', await getSpaceWeather(new Request('https://terra.local/api/space-weather'))],
+    ];
+    for (const [name, res] of upstreamFailures) {
+      expect(res.status, name).toBe(502);
+      expect(res.headers.get('cache-control'), name).toBe('no-store');
+      expect(res.headers.get('cdn-cache-control'), name).toBeNull();
+    }
+  });
+});
