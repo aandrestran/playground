@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import { getYearSeasons } from '@/engine/AstronomySystem';
 import { formatCoordDD } from '@/engine/math/geo';
 
@@ -42,7 +42,7 @@ function getDaysInYearUtc(year: number): number {
  *   [● status] [Play/Pause] [single authoritative #utc-clock] [LIVE] [▴ expand]
  * The upward #time-popover hosts speeds, the two scrub sliders, astronomical jumps and the subsolar point.
  */
-export function TimeDeck({
+export const TimeDeck = memo(function TimeDeck({
   simulationDateMs,
   isLiveUtc,
   isPlaying,
@@ -294,4 +294,4 @@ export function TimeDeck({
       </section>
     </div>
   );
-}
+});

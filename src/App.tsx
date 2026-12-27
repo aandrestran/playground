@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JourneyPosition } from '@/data/journeys';
 import type { SolarEclipseInfo } from '@/engine/AstronomySystem';
+import { getDateTimeFormatter } from '@/engine/dateTimeFormatCache';
 import { EarthEngine } from '@/engine/EarthEngine';
 import { DEFAULT_LAYERS } from '@/engine/settings';
 import { NOT_LOADED } from '@/engine/eventFeeds';
@@ -153,9 +154,17 @@ export function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const placeDetailsState = usePlaceDetails(telemetry.inspection);
-  const inspectedPlace = telemetry.inspection
-    ? placeForInspection(telemetry.inspection, placeDetailsState.data?.title)
-    : null;
+  const inspLat = telemetry.inspection?.lat ?? null;
+  const inspLon = telemetry.inspection?.lon ?? null;
+  const inspMatched = telemetry.inspection?.matchedLocation;
+  const placeTitle = placeDetailsState.data?.title;
+  const inspectedPlace = useMemo(
+    () =>
+      inspLat !== null && inspLon !== null
+        ? placeForInspection({ lat: inspLat, lon: inspLon, matchedLocation: inspMatched }, placeTitle)
+        : null,
+    [inspLat, inspLon, inspMatched, placeTitle],
+  );
   const isSaved = inspectedPlace !== null && savedPlaces.some((place) => samePlace(place, inspectedPlace));
   const currentStop = journeyPosition?.journey.stops[journeyPosition.index].place.id;
   const selectedPlaceId = telemetry.inspection?.matchedLocation?.id;
@@ -172,11 +181,21 @@ export function App() {
     }, 2400);
   }, []);
 
-  const handleSave = (place: GeoLocation, save: boolean) => {
-    const result = updateSavedPlaces(savedPlaces, place, save);
-    setSavedPlaces(result.places);
-    showToast(result.message);
-  };
+  const handleSave = useCallback(
+    (place: GeoLocation, save: boolean) => {
+      const result = updateSavedPlaces(savedPlaces, place, save);
+      setSavedPlaces(result.places);
+      showToast(result.message);
+    },
+    [savedPlaces, showToast],
+  );
+
+  const handleRemoveSaved = useCallback(
+    (place: GeoLocation) => {
+      handleSave(place, false);
+    },
+    [handleSave],
+  );
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -477,13 +496,16 @@ export function App() {
     engineRef.current?.focusLocation(loc);
   }, []);
 
-  const visitSavedPlace = (place: GeoLocation) => {
-    setSearchOpen(false);
-    revealSelection();
-    handleSelectLocation(place);
-  };
+  const visitSavedPlace = useCallback(
+    (place: GeoLocation) => {
+      setSearchOpen(false);
+      revealSelection();
+      handleSelectLocation(place);
+    },
+    [handleSelectLocation, revealSelection],
+  );
 
-  const handleJourney = (position: JourneyPosition | null) => {
+  const handleJourney = useCallback((position: JourneyPosition | null) => {
     setJourney(position);
     if (!position) {
       document.getElementById('bookmark-place-btn')?.focus();
@@ -493,7 +515,7 @@ export function App() {
     setSearchOpen(false);
     setOverlay('none');
     engineRef.current?.focusLocation(position.journey.stops[position.index].place);
-  };
+  }, []);
 
   const handleOpenLightbox = useCallback(
     (photos: PlacePhoto[], index: number, openerEl: HTMLElement | null) => {
@@ -566,12 +588,11 @@ export function App() {
 
   const handleWatchSatellitePass = useCallback(
     (pass: SatellitePass) => {
-      const inspection = telemetry.inspection;
-      if (!inspection) return;
-      watchSatellitePassEngine(pass.riseMs, inspection.lat, inspection.lon, 60);
+      if (inspLat === null || inspLon === null) return;
+      watchSatellitePassEngine(pass.riseMs, inspLat, inspLon, 60);
       showToast(`Watching ${pass.shortName} pass · 60×`);
     },
-    [showToast, telemetry.inspection, watchSatellitePassEngine],
+    [inspLat, inspLon, showToast, watchSatellitePassEngine],
   );
 
   const [satellitePassSources, setSatellitePassSources] = useState<readonly SatellitePassSource[] | undefined>(
@@ -594,12 +615,9 @@ export function App() {
     setActivePreset(null);
     setLayers((prev) => (prev.moon ? prev : { ...prev, moon: true }));
     const kindLabel = eclipse.kind === 'total' ? 'Total solar eclipse' : 'Annular solar eclipse';
-    const dateLabel = new Date(eclipse.peakMs).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      timeZone: 'UTC',
-    });
+    const eclipseDate = new Date(eclipse.peakMs);
+    const dateFmt = getDateTimeFormatter('monthDayYear', 'UTC');
+    const dateLabel = dateFmt ? dateFmt.format(eclipseDate) : eclipseDate.toISOString().slice(0, 10);
     showToast(`${kindLabel} · ${dateLabel}`);
     return eclipse;
   }, [showToast]);
@@ -693,6 +711,51 @@ export function App() {
     setZenMode(true);
   }, []);
 
+  const handleCloseOverlaySilent = useCallback(() => closeOverlay(false), [closeOverlay]);
+  const handleCloseOverlayRestoreFocus = useCallback(() => closeOverlay(true), [closeOverlay]);
+  const handleToggleWeatherUnit = useCallback(() => setWeatherUnit((u) => (u === 'C' ? 'F' : 'C')), []);
+  const handleClearMeasurement = useCallback(() => engineRef.current?.clearMeasurement(), []);
+  const handleRestartMeasurement = useCallback(() => engineRef.current?.startMeasurement(), []);
+  const handleClearSelection = useCallback(() => engineRef.current?.clearSelection(), []);
+  const handleZoomCloser = useCallback(() => engineRef.current?.zoomCloserToInspection(), []);
+  const handleToggleTimeOverlay = useCallback(() => handleToggleOverlay('time'), [handleToggleOverlay]);
+  const handleSetLiveUtc = useCallback(() => engineRef.current?.setLiveUtc(), []);
+  const handleTogglePlay = useCallback(
+    () => engineRef.current?.setPlaying(!telemetry.isPlaying),
+    [telemetry.isPlaying],
+  );
+  const handleSetTimeScale = useCallback((scale: number) => engineRef.current?.setTimeScale(scale), []);
+  const handleScrubDateMs = useCallback((ms: number) => engineRef.current?.setSimulationDate(ms), []);
+
+  const exploreProps = useMemo(
+    () => ({
+      saved: savedPlaces,
+      onVisit: visitSavedPlace,
+      onRemove: handleRemoveSaved,
+      onJourney: handleJourney,
+    }),
+    [savedPlaces, visitSavedPlace, handleRemoveSaved, handleJourney],
+  );
+
+  const bookmarkProp = useMemo(
+    () =>
+      inspectedPlace
+        ? { saved: isSaved, onToggle: () => handleSave(inspectedPlace, !isSaved) }
+        : undefined,
+    [inspectedPlace, isSaved, handleSave],
+  );
+
+  const journeyPlaceBody = useMemo(
+    () =>
+      journeyPosition && selectedPlaceId === currentStop ? (
+        <JourneyGuide position={journeyPosition} onJourney={handleJourney} />
+      ) : null,
+    [journeyPosition, selectedPlaceId, currentStop, handleJourney],
+  );
+
+  const timeExpanded = overlay === 'time';
+  const timeDeckDateMs = Math.floor(telemetry.simulationDateMs / 1000) * 1000;
+
   return (
     <main className="terra-shell">
       <div
@@ -735,11 +798,11 @@ export function App() {
           disabled={hudInert}
           onSearchOpenChange={setSearchOpen}
           onToggleOverlay={handleToggleOverlay}
-          onCloseOverlay={() => closeOverlay(false)}
+          onCloseOverlay={handleCloseOverlaySilent}
           onHome={handleHome}
           onSelectPreset={handleSelectPreset}
           onSelectLocation={handleSelectLocation}
-          onSelectSatellite={(id) => handleSelectSatellite(id, false)}
+          onSelectSatellite={handleSelectSatellite}
           onToggleMeasure={handleToggleMeasure}
           onShareView={handleShareView}
           onCaptureSnapshot={handleCaptureSnapshot}
@@ -750,20 +813,15 @@ export function App() {
           <ControlDrawer
             layers={layers}
             telemetry={telemetry}
-            explore={{
-              saved: savedPlaces,
-              onVisit: visitSavedPlace,
-              onRemove: (place) => handleSave(place, false),
-              onJourney: handleJourney,
-            }}
+            explore={exploreProps}
             onUpdateLayers={handleUpdateLayers}
             onSelectSatellite={handleSelectSatellite}
             onSelectEvent={handleSelectEvent}
-            onClose={() => closeOverlay(true)}
+            onClose={handleCloseOverlayRestoreFocus}
           />
         )}
 
-        {showInspector && (
+        {showInspector && (hasSelection || hasMeasurement) && (
           <InspectorCard
             inspection={telemetry.inspection}
             selectedSatellite={selectedSatellite}
@@ -776,25 +834,21 @@ export function App() {
             weather={activeWeather}
             weatherLoading={activeWeatherLoading}
             weatherUnit={weatherUnit}
-            onToggleWeatherUnit={() => setWeatherUnit((u) => (u === 'C' ? 'F' : 'C'))}
+            onToggleWeatherUnit={handleToggleWeatherUnit}
             onStartMeasureFrom={handleStartMeasureFrom}
-            onClearMeasurement={() => engineRef.current?.clearMeasurement()}
-            onRestartMeasurement={() => engineRef.current?.startMeasurement()}
+            onClearMeasurement={handleClearMeasurement}
+            onRestartMeasurement={handleRestartMeasurement}
             onScrubMeasurement={handleScrubMeasurement}
-            onClose={() => engineRef.current?.clearSelection()}
-            onZoomCloser={() => engineRef.current?.zoomCloserToInspection()}
+            onClose={handleClearSelection}
+            onZoomCloser={handleZoomCloser}
             onToggleFollowSatellite={handleToggleFollowSatellite}
             placeSelectionKey={placeDetailsState.key}
-            bookmark={inspectedPlace ? {
-              saved: isSaved,
-              onToggle: () => handleSave(inspectedPlace, !isSaved),
-            } : undefined}
-            placeBody={journeyPosition && selectedPlaceId === currentStop
-              ? <JourneyGuide position={journeyPosition} onJourney={handleJourney} />
-              : null}
+            bookmark={bookmarkProp}
+            placeBody={journeyPlaceBody}
             placeDetails={placeDetailsState.data}
             placeDetailsLoading={placeDetailsState.loading}
-            simulationDateMs={telemetry.simulationDateMs}
+            simulationDateMs={telemetry.inspection ? telemetry.simulationDateMs : undefined}
+            isLiveUtc={telemetry.inspection ? telemetry.isLiveUtc : undefined}
             satellitePassSources={satellitePassSources}
             onWatchSatellitePass={handleWatchSatellitePass}
             onOpenLightbox={handleOpenLightbox}
@@ -815,7 +869,7 @@ export function App() {
               id="measure-banner-cancel-btn"
               type="button"
               className="measure-banner-cancel"
-              onClick={() => engineRef.current?.clearMeasurement()}
+              onClick={handleClearMeasurement}
             >
               Cancel <kbd className="mono">Esc</kbd>
             </button>
@@ -823,18 +877,18 @@ export function App() {
         )}
 
         <TimeDeck
-          simulationDateMs={telemetry.simulationDateMs}
+          simulationDateMs={timeDeckDateMs}
           isLiveUtc={telemetry.isLiveUtc}
           isPlaying={telemetry.isPlaying}
           timeScale={telemetry.timeScale}
-          subsolarLat={telemetry.subsolarLat}
-          subsolarLon={telemetry.subsolarLon}
-          expanded={overlay === 'time'}
-          onToggleExpanded={() => handleToggleOverlay('time')}
-          onSetLiveUtc={() => engineRef.current?.setLiveUtc()}
-          onTogglePlay={() => engineRef.current?.setPlaying(!telemetry.isPlaying)}
-          onSetTimeScale={(scale) => engineRef.current?.setTimeScale(scale)}
-          onScrubDateMs={(ms) => engineRef.current?.setSimulationDate(ms)}
+          subsolarLat={timeExpanded ? Math.round(telemetry.subsolarLat * 10) / 10 : 0}
+          subsolarLon={timeExpanded ? Math.round(telemetry.subsolarLon * 10) / 10 : 0}
+          expanded={timeExpanded}
+          onToggleExpanded={handleToggleTimeOverlay}
+          onSetLiveUtc={handleSetLiveUtc}
+          onTogglePlay={handleTogglePlay}
+          onSetTimeScale={handleSetTimeScale}
+          onScrubDateMs={handleScrubDateMs}
           onJumpNextEclipse={handleJumpNextSolarEclipse}
         />
       </div>

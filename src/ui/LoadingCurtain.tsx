@@ -1,10 +1,11 @@
+import { memo } from 'react';
 import type { LoadProgress } from '@/types/terra';
 
 interface LoadingCurtainProps {
   progress: LoadProgress;
 }
 
-export function LoadingCurtain({ progress }: LoadingCurtainProps) {
+export const LoadingCurtain = memo(function LoadingCurtain({ progress }: LoadingCurtainProps) {
   return (
     <div
       id="loading-curtain"
@@ -38,4 +39,4 @@ export function LoadingCurtain({ progress }: LoadingCurtainProps) {
       </div>
     </div>
   );
-}
+});

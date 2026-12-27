@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
   followedSatellite,
@@ -114,5 +115,36 @@ describe('selection on the globe', () => {
       .map(({ index, 0: call }) => `EarthEngine.ts:${source.slice(0, index).split('\n').length} ${call}`);
     expect(outside, 'Change the selection with dispatch(); syncSelectionView updates the scene').toEqual([]);
     expect(calls.length, 'the view itself still makes each scene call').toBe(8);
+  });
+
+  it('dispatches a selection update in every engine method that flies the camera', () => {
+    const source = readFileSync(new URL('../EarthEngine.ts', import.meta.url), 'utf8');
+    const sf = ts.createSourceFile('EarthEngine.ts', source, ts.ScriptTarget.Latest, true);
+    const engineClass = sf.statements.find(
+      (st): st is ts.ClassDeclaration => ts.isClassDeclaration(st) && st.name?.text === 'EarthEngine',
+    );
+    expect(engineClass).toBeDefined();
+
+    const unguarded: string[] = [];
+    let flightMethods = 0;
+    for (const member of engineClass!.members) {
+      if (!ts.isMethodDeclaration(member) || !member.body || !ts.isIdentifier(member.name)) continue;
+      const name = member.name.text;
+      if (name === 'frameInitialOrbitalView') continue; // Runs once during init() before any selection exists
+      const bodyText = member.body.getText(sf);
+      if (!/\bcameraController\??\.(?:flyToDirection|flyToOverview)\(/.test(bodyText)) continue;
+      flightMethods += 1;
+      const updatesSelection =
+        /\bthis\.dispatch\(/.test(bodyText) || /\bthis\.inspectSurfacePoint\(/.test(bodyText);
+      if (!updatesSelection) {
+        const line = sf.getLineAndCharacterOfPosition(member.getStart(sf)).line + 1;
+        unguarded.push(`EarthEngine.ts:${line} ${name}()`);
+      }
+    }
+    expect(flightMethods).toBeGreaterThanOrEqual(8);
+    expect(
+      unguarded,
+      'Camera flights clear cameraController.following; dispatch({ type: "cameraFlight" }) or another selection action first',
+    ).toEqual([]);
   });
 });

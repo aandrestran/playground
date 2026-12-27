@@ -666,6 +666,18 @@
   color: var(--text-secondary);
 }
 
+.weather-live-notice {
+  align-self: flex-start;
+  font-size: 0.61rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+}
+
 .weather-forecast {
   margin-top: 4px;
   padding-top: 7px;
@@ -677,7 +689,7 @@
 
 .weather-forecast-row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(44px, auto) minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 6px;
   font-size: 0.68rem;

@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { getAntipode } from '@/engine/AstronomySystem';
-import type { GeoLocation, NearbyPlace, PlaceDetails, SurfaceInspection } from '@/types/terra';
+import type { GeoLocation, NearbyPlace, PlaceDetails, SurfaceInspection, SurfaceWeather } from '@/types/terra';
 import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
 import {
   buildHeroCandidates,
@@ -60,6 +60,34 @@ const SAMPLE_TOKYO: GeoLocation = {
   wikiTitle: 'Tokyo',
   timezone: 'Asia/Tokyo',
   population: 14_000_000,
+};
+
+const SAMPLE_WEATHER: SurfaceWeather = {
+  lat: 35.6762,
+  lon: 139.6503,
+  temperatureC: 6.4,
+  apparentTempC: 4.1,
+  humidityPct: 48,
+  weatherCode: 1,
+  cloudCoverPct: 22,
+  pressureHpa: 1018,
+  windSpeedKmh: 14,
+  windDirectionDeg: 320,
+  observedTimeUtc: '2026-12-27T12:00:00Z',
+  timezone: 'Asia/Tokyo',
+  timezoneAbbreviation: 'JST',
+  utcOffsetSeconds: 32400,
+  isDay: true,
+  forecastDateLocal: '2026-12-27',
+  dailyHighC: 8,
+  dailyLowC: 2,
+  sunriseLocal: '2026-12-27T08:43',
+  sunsetLocal: '2026-12-27T16:59',
+  dailyForecast: [
+    { date: '2026-12-27', weatherCode: 1, tempMaxC: 8, tempMinC: 2, precipProbMax: 10, uvIndexMax: 3 },
+    { date: '2026-12-28', weatherCode: 2, tempMaxC: 9, tempMinC: 3, precipProbMax: 20, uvIndexMax: 3 },
+    { date: '2026-12-29', weatherCode: 3, tempMaxC: 7, tempMinC: 1, precipProbMax: 0, uvIndexMax: 2 },
+  ],
 };
 
 function makeInspection(overrides: Partial<SurfaceInspection> = {}): SurfaceInspection {
@@ -177,6 +205,51 @@ describe('local wall-clock time & ephemeris time formatters', () => {
     expect(formatInstantInZone(sunriseMs, null)).toBe('21:41 UTC');
     expect(formatInstantInZone(sunriseMs, 'Invalid/Zone')).toBe('21:41 UTC');
     expect(formatInstantInZone(null, 'Asia/Tokyo')).toBe('—');
+  });
+
+  it('reuses cached Intl.DateTimeFormat instances across repeated ticks for the same timezone', () => {
+    const OrigDateTimeFormat = Intl.DateTimeFormat;
+    let calls = 0;
+    const SpyDateTimeFormat = new Proxy(OrigDateTimeFormat, {
+      construct(target, args) {
+        calls++;
+        return Reflect.construct(target, args, OrigDateTimeFormat);
+      },
+    });
+    Object.defineProperty(Intl, 'DateTimeFormat', {
+      value: SpyDateTimeFormat,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      const baseMs = Date.UTC(2026, 11, 15, 15, 5, 0);
+      formatLocalWallClock(baseMs, 'Pacific/Auckland', 174.76, '04:05 LST');
+      formatInstantInZone(baseMs, 'Pacific/Auckland');
+      formatForecastDayLabel('2026-12-16', '2026-12-15');
+      const afterWarmup = calls;
+      expect(afterWarmup).toBeGreaterThan(0);
+
+      for (let i = 1; i <= 5; i++) {
+        formatLocalWallClock(baseMs + i * 1_000, 'Pacific/Auckland', 174.76, '04:05 LST');
+        formatInstantInZone(baseMs + i * 1_000, 'Pacific/Auckland');
+        formatForecastDayLabel('2026-12-17', '2026-12-15');
+      }
+      expect(calls).toBe(afterWarmup);
+
+      const beforeInvalid = calls;
+      for (let i = 0; i < 5; i++) {
+        const res = formatLocalWallClock(baseMs, 'Invalid/NeverCachedPlaceZone', 139.65, '00:20 LST');
+        expect(res.isEstimated).toBe(true);
+      }
+      expect(calls - beforeInvalid).toBeLessThanOrEqual(2);
+    } finally {
+      Object.defineProperty(Intl, 'DateTimeFormat', {
+        value: OrigDateTimeFormat,
+        writable: true,
+        configurable: true,
+      });
+    }
   });
 });
 
@@ -479,6 +552,80 @@ describe('keyed selection stability & nearby place conversion', () => {
     expect(html).toContain('data-testid="pass-filter-visible"');
     expect(html).toContain('data-testid="place-pass-item"');
     expect(html).toContain('data-testid="place-pass-watch-btn"');
+  });
+
+  it('suppresses contradictory live sunrise/sunset and labels current conditions clearly during time travel', () => {
+    const html = renderToStaticMarkup(
+      createElement(PlaceDetailsPanel, {
+        inspection: makeInspection(),
+        details: null,
+        detailsLoading: false,
+        weather: SAMPLE_WEATHER,
+        weatherLoading: false,
+        weatherUnit: 'C',
+        simulationDateMs: Date.parse('2026-06-21T12:00:00Z'),
+        onToggleWeatherUnit: () => {},
+        onZoomCloser: () => {},
+        onStartMeasure: () => {},
+        onClear: () => {},
+        onOpenLightbox: () => {},
+        onSelectNearbyPlace: () => {},
+      }),
+    );
+    expect(html).toContain('data-testid="weather-live-notice"');
+    expect(html).toContain('Current real-world conditions');
+    expect(html).not.toContain('Rise 08:43');
+    expect(html).not.toContain('Set 16:59');
+    expect(html).not.toContain('>Today<');
+    expect(html).toContain('Dec 27');
+    expect(html).toContain('H 8°C');
+    expect(html).toContain('data-testid="place-solar-ephemeris"');
+  });
+
+  it('preserves Open-Meteo sunrise/sunset and Today label when simulated date matches the forecast date', () => {
+    const html = renderToStaticMarkup(
+      createElement(PlaceDetailsPanel, {
+        inspection: makeInspection(),
+        details: null,
+        detailsLoading: false,
+        weather: SAMPLE_WEATHER,
+        weatherLoading: false,
+        weatherUnit: 'C',
+        simulationDateMs: Date.parse('2026-12-27T12:00:00Z'),
+        onToggleWeatherUnit: () => {},
+        onZoomCloser: () => {},
+        onStartMeasure: () => {},
+        onClear: () => {},
+        onOpenLightbox: () => {},
+        onSelectNearbyPlace: () => {},
+      }),
+    );
+    expect(html).not.toContain('Current real-world conditions');
+    expect(html).toContain('Rise 08:43');
+    expect(html).toContain('Set 16:59');
+    expect(html).toContain('>Today<');
+  });
+
+  it('omits empty weather-submeta container when daily highs/lows are absent during time travel', () => {
+    const html = renderToStaticMarkup(
+      createElement(PlaceDetailsPanel, {
+        inspection: makeInspection(),
+        details: null,
+        detailsLoading: false,
+        weather: { ...SAMPLE_WEATHER, dailyHighC: null, dailyLowC: null },
+        weatherLoading: false,
+        weatherUnit: 'C',
+        simulationDateMs: Date.parse('2026-06-21T12:00:00Z'),
+        onToggleWeatherUnit: () => {},
+        onZoomCloser: () => {},
+        onStartMeasure: () => {},
+        onClear: () => {},
+        onOpenLightbox: () => {},
+        onSelectNearbyPlace: () => {},
+      }),
+    );
+    expect(html).toContain('data-testid="weather-live-notice"');
+    expect(html).not.toContain('weather-submeta');
   });
 });
 

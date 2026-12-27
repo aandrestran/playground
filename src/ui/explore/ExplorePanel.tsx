@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { JOURNEYS, type JourneyPosition } from '@/data/journeys';
 import { formatCoordDD } from '@/engine/math/geo';
 import type { GeoLocation } from '@/types/terra';
@@ -46,7 +46,7 @@ export interface ExplorePanelProps {
   onJourney: (position: JourneyPosition) => void;
 }
 
-export function ExplorePanel({ saved, onVisit, onRemove, onJourney }: ExplorePanelProps) {
+export const ExplorePanel = memo(function ExplorePanel({ saved, onVisit, onRemove, onJourney }: ExplorePanelProps) {
   return (
     <>
       <span className="section-label">Guided journeys</span>
@@ -91,14 +91,14 @@ export function ExplorePanel({ saved, onVisit, onRemove, onJourney }: ExplorePan
       )}
     </>
   );
-}
+});
 
 interface JourneyGuideProps {
   position: JourneyPosition;
   onJourney: (position: JourneyPosition | null) => void;
 }
 
-export function JourneyGuide({ position: { journey, index }, onJourney }: JourneyGuideProps) {
+export const JourneyGuide = memo(function JourneyGuide({ position: { journey, index }, onJourney }: JourneyGuideProps) {
   const next = useRef<HTMLButtonElement>(null);
   const last = index === journey.stops.length - 1;
   useEffect(() => {
@@ -121,4 +121,4 @@ export function JourneyGuide({ position: { journey, index }, onJourney }: Journe
       </div>
     </section>
   );
-}
+});

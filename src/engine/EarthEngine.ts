@@ -783,19 +783,49 @@ export class EarthEngine {
     this.sunLight.position.copy(astro.sunDirectionEq).multiplyScalar(15);
   }
 
+  /** Pure read-only projection of the current simulation clock at `nowPerfMs` / `wallNowMs`. */
+  private currentSimulationDateMs(
+    nowPerfMs = performance.now(),
+    wallNowMs = Date.now(),
+  ): number {
+    const baseMs = Number.isFinite(this.simulationDateMs)
+      ? THREE.MathUtils.clamp(this.simulationDateMs, MIN_SIM_DATE_MS, MAX_SIM_DATE_MS)
+      : MIN_SIM_DATE_MS;
+    if (!this.isPlaying) {
+      return baseMs;
+    }
+    if (this.isLiveUtc) {
+      if (!Number.isFinite(wallNowMs)) {
+        return baseMs;
+      }
+      return THREE.MathUtils.clamp(wallNowMs, MIN_SIM_DATE_MS, MAX_SIM_DATE_MS);
+    }
+    const rawDtMs =
+      Number.isFinite(nowPerfMs) && Number.isFinite(this.lastFrameMs)
+        ? Math.max(0, nowPerfMs - this.lastFrameMs)
+        : 0;
+    const safeScale = Number.isFinite(this.timeScale) ? this.timeScale : 0;
+    const deltaMs = rawDtMs === 0 || safeScale === 0 ? 0 : rawDtMs * safeScale;
+    const projected = baseMs + deltaMs;
+    if (!Number.isFinite(projected)) {
+      if (projected > 0) return MAX_SIM_DATE_MS;
+      if (projected < 0) return MIN_SIM_DATE_MS;
+      return baseMs;
+    }
+    return THREE.MathUtils.clamp(projected, MIN_SIM_DATE_MS, MAX_SIM_DATE_MS);
+  }
+
+  private advanceLastFrameMs(nowMs: number): void {
+    if (!Number.isFinite(nowMs)) return;
+    this.lastFrameMs = Number.isFinite(this.lastFrameMs)
+      ? Math.max(this.lastFrameMs, nowMs)
+      : nowMs;
+  }
+
   private settleSimulationClock(): void {
     const nowMs = performance.now();
-    const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
-    this.lastFrameMs = nowMs;
-    if (this.isLiveUtc) {
-      this.simulationDateMs = Date.now();
-    } else if (this.isPlaying) {
-      this.simulationDateMs = THREE.MathUtils.clamp(
-        this.simulationDateMs + rawDtMs * this.timeScale,
-        MIN_SIM_DATE_MS,
-        MAX_SIM_DATE_MS,
-      );
-    }
+    this.simulationDateMs = this.currentSimulationDateMs(nowMs);
+    this.advanceLastFrameMs(nowMs);
   }
 
   private syncSceneUniforms(simDate: Date, astro: AstronomyState, shaderTime: number): void {
@@ -894,7 +924,7 @@ export class EarthEngine {
     this.stopLoop();
     // Rebaseline timing after asset load so Frame 1 never accumulates load-duration dt or 0 FPS
     const startNow = performance.now();
-    this.lastFrameMs = startNow;
+    this.advanceLastFrameMs(startNow);
     this.fpsWindowStart = startNow;
     this.fpsSamples = 0;
 
@@ -921,22 +951,16 @@ export class EarthEngine {
       const workStart = performance.now();
 
       try {
-        const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
+        const rawDtMs =
+          Number.isFinite(nowMs) && Number.isFinite(this.lastFrameMs)
+            ? Math.max(0, nowMs - this.lastFrameMs)
+            : 0;
         const dtSec = Math.min(rawDtMs / 1000, 0.12);
-        this.lastFrameMs = nowMs;
+        // Advance simulation clock using the actual unclamped frame duration so slow GPUs stay accurate
+        this.simulationDateMs = this.currentSimulationDateMs(nowMs);
+        this.advanceLastFrameMs(nowMs);
         this.elapsedSec += dtSec;
         const shaderTime = this.elapsedSec % SHADER_TIME_PERIOD_SEC;
-
-        // Advance simulation clock using the actual unclamped frame duration so slow GPUs stay accurate
-        if (this.isLiveUtc) {
-          this.simulationDateMs = Date.now();
-        } else if (this.isPlaying) {
-          this.simulationDateMs = THREE.MathUtils.clamp(
-            this.simulationDateMs + rawDtMs * this.timeScale,
-            MIN_SIM_DATE_MS,
-            MAX_SIM_DATE_MS,
-          );
-        }
 
         const simDate = new Date(this.simulationDateMs);
         const astro = computeAstronomyState(simDate);
@@ -1050,13 +1074,16 @@ export class EarthEngine {
     this.onTelemetry(this.buildTelemetry(astro));
   }
 
-  private buildTelemetry(astro: AstronomyState): TelemetrySnapshot {
-    const simDate = new Date(this.simulationDateMs);
+  private buildTelemetry(
+    astro: AstronomyState,
+    simulationDateMs = this.simulationDateMs,
+  ): TelemetrySnapshot {
+    const simDate = new Date(simulationDateMs);
     const inspection = this.refreshInspection(simDate, astro);
     const camAltitudeKm = Math.max(0, (this.camera.position.length() - 1.0) * EARTH_RADIUS_KM);
 
     return {
-      simulationDateMs: this.simulationDateMs,
+      simulationDateMs,
       isLiveUtc: this.isLiveUtc,
       isPlaying: this.isPlaying,
       timeScale: this.timeScale,
@@ -1128,7 +1155,7 @@ export class EarthEngine {
   private handleVisibilityChange = (): void => {
     if (!document.hidden) {
       // Prevent multi-minute simulation clock jumps when returning to a backgrounded tab
-      this.lastFrameMs = performance.now();
+      this.advanceLastFrameMs(performance.now());
     }
   };
 
@@ -1409,6 +1436,7 @@ export class EarthEngine {
 
   /** Set the whole clock at once. Set part by part, a running clock moves between the parts. */
   private setClock(dateMs: number, scale: number, playing: boolean): void {
+    if (!Number.isFinite(dateMs) || !Number.isFinite(scale)) return;
     this.settleSimulationClock();
     this.isLiveUtc = false;
     this.isPlaying = playing;
@@ -1574,6 +1602,7 @@ export class EarthEngine {
     if (!this.layers.satellites) {
       this.updateLayers({ satellites: true });
     }
+    this.dispatch({ type: 'cameraFlight' });
     this.setClock(riseMs, scale, true);
     const dir = this.latLonToWorldDirection(lat, lon);
     this.cameraController?.flyToDirection(dir, 1.92, new THREE.Vector3(0, 0, 0), 1.15);
@@ -1581,9 +1610,10 @@ export class EarthEngine {
 
   /** Read what the engine shows, for checks such as the debug hook. Changes nothing. */
   public observe(): EngineObservation {
+    const simDateMs = this.currentSimulationDateMs();
     return {
       ready: this.textures !== null && (this.rafId !== null || this.frameTimerId !== null),
-      telemetry: this.buildTelemetry(computeAstronomyState(new Date(this.simulationDateMs))),
+      telemetry: this.buildTelemetry(computeAstronomyState(new Date(simDateMs)), simDateMs),
       layers: { ...this.layers },
       camera: {
         view: this.getCameraViewState(),
@@ -1604,13 +1634,12 @@ export class EarthEngine {
 
   /** What a share link records: see shareLink.ts. */
   public getSharedState(): SharedState {
-    this.settleSimulationClock();
     return {
       view: this.getCameraViewState(),
       layers: { ...this.layers },
       time: this.isLiveUtc
         ? { kind: 'live' }
-        : { kind: 'fixed', atMs: this.simulationDateMs, scale: this.timeScale, playing: this.isPlaying },
+        : { kind: 'fixed', atMs: this.currentSimulationDateMs(), scale: this.timeScale, playing: this.isPlaying },
       selection: shareSelection(this.selection),
     };
   }

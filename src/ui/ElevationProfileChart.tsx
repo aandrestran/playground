@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   computeElevationChartGeometry,
   formatSignedElevation,
@@ -15,7 +15,7 @@ interface ElevationProfileChartProps {
 const CHART_WIDTH = 320;
 const CHART_HEIGHT = 84;
 
-export function ElevationProfileChart({
+export const ElevationProfileChart = memo(function ElevationProfileChart({
   profile,
   onHoverFraction,
 }: ElevationProfileChartProps) {
@@ -306,4 +306,4 @@ export function ElevationProfileChart({
       </div>
     </div>
   );
-}
+});

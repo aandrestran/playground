@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { memo, useCallback, type ReactNode } from 'react';
 import { getCountryByCode } from '@/data/countries';
 import { formatCoordDD } from '@/engine/math/geo';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
@@ -22,6 +22,7 @@ import { ElevationProfileChart } from '@/ui/ElevationProfileChart';
 import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
 import { formatDepthKm } from '@/ui/place/placeFormatters';
 import { BookmarkIcon } from '@/ui/explore/ExplorePanel';
+import { useWallClockTick } from '@/ui/useWallClockTick';
 
 interface InspectorCardProps {
   bookmark?: { saved: boolean; onToggle: () => void };
@@ -47,6 +48,7 @@ interface InspectorCardProps {
   placeDetails?: PlaceDetails | null;
   placeDetailsLoading?: boolean;
   simulationDateMs?: number;
+  isLiveUtc?: boolean;
   satellitePassSources?: readonly SatellitePassSource[];
   onWatchSatellitePass?: (pass: SatellitePass) => void;
   onOpenLightbox?: (photos: PlacePhoto[], index: number, openerEl: HTMLElement | null) => void;
@@ -56,6 +58,9 @@ interface InspectorCardProps {
    */
   placeBody?: ReactNode;
 }
+
+const NOOP_LIGHTBOX = () => {};
+const NOOP_NEARBY = () => {};
 
 const NATURAL_CATEGORY_LABEL: Record<NaturalEventCategory, string> = {
   volcanoes: 'Active Volcano',
@@ -78,8 +83,8 @@ function formatEndpointLabel(ep: MeasurementEndpoint): string {
   return `${formatCoordDD(ep.lat, 'N', 'S', 1)}, ${formatCoordDD(ep.lon, 'E', 'W', 1)}`;
 }
 
-function formatRelativeAge(timeMs: number): string {
-  const diffMin = Math.max(0, Math.round((Date.now() - timeMs) / 60000));
+function formatRelativeAge(timeMs: number, nowMs = Date.now()): string {
+  const diffMin = Math.max(0, Math.round((nowMs - timeMs) / 60000));
   if (diffMin < 60) return `${diffMin}m ago`;
   const hrs = Math.floor(diffMin / 60);
   const mins = diffMin % 60;
@@ -104,7 +109,7 @@ function formatIsoToUtcShort(iso: string): string {
   return new Date(ms).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 }
 
-export function InspectorCard({
+export const InspectorCard = memo(function InspectorCard({
   inspection,
   selectedSatellite,
   selectedEvent,
@@ -126,6 +131,7 @@ export function InspectorCard({
   placeDetails = null,
   placeDetailsLoading = false,
   simulationDateMs,
+  isLiveUtc = true,
   satellitePassSources,
   onWatchSatellitePass,
   onOpenLightbox,
@@ -133,6 +139,29 @@ export function InspectorCard({
   bookmark,
   placeBody,
 }: InspectorCardProps) {
+  const inspLat = inspection?.lat;
+  const inspLon = inspection?.lon;
+  const inspMatchedName = inspection?.matchedLocation?.name;
+  const placeTitle = placeDetails?.title;
+  const nearestDistKm = inspection?.nearestLocation.distanceKm;
+  const nearestLocName = inspection?.nearestLocation.location.name;
+
+  const handleStartMeasure = useCallback(() => {
+    if (inspLat === undefined || inspLon === undefined) return;
+    onStartMeasureFrom({
+      lat: inspLat,
+      lon: inspLon,
+      label:
+        inspMatchedName ??
+        placeTitle ??
+        (nearestDistKm !== undefined && nearestDistKm <= 65 ? nearestLocName : undefined),
+    });
+  }, [inspLat, inspLon, inspMatchedName, placeTitle, nearestDistKm, nearestLocName, onStartMeasureFrom]);
+
+  const nowMs = useWallClockTick(
+    !measurement && !isMeasuring && selectedEvent?.kind === 'earthquake',
+  );
+
   // 1. 3D Great-Circle Measurement Telemetry Card
   if (measurement || isMeasuring) {
     return (
@@ -308,7 +337,7 @@ export function InspectorCard({
             </div>
             <div className="metric-cell">
               <span className="metric-label">Occurred</span>
-              <span className="metric-value mono">{formatRelativeAge(eq.timeMs)}</span>
+              <span className="metric-value mono">{formatRelativeAge(eq.timeMs, nowMs)}</span>
               <span className="metric-sub mono">{utcTime}</span>
             </div>
           </div>
@@ -533,19 +562,6 @@ export function InspectorCard({
       ? [resolvedCountry, inspection.daylightPhase].filter(Boolean).join(' · ')
       : inspection.daylightPhase;
 
-  const handleStartMeasure = () => {
-    onStartMeasureFrom({
-      lat: inspection.lat,
-      lon: inspection.lon,
-      label:
-        inspection.matchedLocation?.name ??
-        placeDetails?.title ??
-        (inspection.nearestLocation.distanceKm <= 65
-          ? inspection.nearestLocation.location.name
-          : undefined),
-    });
-  };
-
   return (
     <section
       key={placeSelectionKey ?? 'surface'}
@@ -582,15 +598,16 @@ export function InspectorCard({
         weatherLoading={weatherLoading}
         weatherUnit={weatherUnit}
         simulationDateMs={simulationDateMs ?? Date.now()}
+        isLiveUtc={isLiveUtc}
         satellitePassSources={satellitePassSources}
         onWatchSatellitePass={onWatchSatellitePass}
         onToggleWeatherUnit={onToggleWeatherUnit}
         onZoomCloser={onZoomCloser}
         onStartMeasure={handleStartMeasure}
         onClear={onClose}
-        onOpenLightbox={onOpenLightbox ?? (() => {})}
-        onSelectNearbyPlace={onSelectNearbyPlace ?? (() => {})}
+        onOpenLightbox={onOpenLightbox ?? NOOP_LIGHTBOX}
+        onSelectNearbyPlace={onSelectNearbyPlace ?? NOOP_NEARBY}
       />
     </section>
   );
-}
+});
