@@ -8,17 +8,22 @@ import {
   Illumination,
   MakeTime,
   MoonPhase,
+  NextGlobalSolarEclipse,
   Observer,
   RotateVector,
   Rotation_EQJ_EQD,
+  SearchGlobalSolarEclipse,
   SearchHourAngle,
   SearchRiseSet,
+  Seasons,
   SiderealTime,
 } from 'astronomy-engine';
-import { normalizeLongitude, raDecToThree } from './math/geo';
+import { EARTH_RADIUS_KM, normalizeLongitude, raDecToThree } from './math/geo';
 import type { DaylightPhase, SolarRiseSetInfo } from '@/types/terra';
 
 const AU_TO_KM = 149_597_870.7;
+const SUN_RADIUS_KM = 695_700;
+export const MOON_RADIUS_ER = 1_737.4 / EARTH_RADIUS_KM;
 
 function computeGeocentricEqd(body: Body, date: Date): { ra: number; dec: number; distAu: number } {
   const astroTime = MakeTime(date);
@@ -33,6 +38,8 @@ export interface AstronomyState {
   gmstHours: number;
   gmstRad: number;
   sunDirectionEq: THREE.Vector3;
+  sunDistanceKm: number;
+  sunAngularRadiusRad: number;
   subsolarLat: number;
   subsolarLon: number;
   sunDeclinationDeg: number;
@@ -81,6 +88,8 @@ export function computeAstronomyState(date: Date): AstronomyState {
 
   const sunEq = computeGeocentricEqd(Body.Sun, date);
   const sunDirectionEq = raDecToThree(sunEq.ra, sunEq.dec, 1.0);
+  const sunDistanceKm = sunEq.distAu * AU_TO_KM;
+  const sunAngularRadiusRad = Math.asin(Math.min(1, SUN_RADIUS_KM / sunDistanceKm));
   const subsolarLat = sunEq.dec;
   const subsolarLon = normalizeLongitude((sunEq.ra - gmstHours) * 15);
 
@@ -94,6 +103,8 @@ export function computeAstronomyState(date: Date): AstronomyState {
     gmstHours,
     gmstRad,
     sunDirectionEq,
+    sunDistanceKm,
+    sunAngularRadiusRad,
     subsolarLat,
     subsolarLon,
     sunDeclinationDeg: sunEq.dec,
@@ -313,4 +324,116 @@ export function getClimateBand(lat: number): ClimateBand | null {
 export function getAntipode(lat: number, lon: number): { lat: number; lon: number } | null {
   if (!isEarthPosition(lat, lon)) return null;
   return { lat: lat === 0 ? 0 : -lat, lon: normalizeLongitude(normalizeLongitude(lon) + 180) };
+}
+
+export interface SolarEclipseInfo {
+  readonly kind: 'total' | 'annular';
+  readonly peakMs: number;
+  readonly lat: number;
+  readonly lon: number;
+  readonly obscuration: number;
+}
+
+export interface YearSeasons {
+  readonly year: number;
+  readonly marEquinoxMs: number;
+  readonly junSolsticeMs: number;
+  readonly sepEquinoxMs: number;
+  readonly decSolsticeMs: number;
+}
+
+/**
+ * Finds the next central (total or annular) global solar eclipse strictly after `fromDateMs`.
+ * Partial-only eclipses have no central umbral/antumbral track on Earth's surface, so they are skipped.
+ */
+export function findNextCentralSolarEclipse(fromDateMs: number): SolarEclipseInfo | null {
+  if (!Number.isFinite(fromDateMs)) return null;
+  try {
+    let eclipse = SearchGlobalSolarEclipse(new Date(fromDateMs));
+    for (let i = 0; i < 16; i++) {
+      const peakMs = eclipse.peak.date.getTime();
+      if (
+        peakMs > fromDateMs &&
+        (eclipse.kind === 'total' || eclipse.kind === 'annular') &&
+        typeof eclipse.latitude === 'number' &&
+        typeof eclipse.longitude === 'number' &&
+        Number.isFinite(eclipse.latitude) &&
+        Number.isFinite(eclipse.longitude)
+      ) {
+        return {
+          kind: eclipse.kind,
+          peakMs,
+          lat: eclipse.latitude,
+          lon: normalizeLongitude(eclipse.longitude),
+          obscuration:
+            typeof eclipse.obscuration === 'number' && Number.isFinite(eclipse.obscuration)
+              ? eclipse.obscuration
+              : eclipse.kind === 'total'
+                ? 1
+                : 0.9,
+        };
+      }
+      eclipse = NextGlobalSolarEclipse(eclipse.peak);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Exact UTC equinox and solstice timestamps for any calendar year in [1901, 4000]. */
+export function getYearSeasons(year: number): YearSeasons | null {
+  if (!Number.isInteger(year) || year < 1901 || year > 4000) return null;
+  try {
+    const s = Seasons(year);
+    return {
+      year,
+      marEquinoxMs: s.mar_equinox.date.getTime(),
+      junSolsticeMs: s.jun_solstice.date.getTime(),
+      sepEquinoxMs: s.sep_equinox.date.getTime(),
+      decSolsticeMs: s.dec_solstice.date.getTime(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fraction of the Sun's apparent disk [0, 1] obscured by the Moon at a surface position in EQD Earth radii.
+ * Mirrors the exact analytical umbra/penumbra disk-overlap model used in `earth.frag.glsl` and `clouds.frag.glsl`.
+ */
+export function computeSolarEclipseObscuration(surfacePointEq: THREE.Vector3, astro: AstronomyState): number {
+  if (astro.moonDirectionEq.dot(astro.sunDirectionEq) <= 0.995) return 0;
+  if (surfacePointEq.dot(astro.sunDirectionEq) <= -0.15) return 0;
+  const moonDistEr = astro.moonDistanceKm / EARTH_RADIUS_KM;
+  const moonPosEq = astro.moonDirectionEq.clone().multiplyScalar(moonDistEr);
+  const toMoon = moonPosEq.sub(surfacePointEq);
+  if (toMoon.dot(astro.sunDirectionEq) <= 0) return 0;
+  const dM = toMoon.length();
+  if (dM < MOON_RADIUS_ER) return 1;
+
+  const dirMoon = toMoon.divideScalar(dM);
+  const invSunDistEr = EARTH_RADIUS_KM / astro.sunDistanceKm;
+  const dirSun = astro.sunDirectionEq
+    .clone()
+    .addScaledVector(surfacePointEq, -invSunDistEr)
+    .normalize();
+
+  const theta = 2 * Math.asin(Math.min(1, 0.5 * dirMoon.distanceTo(dirSun)));
+  const alphaS = astro.sunAngularRadiusRad;
+  const alphaM = Math.asin(Math.min(1, MOON_RADIUS_ER / dM));
+
+  if (theta >= alphaS + alphaM) return 0;
+  if (theta <= Math.max(alphaM - alphaS, 0)) return 1;
+  if (theta <= Math.max(alphaS - alphaM, 0)) {
+    const ratio = alphaM / Math.max(alphaS, 1e-6);
+    return Math.min(1, Math.max(0, ratio * ratio));
+  }
+  const r1 = alphaS;
+  const r2 = alphaM;
+  const cos1 = THREE.MathUtils.clamp((theta * theta + r1 * r1 - r2 * r2) / (2 * theta * r1), -1, 1);
+  const cos2 = THREE.MathUtils.clamp((theta * theta + r2 * r2 - r1 * r1) / (2 * theta * r2), -1, 1);
+  const radical = Math.max(0, (-theta + r1 + r2) * (theta + r1 - r2) * (theta - r1 + r2) * (theta + r1 + r2));
+  const area = r1 * r1 * Math.acos(cos1) + r2 * r2 * Math.acos(cos2) - 0.5 * Math.sqrt(radical);
+  return THREE.MathUtils.clamp(area / (Math.PI * r1 * r1), 0, 1);
 }

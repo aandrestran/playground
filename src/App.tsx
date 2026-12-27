@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { JourneyPosition } from '@/data/journeys';
+import type { SolarEclipseInfo } from '@/engine/AstronomySystem';
 import { EarthEngine } from '@/engine/EarthEngine';
 import { DEFAULT_LAYERS } from '@/engine/settings';
 import { NOT_LOADED } from '@/engine/eventFeeds';
@@ -583,6 +584,26 @@ export function App() {
     if (sources && sources.length > 0) setSatellitePassSources(sources);
   }, [tleKey]);
 
+  const handleJumpNextSolarEclipse = useCallback((): SolarEclipseInfo | null => {
+    const eclipse = engineRef.current?.jumpToNextSolarEclipse() ?? null;
+    if (!eclipse) {
+      showToast('No later central solar eclipse in range');
+      return null;
+    }
+    setJourney(null);
+    setActivePreset(null);
+    setLayers((prev) => (prev.moon ? prev : { ...prev, moon: true }));
+    const kindLabel = eclipse.kind === 'total' ? 'Total solar eclipse' : 'Annular solar eclipse';
+    const dateLabel = new Date(eclipse.peakMs).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+    showToast(`${kindLabel} · ${dateLabel}`);
+    return eclipse;
+  }, [showToast]);
+
   // The debug hook runs these actions the way the HUD does, and checks the drawer's layers against the globe's.
   useLayoutEffect(() => {
     debugAppRef.current = {
@@ -596,6 +617,7 @@ export function App() {
         restoreViewState: showSavedView,
         openSharedLink,
         watchSatellitePass: watchSatellitePassEngine,
+        jumpToNextSolarEclipse: handleJumpNextSolarEclipse,
       },
       layers,
     };
@@ -808,6 +830,7 @@ export function App() {
           onTogglePlay={() => engineRef.current?.setPlaying(!telemetry.isPlaying)}
           onSetTimeScale={(scale) => engineRef.current?.setTimeScale(scale)}
           onScrubDateMs={(ms) => engineRef.current?.setSimulationDate(ms)}
+          onJumpNextEclipse={handleJumpNextSolarEclipse}
         />
       </div>
 

@@ -348,7 +348,15 @@ class TestTimePill:
     def test_expand_shows_popover(self, page):
         H.click(page, "#time-expand-btn")
         H.need(page, "#time-popover", visible=True)
-        for s in H.SPEEDS + ["#scrub-time-of-day", "#scrub-day-of-year"]:
+        for s in H.SPEEDS + [
+            "#scrub-time-of-day",
+            "#scrub-day-of-year",
+            "#jump-season-mar",
+            "#jump-season-jun",
+            "#jump-season-sep",
+            "#jump-season-dec",
+            "#jump-next-eclipse",
+        ]:
             expect(page.locator(s)).to_be_visible()
         H.shot(page, "t1_time_popover")
 
@@ -373,6 +381,59 @@ class TestTimePill:
         assert page.locator("#utc-clock").inner_text() != before, "scrubbing time of day should move the clock"
         page.locator("#time-live-btn").click()
         expect(page.locator("#time-live-btn")).to_have_attribute("aria-pressed", "true")
+
+    def test_season_and_eclipse_jumps(self, page):
+        # 1. Equinox / solstice quick jump moves the clock to June solstice.
+        H.click(page, "#time-expand-btn")
+        H.need(page, "#time-popover", visible=True)
+        page.locator("#jump-season-jun").click()
+        expect(page.locator("#jump-season-jun")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#utc-clock")).to_contain_text(re.compile(r"-06-2[01] "))
+        expect(page.locator("#time-live-btn")).to_have_attribute("aria-pressed", "false")
+        page.keyboard.press("Escape")
+        H.wait_hidden(page, "#time-popover")
+
+        # 2. Hide the Moon layer, then jump to the next central solar eclipse:
+        #    it must re-enable the Moon, set 60x simulation, toast the event, and advance on repeat click.
+        _open_drawer(page)
+        page.locator("#tab-layers").click()
+        moon = H.need(page, "#toggle-moon", visible=True)
+        if moon.is_checked():
+            moon.click()
+            expect(moon).to_have_attribute("aria-checked", "false")
+        H.click(page, "#drawer-close-btn")
+        H.wait_hidden(page, H.DRAWER)
+
+        try:
+            H.click(page, "#time-expand-btn")
+            H.need(page, "#time-popover", visible=True)
+            page.locator("#jump-next-eclipse").click()
+            expect(page.locator("#hud-toast")).to_contain_text("solar eclipse")
+            expect(page.locator("#speed-60")).to_have_attribute("aria-pressed", "true")
+            first_date = page.locator("#utc-clock").inner_text().split()[0]
+
+            # Clicking Eclipse again must advance to the following central eclipse.
+            page.locator("#jump-next-eclipse").click()
+            expect(page.locator("#hud-toast")).to_contain_text("solar eclipse")
+            page.wait_for_function(
+                "(prev) => (document.querySelector('#utc-clock')?.textContent || '').split(/\\s+/)[0] !== prev",
+                arg=first_date,
+                timeout=5000,
+            )
+            page.keyboard.press("Escape")
+            H.wait_hidden(page, "#time-popover")
+            page.wait_for_timeout(1500)
+            H.shot(page, "t1_solar_eclipse")
+
+            # Verify Moon layer was automatically re-enabled in the drawer.
+            _open_drawer(page)
+            page.locator("#tab-layers").click()
+            expect(page.locator("#toggle-moon")).to_have_attribute("aria-checked", "true")
+            H.click(page, "#drawer-close-btn")
+            H.wait_hidden(page, H.DRAWER)
+        finally:
+            page.locator("#time-live-btn").click()
+            expect(page.locator("#time-live-btn")).to_have_attribute("aria-pressed", "true")
 
 
 # --------------------------------------------------------------- inspector

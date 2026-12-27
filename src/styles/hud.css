@@ -687,6 +687,59 @@ kbd {
   color: var(--text-primary);
 }
 
+.time-jump-chips {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.time-jump-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  font-size: 0.66rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .time-jump-chip:hover {
+    color: var(--text-primary);
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+  }
+}
+
+.time-jump-chip.is-active {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.17);
+  border-color: var(--border-strong);
+}
+
+.time-jump-chip.is-eclipse {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.1);
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+@media (hover: hover) {
+  .time-jump-chip.is-eclipse:hover {
+    color: #fef3c7;
+    background: rgba(251, 191, 36, 0.18);
+    border-color: rgba(251, 191, 36, 0.5);
+  }
+}
+
 .time-popover-foot {
   display: flex;
   justify-content: space-between;
@@ -1723,6 +1776,15 @@ kbd {
     gap: 6px;
   }
 
+  .time-jump-chips {
+    justify-content: flex-start;
+  }
+
+  .time-jump-chip {
+    min-height: 32px;
+    padding: 0 8px;
+  }
+
   .control-drawer {
     left: calc(var(--hud-inset) + var(--hud-safe-left));
     width: auto;
@@ -1821,18 +1883,39 @@ kbd {
     flex-direction: row;
     align-items: center;
   }
+
+  .time-jump-chip {
+    min-height: 28px;
+    height: 28px;
+    padding: 0 6px;
+    font-size: 0.63rem;
+  }
 }
 
-/* Fit both sliders side by side while the inspector yields to this popover. */
+/* Fit speed + jumps and both sliders side by side while the inspector yields to this popover. */
 @media (min-width: 560px) and (max-width: 1199px) and (max-height: 360px) {
   .time-popover {
     display: grid;
-    width: 600px;
+    width: min(636px, calc(100vw - 2 * var(--hud-inset) - var(--hud-safe-left) - var(--hud-safe-right)));
     grid-template-columns: 2fr 3fr;
-    column-gap: 20px;
+    column-gap: 16px;
   }
 
-  .time-popover-row,
+  .time-popover > .time-popover-row:first-child {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .time-popover > .time-jump-row {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .time-jump-chips {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+  }
+
   .time-popover-foot {
     grid-column: 1 / -1;
   }

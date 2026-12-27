@@ -95,6 +95,11 @@
       "args": "isoOrMs lat lon [scale]",
       "example": "watchSatellitePass 2026-03-20T18:00:00Z 48.8566 2.3522 60",
       "does": "Jump simulation time to a satellite pass over a location, turn satellites on, and frame the flyover."
+    },
+    "jumpToNextSolarEclipse": {
+      "args": "",
+      "example": "jumpToNextSolarEclipse",
+      "does": "Jump simulation time to the next central (total or annular) solar eclipse, ensure the Moon is on, and frame the shadow on Earth."
     }
   }
 }
