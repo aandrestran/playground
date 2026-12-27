@@ -150,6 +150,38 @@ describe('weather from a damaged Open-Meteo response', () => {
     }
   });
 
+  it('has no sunrise or sunset for Open-Meteo midnight polar pairs or a 1969 epoch placeholder', async () => {
+    const cases: Array<[string, string, string]> = [
+      ['polar night (same midnight)', '2026-12-14T00:00', '2026-12-14T00:00'],
+      ['polar day (consecutive midnights)', '2026-12-14T00:00', '2026-12-15T00:00'],
+      ['west-of-Greenwich epoch placeholder', '1969-12-31T15:00', '1969-12-31T15:00'],
+    ];
+    for (const [label, sunrise, sunset] of cases) {
+      const polar = response();
+      (polar.daily as Json).sunrise = [sunrise, '2026-12-15T08:38', '2026-12-16T08:39'];
+      (polar.daily as Json).sunset = [sunset, '2026-12-15T16:53', '2026-12-16T16:54'];
+      for (const path of ['route', 'direct'] as const) {
+        expect(await weatherFor(polar, path), `${label} (${path})`).toMatchObject({
+          forecastDateLocal: '2026-12-14',
+          dailyHighC: 11,
+          sunriseLocal: null,
+          sunsetLocal: null,
+        });
+      }
+    }
+
+    // Real near-midnight sunrises and sunsets near the polar circles stay intact.
+    const grazing = response();
+    (grazing.daily as Json).sunrise = ['2026-12-14T00:10', '2026-12-15T00:15', '2026-12-16T00:20'];
+    (grazing.daily as Json).sunset = ['2026-12-14T23:47', '2026-12-15T23:40', '2026-12-16T23:35'];
+    for (const path of ['route', 'direct'] as const) {
+      expect(await weatherFor(grazing, path), `grazing (${path})`).toMatchObject({
+        sunriseLocal: '2026-12-14T00:10',
+        sunsetLocal: '2026-12-14T23:47',
+      });
+    }
+  });
+
   for (const { path, damage, becomesNull } of FIELDS) {
     for (const value of damage) {
       const label = `${path.join('.')} ${value === MISSING ? 'missing' : `= ${show(value)}`}`;
