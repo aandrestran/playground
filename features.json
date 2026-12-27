@@ -183,9 +183,19 @@
       "drive": ["--freeze", "2026-03-20T00:00:00Z", "--act", "applyCameraPreset aurora", "--shot"]
     },
     "measure": {
-      "summary": "Great-circle distance between two points, from the Measure tool or Shift+click.",
-      "files": ["src/engine/MeasurementLayer.ts", "src/engine/math/geo.ts"],
-      "tests": ["src/engine/__tests__/geo.test.ts", "src/engine/__tests__/selection.test.ts", "tests/e2e/test_tier1_features.py"],
+      "summary": "Great-circle distance and interactive elevation & bathymetry profile between two points, from the Measure tool or Shift+click.",
+      "files": [
+        "src/engine/MeasurementLayer.ts",
+        "src/engine/elevationProfile.ts",
+        "src/engine/math/geo.ts",
+        "src/ui/ElevationProfileChart.tsx"
+      ],
+      "tests": [
+        "src/engine/__tests__/elevationProfile.test.ts",
+        "src/engine/__tests__/geo.test.ts",
+        "src/engine/__tests__/selection.test.ts",
+        "tests/e2e/test_tier1_features.py"
+      ],
       "drive": [
         "--freeze", "2026-03-20T12:00:00Z",
         "--act", "startMeasurement lat=48.8566 lon=2.3522",

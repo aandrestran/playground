@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 import {
+  buildElevationProfile,
+  type ElevationMetersSampler,
+} from './elevationProfile';
+import {
   EARTH_RADIUS_KM,
   degreesToCompass,
   haversineDistanceKm,
   initialBearingDeg,
   latLonToVector3,
   slerpGreatCirclePoints,
+  vector3ToLatLon,
 } from './math/geo';
 import type { MeasurementEndpoint, MeasurementTelemetry } from '@/types/terra';
 
@@ -44,16 +49,24 @@ export class MeasurementLayer {
   private readonly endPin: THREE.Group;
   private readonly arcLine: THREE.Line;
   private readonly pulseDot: THREE.Mesh;
+  private readonly cursorPin: THREE.Group;
+  private readonly cursorArcDot: THREE.Mesh;
+  private readonly cursorStem: THREE.Line;
+  private readonly cursorStemPositions = new Float32Array(6);
 
   private start: MeasurementEndpoint | null = null;
   private end: MeasurementEndpoint | null = null;
   private arcPoints: THREE.Vector3[] = [];
   private telemetry: MeasurementTelemetry | null = null;
+  private cursorFraction: number | null = null;
 
   private terrainRelief = true;
   private displacementScale = 0.018;
   private sampleShapedLandHeight: LandHeightSampler = () => 0;
+  private sampleElevationMeters: ElevationMetersSampler | null = null;
   private readonly tmpOutward = new THREE.Vector3();
+  private readonly tmpCursorArc = new THREE.Vector3();
+  private readonly tmpCursorSurface = new THREE.Vector3();
 
   constructor() {
     this.group.name = 'MeasurementLayer';
@@ -82,7 +95,40 @@ export class MeasurementLayer {
     this.pulseDot.visible = false;
     this.pulseDot.renderOrder = 16;
 
-    this.group.add(this.startPin, this.endPin, this.arcLine, this.pulseDot);
+    // Interactive elevation-profile scrub cursor: arc orb + vertical drop-line + surface ring
+    this.cursorPin = buildEndpointPin('#fbbf24');
+    this.cursorPin.visible = false;
+    this.cursorPin.renderOrder = 17;
+
+    this.cursorArcDot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0062, 14, 14),
+      new THREE.MeshBasicMaterial({ color: '#fde68a' }),
+    );
+    this.cursorArcDot.visible = false;
+    this.cursorArcDot.renderOrder = 18;
+
+    const stemGeo = new THREE.BufferGeometry();
+    stemGeo.setAttribute('position', new THREE.BufferAttribute(this.cursorStemPositions, 3));
+    const stemMat = new THREE.LineBasicMaterial({
+      color: '#fbbf24',
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    });
+    this.cursorStem = new THREE.Line(stemGeo, stemMat);
+    this.cursorStem.visible = false;
+    this.cursorStem.frustumCulled = false;
+    this.cursorStem.renderOrder = 16;
+
+    this.group.add(
+      this.startPin,
+      this.endPin,
+      this.arcLine,
+      this.pulseDot,
+      this.cursorStem,
+      this.cursorPin,
+      this.cursorArcDot,
+    );
   }
 
   private getSurfaceRadius(latDeg: number, lonDeg: number): number {
@@ -97,14 +143,55 @@ export class MeasurementLayer {
     pin.quaternion.setFromUnitVectors(LOCAL_Z, this.tmpOutward);
   }
 
+  private syncCursorVisuals(): void {
+    if (this.cursorFraction === null || this.arcPoints.length < 2 || !this.arcLine.visible) {
+      this.cursorPin.visible = false;
+      this.cursorArcDot.visible = false;
+      this.cursorStem.visible = false;
+      this.pulseDot.visible = this.arcLine.visible;
+      return;
+    }
+
+    const fIdx = this.cursorFraction * (this.arcPoints.length - 1);
+    const i0 = Math.floor(fIdx);
+    const i1 = Math.min(this.arcPoints.length - 1, i0 + 1);
+    const frac = fIdx - i0;
+    this.tmpCursorArc.lerpVectors(this.arcPoints[i0], this.arcPoints[i1], frac);
+
+    const { lat, lon } = vector3ToLatLon(this.tmpCursorArc);
+    const surfR = this.getSurfaceRadius(lat, lon) + PIN_CLEARANCE;
+    this.tmpOutward.copy(this.tmpCursorArc).normalize();
+    this.tmpCursorSurface.copy(this.tmpOutward).multiplyScalar(surfR);
+
+    this.cursorArcDot.position.copy(this.tmpCursorArc);
+    this.cursorPin.position.copy(this.tmpCursorSurface);
+    this.cursorPin.quaternion.setFromUnitVectors(LOCAL_Z, this.tmpOutward);
+
+    const pos = this.cursorStemPositions;
+    pos[0] = this.tmpCursorSurface.x;
+    pos[1] = this.tmpCursorSurface.y;
+    pos[2] = this.tmpCursorSurface.z;
+    pos[3] = this.tmpCursorArc.x;
+    pos[4] = this.tmpCursorArc.y;
+    pos[5] = this.tmpCursorArc.z;
+    (this.cursorStem.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+
+    this.cursorPin.visible = true;
+    this.cursorArcDot.visible = true;
+    this.cursorStem.visible = true;
+    this.pulseDot.visible = false;
+  }
+
   private rebuildGeometry(): void {
     if (!this.start) {
       this.startPin.visible = false;
       this.endPin.visible = false;
       this.arcLine.visible = false;
       this.pulseDot.visible = false;
+      this.cursorFraction = null;
       this.arcPoints = [];
       this.telemetry = null;
+      this.syncCursorVisuals();
       return;
     }
 
@@ -115,6 +202,7 @@ export class MeasurementLayer {
       this.endPin.visible = false;
       this.arcLine.visible = false;
       this.pulseDot.visible = false;
+      this.cursorFraction = null;
       this.arcPoints = [];
       this.telemetry = {
         start: this.start,
@@ -126,7 +214,9 @@ export class MeasurementLayer {
         bearingCompass: null,
         jetFlightHours: null,
         issTransitMin: null,
+        elevationProfile: null,
       };
+      this.syncCursorVisuals();
       return;
     }
 
@@ -155,6 +245,10 @@ export class MeasurementLayer {
 
     const distKm = haversineDistanceKm(this.start.lat, this.start.lon, this.end.lat, this.end.lon);
     const bearing = initialBearingDeg(this.start.lat, this.start.lon, this.end.lat, this.end.lon);
+    const elevationProfile = this.sampleElevationMeters
+      ? buildElevationProfile(this.arcPoints, this.start, this.end, distKm, this.sampleElevationMeters)
+      : null;
+
     this.telemetry = {
       start: this.start,
       end: this.end,
@@ -165,7 +259,9 @@ export class MeasurementLayer {
       bearingCompass: degreesToCompass(bearing),
       jetFlightHours: distKm / COMMERCIAL_JET_KMH,
       issTransitMin: distKm / ISS_GROUND_TRACK_KMS / 60,
+      elevationProfile,
     };
+    this.syncCursorVisuals();
   }
 
   /** The placed points: none, the start, or the start and the end. */
@@ -177,6 +273,7 @@ export class MeasurementLayer {
   public setStart(endpoint: MeasurementEndpoint): void {
     this.start = { ...endpoint };
     this.end = null;
+    this.cursorFraction = null;
     this.rebuildGeometry();
   }
 
@@ -186,13 +283,25 @@ export class MeasurementLayer {
       return;
     }
     this.end = { ...endpoint };
+    this.cursorFraction = null;
     this.rebuildGeometry();
   }
 
   public clear(): void {
     this.start = null;
     this.end = null;
+    this.cursorFraction = null;
     this.rebuildGeometry();
+  }
+
+  /** Position (or hide when `null`) the live 3D scrub marker along the geodesic arc in [0, 1]. */
+  public setCursor(fraction: number | null): void {
+    if (fraction === null || !Number.isFinite(fraction)) {
+      this.cursorFraction = null;
+    } else {
+      this.cursorFraction = THREE.MathUtils.clamp(fraction, 0, 1);
+    }
+    this.syncCursorVisuals();
   }
 
   public getTelemetry(): MeasurementTelemetry | null {
@@ -208,11 +317,15 @@ export class MeasurementLayer {
     terrainRelief: boolean,
     displacementScale: number,
     sampleShapedLandHeight?: LandHeightSampler,
+    sampleElevationMeters?: ElevationMetersSampler,
   ): void {
     this.terrainRelief = terrainRelief;
     this.displacementScale = displacementScale;
     if (sampleShapedLandHeight) {
       this.sampleShapedLandHeight = sampleShapedLandHeight;
+    }
+    if (sampleElevationMeters) {
+      this.sampleElevationMeters = sampleElevationMeters;
     }
     if (this.start) {
       this.rebuildGeometry();
@@ -223,6 +336,8 @@ export class MeasurementLayer {
     const scale = THREE.MathUtils.clamp((cameraDistance - 1.0) * 0.46, 0.38, 1.45);
     if (this.startPin.visible) this.startPin.scale.setScalar(scale);
     if (this.endPin.visible) this.endPin.scale.setScalar(scale);
+    if (this.cursorPin.visible) this.cursorPin.scale.setScalar(scale * 1.12);
+    if (this.cursorArcDot.visible) this.cursorArcDot.scale.setScalar(scale);
 
     if (this.pulseDot.visible && this.arcPoints.length >= 2) {
       const t = (elapsedSec * 0.28) % 1.0;
@@ -236,7 +351,7 @@ export class MeasurementLayer {
   }
 
   public dispose(): void {
-    for (const pin of [this.startPin, this.endPin]) {
+    for (const pin of [this.startPin, this.endPin, this.cursorPin]) {
       pin.traverse((child) => {
         if (child instanceof THREE.Mesh) {
           child.geometry.dispose();
@@ -249,5 +364,9 @@ export class MeasurementLayer {
     (this.arcLine.material as THREE.Material).dispose();
     this.pulseDot.geometry.dispose();
     (this.pulseDot.material as THREE.Material).dispose();
+    this.cursorArcDot.geometry.dispose();
+    (this.cursorArcDot.material as THREE.Material).dispose();
+    this.cursorStem.geometry.dispose();
+    (this.cursorStem.material as THREE.Material).dispose();
   }
 }

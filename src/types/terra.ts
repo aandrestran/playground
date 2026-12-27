@@ -302,6 +302,27 @@ export interface MeasurementEndpoint {
   label?: string;
 }
 
+export interface ElevationProfileSample {
+  /** Normalized progress along the great-circle arc in [0, 1]. */
+  t: number;
+  /** Cumulative surface distance from point A in km. */
+  distanceKm: number;
+  lat: number;
+  lon: number;
+  /** Signed elevation relative to sea level in meters (positive above sea level, negative below). */
+  elevationM: number;
+  isOcean: boolean;
+}
+
+export interface ElevationProfile {
+  samples: ElevationProfileSample[];
+  maxElevationSample: ElevationProfileSample;
+  minElevationSample: ElevationProfileSample;
+  landPct: number;
+  oceanPct: number;
+  crossesCoast: boolean;
+}
+
 export interface MeasurementTelemetry {
   start: MeasurementEndpoint;
   end: MeasurementEndpoint | null;
@@ -312,6 +333,7 @@ export interface MeasurementTelemetry {
   bearingCompass: string | null;
   jetFlightHours: number | null;
   issTransitMin: number | null;
+  elevationProfile: ElevationProfile | null;
 }
 
 export interface LayerSettings {
