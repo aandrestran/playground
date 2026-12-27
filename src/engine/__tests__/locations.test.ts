@@ -205,6 +205,13 @@ describe('parseCoordinateQuery', () => {
     close(parseCoordinateQuery('40°42’51’’N 74°0’21’’W'), lat, lon);
   });
 
+  it('reads coordinates with an explicit leading plus sign', () => {
+    close(parseCoordinateQuery('+40.7128, -74.0060'), 40.7128, -74.006);
+    close(parseCoordinateQuery('+35.68 +139.65'), 35.68, 139.65);
+    close(parseCoordinateQuery('+40°42\'51", -74°0\'21"'), 40 + 42 / 60 + 51 / 3600, -(74 + 21 / 3600));
+    close(parseCoordinateQuery('+0, -0'), 0, 0);
+  });
+
   it.each([
     [''],
     ['   '],
@@ -222,6 +229,9 @@ describe('parseCoordinateQuery', () => {
     ['35.68N 139.65N'],
     ['35.68E 139.65W'],
     ['-35.68S 139.65E'],
+    ['+35.68N 139.65E'],
+    ["40°+42' 74°0'"],
+    ['12+3, 4'],
     ['1.2.3, 4'],
     ['35.68, 139.65, 10'],
     ['35.68 139.65 10'],

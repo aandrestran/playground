@@ -315,7 +315,7 @@ function tokenizeCoordinates(input: string): CoordToken[] | null {
   if (!s) return null;
 
   const tokens: CoordToken[] = [];
-  const re = /\s*(?:(-?\d+(?:\.\d+)?)|([NSEW])|(°)|(')|(")|([,;]))\s*/y;
+  const re = /\s*(?:([+-]?\d+(?:\.\d+)?)|([NSEW])|(°)|(')|(")|([,;]))\s*/y;
   let pos = 0;
   while (pos < s.length) {
     re.lastIndex = pos;
@@ -329,8 +329,8 @@ function tokenizeCoordinates(input: string): CoordToken[] | null {
     else if (m[5] !== undefined) tokens.push({ kind: 'unit', value: 'sec' });
     else tokens.push({ kind: 'sep' });
   }
-  // Reject adjacent numbers glued without whitespace (e.g. '1.2.3' or '12-3').
-  if (/\d\.\d+\.|\d-\d/.test(s)) return null;
+  // Reject adjacent numbers glued without whitespace (e.g. '1.2.3', '12-3', '12+3').
+  if (/\d\.\d+\.|\d[+-]\d/.test(s)) return null;
   return tokens;
 }
 
@@ -413,15 +413,15 @@ function parseCoordinateGroup(group: CoordToken[]): ParsedGroup | null {
   }
   const [deg, min, sec] = slots;
   if (deg === null) return null;
-  if (min !== null && (min < 0 || min >= 60 || raws[1].startsWith('-'))) return null;
-  if (sec !== null && (sec < 0 || sec >= 60 || raws[2].startsWith('-'))) return null;
+  if (min !== null && (min < 0 || min >= 60 || /^[+-]/.test(raws[1]))) return null;
+  if (sec !== null && (sec < 0 || sec >= 60 || /^[+-]/.test(raws[2]))) return null;
   if (sec !== null && min === null) return null;
   // Fractional degrees combined with minutes (or fractional minutes with seconds) is ambiguous.
   if (min !== null && !Number.isInteger(deg)) return null;
   if (sec !== null && min !== null && !Number.isInteger(min)) return null;
 
   const negative = raws[0].startsWith('-');
-  if (negative && hemi) return null;
+  if (/^[+-]/.test(raws[0]) && hemi) return null;
   const magnitude = Math.abs(deg) + (min ?? 0) / 60 + (sec ?? 0) / 3600;
   const signed = negative || hemi === 'S' || hemi === 'W' ? -magnitude : magnitude;
   return { value: signed, hemi };
