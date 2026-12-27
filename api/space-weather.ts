@@ -45,7 +45,7 @@ export async function GET(request?: Request): Promise<Response> {
         status: 308,
         headers: {
           Location: '/api/space-weather',
-          'Cache-Control': 'public, s-maxage=86400',
+          'Cache-Control': 'public, max-age=3600, s-maxage=86400',
         },
       });
     }
@@ -75,7 +75,7 @@ export async function GET(request?: Request): Promise<Response> {
     {
       headers: {
         'Cache-Control': isComplete
-          ? 'public, s-maxage=300, stale-while-revalidate=600'
+          ? 'public, max-age=180, s-maxage=300, stale-while-revalidate=600, stale-if-error=3600'
           : 'public, s-maxage=30, stale-while-revalidate=60',
       },
     },

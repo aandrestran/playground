@@ -37,7 +37,7 @@ export async function GET(request: Request): Promise<Response> {
       status: 308,
       headers: {
         Location: `/api/weather${canonicalSearch}`,
-        'Cache-Control': 'public, s-maxage=86400',
+        'Cache-Control': 'public, max-age=3600, s-maxage=86400',
       },
     });
   }
@@ -59,6 +59,6 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
   return Response.json(weather, {
-    headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' },
+    headers: { 'Cache-Control': 'public, max-age=180, s-maxage=300, stale-while-revalidate=600, stale-if-error=1800' },
   });
 }

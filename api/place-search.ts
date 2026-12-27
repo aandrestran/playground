@@ -38,7 +38,7 @@ export async function GET(request: Request): Promise<Response> {
       status: 308,
       headers: {
         Location: `/api/place-search${canonicalSearch}`,
-        'Cache-Control': 'public, s-maxage=86400',
+        'Cache-Control': 'public, max-age=3600, s-maxage=86400',
       },
     });
   }
@@ -63,7 +63,7 @@ export async function GET(request: Request): Promise<Response> {
         // Partial (one upstream down) answers are cached briefly so a recovered upstream is picked up quickly.
         'Cache-Control': response.partial
           ? 'public, s-maxage=120, stale-while-revalidate=600'
-          : 'public, s-maxage=3600, stale-while-revalidate=86400',
+          : 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=86400',
       },
     });
   } catch {
