@@ -4,11 +4,14 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyDaylightPhase,
   computeAstronomyState,
+  computeSolarEclipseObscuration,
   computeSolarRiseSet,
   computeSurfaceSolarInfo,
+  findNextCentralSolarEclipse,
   getAntipode,
   getClimateBand,
   getLocalSolarDayStartUtcMs,
+  getYearSeasons,
 } from '@/engine/AstronomySystem';
 import { eqjToThree, latLonToVector3 } from '@/engine/math/geo';
 
@@ -254,3 +257,96 @@ describe('LOC-06 deterministic local-day ephemeris & geography helpers', () => {
     expect(getAntipode(-33.9, 151.2)!.lon).toBeCloseTo(-28.8, 6);
   });
 });
+
+describe('solar eclipses and seasonal jumps', () => {
+  const surfacePointAt = (lat: number, lon: number, gmstRad: number): THREE.Vector3 =>
+    latLonToVector3(lat, lon, 1.0).applyAxisAngle(new THREE.Vector3(0, 1, 0), gmstRad);
+
+  it('finds upcoming central solar eclipses in order and skips partial-only eclipses', () => {
+    const startMs = Date.parse('2026-12-27T12:00:00Z');
+    const first = findNextCentralSolarEclipse(startMs);
+    expect(first).not.toBeNull();
+    expect(first!.kind).toBe('annular');
+    expect(new Date(first!.peakMs).toISOString().slice(0, 10)).toBe('2027-02-06');
+    expect(first!.obscuration).toBeGreaterThan(0.8);
+    expect(first!.obscuration).toBeLessThan(0.95);
+
+    const second = findNextCentralSolarEclipse(first!.peakMs + 1_000);
+    expect(second).not.toBeNull();
+    expect(second!.kind).toBe('total');
+    expect(new Date(second!.peakMs).toISOString().slice(0, 10)).toBe('2027-08-02');
+    expect(second!.lat).toBeCloseTo(25.5, 0);
+    expect(second!.lon).toBeCloseTo(33.2, 0);
+    expect(second!.obscuration).toBe(1);
+
+    // Stepping across 2029 (which has only partial solar eclipses) must skip partials and only return central eclipses
+    let cursorMs = second!.peakMs + 1_000;
+    const seenDates: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const next = findNextCentralSolarEclipse(cursorMs);
+      expect(next).not.toBeNull();
+      expect(next!.peakMs).toBeGreaterThan(cursorMs);
+      expect(['total', 'annular']).toContain(next!.kind);
+      expect(Number.isFinite(next!.lat)).toBe(true);
+      expect(Number.isFinite(next!.lon)).toBe(true);
+      expect(next!.lat).toBeGreaterThanOrEqual(-90);
+      expect(next!.lat).toBeLessThanOrEqual(90);
+      expect(next!.lon).toBeGreaterThanOrEqual(-180);
+      expect(next!.lon).toBeLessThanOrEqual(180);
+      seenDates.push(new Date(next!.peakMs).toISOString().slice(0, 10));
+      cursorMs = next!.peakMs + 1_000;
+    }
+    expect(seenDates.some((d) => d.startsWith('2029-'))).toBe(false);
+    expect(findNextCentralSolarEclipse(Number.NaN)).toBeNull();
+  });
+
+  it('computes exact equinox and solstice UTC timestamps for a calendar year', () => {
+    const s = getYearSeasons(2026);
+    expect(s).not.toBeNull();
+    expect(s!.marEquinoxMs).toBeLessThan(s!.junSolsticeMs);
+    expect(s!.junSolsticeMs).toBeLessThan(s!.sepEquinoxMs);
+    expect(s!.sepEquinoxMs).toBeLessThan(s!.decSolsticeMs);
+
+    expect(Math.abs(computeAstronomyState(new Date(s!.marEquinoxMs)).subsolarLat)).toBeLessThan(0.1);
+    expect(computeAstronomyState(new Date(s!.junSolsticeMs)).subsolarLat).toBeGreaterThan(23.4);
+    expect(Math.abs(computeAstronomyState(new Date(s!.sepEquinoxMs)).subsolarLat)).toBeLessThan(0.1);
+    expect(computeAstronomyState(new Date(s!.decSolsticeMs)).subsolarLat).toBeLessThan(-23.4);
+
+    expect(getYearSeasons(1800)).toBeNull();
+    expect(getYearSeasons(2026.5)).toBeNull();
+  });
+
+  it('computes analytical lunar umbra/penumbra obscuration matching total and annular peaks', () => {
+    // 1. Total solar eclipse peak (Aug 2, 2027 over Luxor, Egypt)
+    const total = findNextCentralSolarEclipse(Date.parse('2027-03-01T00:00:00Z'))!;
+    expect(total.kind).toBe('total');
+    const totalAstro = computeAstronomyState(new Date(total.peakMs));
+    const umbraCenter = surfacePointAt(total.lat, total.lon, totalAstro.gmstRad);
+    expect(computeSolarEclipseObscuration(umbraCenter, totalAstro)).toBe(1);
+
+    // Penumbra ~12° away from totality center sees partial obscuration
+    const penumbraPoint = surfacePointAt(total.lat + 12, total.lon, totalAstro.gmstRad);
+    const penumbraObs = computeSolarEclipseObscuration(penumbraPoint, totalAstro);
+    expect(penumbraObs).toBeGreaterThan(0.15);
+    expect(penumbraObs).toBeLessThan(0.85);
+
+    // Opposite side of Earth sees zero obscuration
+    const antipode = getAntipode(total.lat, total.lon)!;
+    const nightPoint = surfacePointAt(antipode.lat, antipode.lon, totalAstro.gmstRad);
+    expect(computeSolarEclipseObscuration(nightPoint, totalAstro)).toBe(0);
+
+    // 2. Annular solar eclipse peak (Feb 6, 2027) matches astronomy-engine obscuration (~0.86)
+    const annular = findNextCentralSolarEclipse(Date.parse('2027-01-01T00:00:00Z'))!;
+    expect(annular.kind).toBe('annular');
+    const annularAstro = computeAstronomyState(new Date(annular.peakMs));
+    const annularCenter = surfacePointAt(annular.lat, annular.lon, annularAstro.gmstRad);
+    const annularObs = computeSolarEclipseObscuration(annularCenter, annularAstro);
+    expect(annularObs).toBeCloseTo(annular.obscuration, 2);
+
+    // 3. Ordinary non-eclipse day has zero obscuration even at the subsolar point
+    const solsticeAstro = computeAstronomyState(new Date('2026-06-21T12:00:00Z'));
+    const subsolar = surfacePointAt(solsticeAstro.subsolarLat, solsticeAstro.subsolarLon, solsticeAstro.gmstRad);
+    expect(computeSolarEclipseObscuration(subsolar, solsticeAstro)).toBe(0);
+  });
+});
+

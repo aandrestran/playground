@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { computeAstronomyState, computeSurfaceSolarInfo, type AstronomyState } from './AstronomySystem';
+import {
+  computeAstronomyState,
+  computeSurfaceSolarInfo,
+  findNextCentralSolarEclipse,
+  type AstronomyState,
+  type SolarEclipseInfo,
+} from './AstronomySystem';
 import { AuroraLayer } from './AuroraLayer';
 import { captureViewState, resolveViewState, type CameraViewState } from './viewState';
 import { CameraController, earthMoonFrame, orbitalDistance, PlaceFraming, type CameraMotion } from './CameraController';
@@ -233,6 +239,7 @@ export class EarthEngine {
 
   private readonly tmpSunWorld = new THREE.Vector3();
   private readonly tmpSunLocal = new THREE.Vector3();
+  private readonly tmpMoonPosWorld = new THREE.Vector3();
   private readonly tmpSatWorld = new THREE.Vector3();
   private readonly tmpRayOriginLocal = new THREE.Vector3();
   private readonly tmpRayDirLocal = new THREE.Vector3();
@@ -468,6 +475,10 @@ export class EarthEngine {
         uElevationMap: { value: textures.elevation },
         uSunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
         uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
+        uMoonPosWorld: { value: new THREE.Vector3(60, 0, 0) },
+        uInvSunDistEr: { value: EARTH_RADIUS_KM / 149_597_870.7 },
+        uSunAngularRadiusRad: { value: 0.00465 },
+        uMoonEclipseActive: { value: 0 },
         uTime: { value: 0 },
         uCloudOffset: { value: 0 },
         uCloudRadius: { value: CLOUD_RADIUS },
@@ -499,6 +510,10 @@ export class EarthEngine {
         uCloudsMap: { value: textures.clouds },
         uSunDirWorld: { value: new THREE.Vector3(1, 0, 0) },
         uSunDirLocal: { value: new THREE.Vector3(1, 0, 0) },
+        uMoonPosWorld: { value: new THREE.Vector3(60, 0, 0) },
+        uInvSunDistEr: { value: EARTH_RADIUS_KM / 149_597_870.7 },
+        uSunAngularRadiusRad: { value: 0.00465 },
+        uMoonEclipseActive: { value: 0 },
         uCloudOffset: { value: 0 },
         uTime: { value: 0 },
         uAtmosphereEnabled: { value: 1 },
@@ -755,6 +770,12 @@ export class EarthEngine {
       .applyQuaternion(this.eclipticTiltGroup.quaternion)
       .normalize();
 
+    // True physical Moon position in Earth radii (world space) for accurate umbra/penumbra cones
+    this.tmpMoonPosWorld
+      .copy(astro.moonDirectionEq)
+      .multiplyScalar(astro.moonDistanceKm / EARTH_RADIUS_KM)
+      .applyQuaternion(this.eclipticTiltGroup.quaternion);
+
     this.invSpinQuat.copy(this.earthSpinGroup.quaternion).invert();
     this.tmpSunLocal.copy(astro.sunDirectionEq).applyQuaternion(this.invSpinQuat).normalize();
 
@@ -780,11 +801,19 @@ export class EarthEngine {
     const usingLiveClouds = this.layers.liveClouds && this.liveCloudTexture !== null;
     const effectiveDisp = this.layers.terrainRelief ? this.layers.displacementScale : 0;
     const dynamicCloudRadius = Math.max(CLOUD_RADIUS, 1.0055 + effectiveDisp);
+    // Activate lunar shadow cone math only when Moon is visible and within ~5.7° of the Sun
+    const eclipseActive =
+      this.layers.moon && astro.moonDirectionEq.dot(astro.sunDirectionEq) > 0.995 ? 1 : 0;
+    const invSunDistEr = EARTH_RADIUS_KM / astro.sunDistanceKm;
 
     if (this.earthMaterial) {
       const u = this.earthMaterial.uniforms;
       u.uSunDirWorld.value.copy(this.tmpSunWorld);
       u.uSunDirLocal.value.copy(this.tmpSunLocal);
+      u.uMoonPosWorld.value.copy(this.tmpMoonPosWorld);
+      u.uInvSunDistEr.value = invSunDistEr;
+      u.uSunAngularRadiusRad.value = astro.sunAngularRadiusRad;
+      u.uMoonEclipseActive.value = eclipseActive;
       u.uTime.value = shaderTime;
       u.uCloudOffset.value = this.cloudOffset;
       u.uCloudRadius.value = dynamicCloudRadius;
@@ -802,12 +831,17 @@ export class EarthEngine {
       this.cloudMesh.visible = this.layers.clouds;
       if (this.layers.clouds) {
         this.cloudMesh.scale.setScalar(dynamicCloudRadius / CLOUD_RADIUS);
-        this.cloudMaterial.uniforms.uSunDirWorld.value.copy(this.tmpSunWorld);
-        this.cloudMaterial.uniforms.uSunDirLocal.value.copy(this.tmpSunLocal);
-        this.cloudMaterial.uniforms.uCloudOffset.value = this.cloudOffset;
-        this.cloudMaterial.uniforms.uTime.value = shaderTime;
-        this.cloudMaterial.uniforms.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
-        this.cloudMaterial.uniforms.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
+        const cu = this.cloudMaterial.uniforms;
+        cu.uSunDirWorld.value.copy(this.tmpSunWorld);
+        cu.uSunDirLocal.value.copy(this.tmpSunLocal);
+        cu.uMoonPosWorld.value.copy(this.tmpMoonPosWorld);
+        cu.uInvSunDistEr.value = invSunDistEr;
+        cu.uSunAngularRadiusRad.value = astro.sunAngularRadiusRad;
+        cu.uMoonEclipseActive.value = eclipseActive;
+        cu.uCloudOffset.value = this.cloudOffset;
+        cu.uTime.value = shaderTime;
+        cu.uAtmosphereEnabled.value = this.layers.atmosphere ? 1 : 0;
+        cu.uIsLiveClouds.value = usingLiveClouds ? 1 : 0;
       }
     }
 
@@ -1390,6 +1424,21 @@ export class EarthEngine {
     this.simulationDateMs = THREE.MathUtils.clamp(dateMs, MIN_SIM_DATE_MS, MAX_SIM_DATE_MS);
     this.applyAstronomyFrame(computeAstronomyState(new Date(this.simulationDateMs)));
     this.emitTelemetryNow();
+  }
+
+  public jumpToNextSolarEclipse(): SolarEclipseInfo | null {
+    const searchStartMs = Math.min(this.simulationDateMs + 1_000, MAX_SIM_DATE_MS);
+    const eclipse = findNextCentralSolarEclipse(searchStartMs);
+    if (!eclipse || eclipse.peakMs > MAX_SIM_DATE_MS) return null;
+
+    if (!this.layers.moon) {
+      this.updateLayers({ moon: true });
+    }
+    this.dispatch({ type: 'cameraFlight' });
+    this.setClock(eclipse.peakMs, 60, true);
+    const dir = this.latLonToWorldDirection(eclipse.lat, eclipse.lon);
+    this.cameraController?.flyToDirection(dir, 2.15, new THREE.Vector3(0, 0, 0), 1.15);
+    return eclipse;
   }
 
   /** The one place the selection changes. The rules live in selection.ts. */

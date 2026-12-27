@@ -2,6 +2,7 @@ precision highp float;
 
 #define PI 3.14159265359
 #define TWO_PI 6.28318530718
+#define MOON_RADIUS_ER 0.272704
 
 uniform sampler2D uDayMap;
 uniform sampler2D uNightMap;
@@ -12,6 +13,10 @@ uniform sampler2D uElevationMap;
 
 uniform vec3 uSunDirWorld;
 uniform vec3 uSunDirLocal;
+uniform vec3 uMoonPosWorld;
+uniform float uInvSunDistEr;
+uniform float uSunAngularRadiusRad;
+uniform float uMoonEclipseActive;
 uniform float uTime;
 uniform float uCloudOffset;
 uniform float uCloudRadius;
@@ -102,6 +107,36 @@ float calibrateCloudDensity(float rawDensity, float absSinLat, float isLive) {
   return mix(staticDensity, liveDensity, isLive);
 }
 
+// Physically accurate Moon-on-Earth solar eclipse obscuration [0 = full Sun, 1 = total umbra]
+float computeSolarEclipseObscuration(vec3 worldPos, vec3 sunDirWorld) {
+  if (uMoonEclipseActive < 0.5) return 0.0;
+  if (dot(worldPos, sunDirWorld) <= -0.15) return 0.0;
+  vec3 toMoon = uMoonPosWorld - worldPos;
+  if (dot(toMoon, sunDirWorld) <= 0.0) return 0.0;
+  float dM = length(toMoon);
+  if (dM < MOON_RADIUS_ER) return 1.0;
+
+  vec3 dirMoon = toMoon / dM;
+  vec3 dirSun = normalize(sunDirWorld - worldPos * uInvSunDistEr);
+  float theta = 2.0 * asin(clamp(0.5 * length(dirMoon - dirSun), 0.0, 1.0));
+  float alphaS = uSunAngularRadiusRad;
+  float alphaM = asin(clamp(MOON_RADIUS_ER / dM, 0.0, 1.0));
+
+  if (theta >= alphaS + alphaM) return 0.0;
+  if (theta <= max(alphaM - alphaS, 0.0)) return 1.0;
+  if (theta <= max(alphaS - alphaM, 0.0)) {
+    float ratio = alphaM / max(alphaS, 1e-6);
+    return clamp(ratio * ratio, 0.0, 1.0);
+  }
+  float r1 = alphaS;
+  float r2 = alphaM;
+  float cos1 = clamp((theta * theta + r1 * r1 - r2 * r2) / (2.0 * theta * r1), -1.0, 1.0);
+  float cos2 = clamp((theta * theta + r2 * r2 - r1 * r1) / (2.0 * theta * r2), -1.0, 1.0);
+  float radical = max(0.0, (-theta + r1 + r2) * (theta + r1 - r2) * (theta - r1 + r2) * (theta + r1 + r2));
+  float area = r1 * r1 * acos(cos1) + r2 * r2 * acos(cos2) - 0.5 * sqrt(radical);
+  return clamp(area / (PI * r1 * r1), 0.0, 1.0);
+}
+
 void main() {
   vec3 P = normalize(vLocalDir);
   vec3 Ngeom = normalize(vWorldNormal);
@@ -186,6 +221,11 @@ void main() {
     }
   }
 
+  // Analytical lunar umbra & penumbra shadow during solar eclipses
+  float eclipseObscuration = computeSolarEclipseObscuration(vWorldPos, L);
+  float eclipseLight = mix(1.0, 0.014, eclipseObscuration);
+  float eclipseSky = mix(1.0, 0.07, eclipseObscuration * eclipseObscuration);
+
   // Physically-inspired Rayleigh atmospheric twilight extinction across the terminator
   float dayFactor = smoothstep(-0.14, 0.22, NdotLgeom);
   // Gate direct solar diffuse by geometric horizon visibility so night-side terrain normals never leak sunlight
@@ -204,13 +244,17 @@ void main() {
   // Rich NASA Blue Marble sapphire water scattering + vibrant sunlit continents
   vec3 oceanScatter = vec3(0.014, 0.056, 0.155) * oceanMask * diffuseTerm * (0.45 + 0.55 * cloudShadow);
   vec3 surfaceAlbedo = mix(dayAlbedo * 1.18, dayAlbedo * vec3(0.95, 1.06, 1.24), oceanMask * 0.55);
-  vec3 diffuseLight = surfaceAlbedo * (sunColor * diffuseTerm * 1.62 * cloudShadow) + oceanScatter;
+  vec3 diffuseLight = (surfaceAlbedo * (sunColor * diffuseTerm * 1.62 * cloudShadow) + oceanScatter) * eclipseLight;
 
-  // Warm atmospheric twilight scatter glow right across sunrise/sunset landscapes
-  vec3 twilightGlow = surfaceAlbedo * vec3(0.46, 0.18, 0.08) * twilightBand * (0.45 + 0.55 * cloudShadow);
+  // Warm atmospheric twilight scatter glow right across sunrise/sunset landscapes + subtle 360° umbral rim glow
+  vec3 twilightGlow = surfaceAlbedo * vec3(0.46, 0.18, 0.08) * twilightBand * (0.45 + 0.55 * cloudShadow) * eclipseSky;
+  float eclipseHorizon = smoothstep(0.62, 0.94, eclipseObscuration) *
+    (1.0 - smoothstep(0.95, 1.0, eclipseObscuration) * 0.72) *
+    max(NdotLgeom, 0.0) * uAtmosphereEnabled;
+  twilightGlow += surfaceAlbedo * vec3(0.20, 0.085, 0.032) * eclipseHorizon;
 
   // Cool blue hemispherical sky fill on sunlit slopes + deep cosmic night floor
-  vec3 skyFill = surfaceAlbedo * vec3(0.048, 0.095, 0.19) * scatteredWrap * dayFactor * uAtmosphereEnabled;
+  vec3 skyFill = surfaceAlbedo * vec3(0.048, 0.095, 0.19) * scatteredWrap * dayFactor * uAtmosphereEnabled * eclipseSky;
   vec3 nightAmbient = surfaceAlbedo * vec3(0.002, 0.0035, 0.008);
 
   // Ocean specular sun-glint (dual-lobe GGX: sharp sun glint + wider atmospheric sky sheen)
@@ -229,25 +273,26 @@ void main() {
         float Dwide = distributionGGX(NdotH, 0.40);
         float specEnergy = (Dsharp * 0.045 + Dwide * 0.14) * fresnel * max(NdotL, 0.0);
         float sunVis = smoothstep(-0.04, 0.12, NdotLgeom);
-        specular = min(sunColor * specEnergy * oceanMask * cloudShadow * sunVis * 2.4, vec3(8.0));
+        specular = min(sunColor * specEnergy * oceanMask * cloudShadow * sunVis * eclipseLight * 2.4, vec3(8.0));
       }
     }
 
     // Grazing sky reflection across ocean limbs (already smoothly faded by dayFactor across twilight)
     float limbFresnel = schlickFresnel(NdotV, 0.02);
-    specular += vec3(0.14, 0.36, 0.72) * limbFresnel * oceanMask * dayFactor * uAtmosphereEnabled * 0.38;
+    specular += vec3(0.14, 0.36, 0.72) * limbFresnel * oceanMask * dayFactor * uAtmosphereEnabled * eclipseSky * 0.38;
   }
 
   // Subtle aerial perspective / Rayleigh in-scattering toward Earth's sunlit limb
   float invLimb = clamp(1.0 - geomNdotV, 0.0, 1.0);
   float fresnelLimb = invLimb > 0.0 ? pow(invLimb, 3.2) : 0.0;
   vec3 limbColor = mix(vec3(0.18, 0.48, 0.98), vec3(0.95, 0.42, 0.16), twilightBand * 0.85);
-  vec3 aerialScatter = limbColor * fresnelLimb * (dayFactor * 0.45 + twilightBand * 0.30) * uAtmosphereEnabled;
+  vec3 aerialScatter = limbColor * fresnelLimb * (dayFactor * 0.45 + twilightBand * 0.30) * uAtmosphereEnabled * eclipseSky;
 
   // NASA Black Marble 8K night city lights (linear-space floor removal preserving medium towns & bright cores)
   vec3 cityEmission = vec3(0.0);
   if (uCityLightsEnabled > 0.5) {
-    float nightMask = 1.0 - smoothstep(-0.14, 0.08, NdotLgeom);
+    float eclipseNight = smoothstep(0.92, 1.0, eclipseObscuration) * 0.55;
+    float nightMask = max(1.0 - smoothstep(-0.14, 0.08, NdotLgeom), eclipseNight);
     // In linear space, unlit SSS background is ~0.002 R, 0.003 G, 0.011 B; real cities have strong R+G radiance
     float warmR = max(nightLinear.r - 0.0035, 0.0);
     float warmG = max(nightLinear.g - 0.0045, 0.0);

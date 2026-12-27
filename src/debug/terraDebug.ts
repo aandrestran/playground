@@ -51,6 +51,7 @@ export type AppActions = Pick<
   | 'restoreViewState'
   | 'openSharedLink'
   | 'watchSatellitePass'
+  | 'jumpToNextSolarEclipse'
 >;
 
 /** What App.tsx gives the hook: the HUD's handlers for those actions, and what its own controls show. */

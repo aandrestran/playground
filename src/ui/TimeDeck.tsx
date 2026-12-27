@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { getYearSeasons } from '@/engine/AstronomySystem';
 import { formatCoordDD } from '@/engine/math/geo';
 
 interface TimeDeckProps {
@@ -14,6 +15,7 @@ interface TimeDeckProps {
   onTogglePlay: () => void;
   onSetTimeScale: (scale: number) => void;
   onScrubDateMs: (dateMs: number) => void;
+  onJumpNextEclipse?: () => void;
 }
 
 const SPEED_OPTIONS = [
@@ -24,6 +26,7 @@ const SPEED_OPTIONS = [
 ];
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const SEASON_MATCH_WINDOW_MS = 12 * 3_600_000;
 
 function getDayOfYearUtc(d: Date): number {
   const start = Date.UTC(d.getUTCFullYear(), 0, 1);
@@ -37,7 +40,7 @@ function getDaysInYearUtc(year: number): number {
 /**
  * Collapsible 1-row bottom time pill:
  *   [● status] [Play/Pause] [single authoritative #utc-clock] [LIVE] [▴ expand]
- * The upward #time-popover hosts speeds, the two scrub sliders and the subsolar point.
+ * The upward #time-popover hosts speeds, the two scrub sliders, astronomical jumps and the subsolar point.
  */
 export function TimeDeck({
   simulationDateMs,
@@ -52,6 +55,7 @@ export function TimeDeck({
   onTogglePlay,
   onSetTimeScale,
   onScrubDateMs,
+  onJumpNextEclipse,
 }: TimeDeckProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
   const d = new Date(simulationDateMs);
@@ -64,6 +68,17 @@ export function TimeDeck({
   const isoDate = d.toISOString().slice(0, 10);
   const isoTime = d.toISOString().slice(11, 19);
   const statusLabel = isLiveUtc ? 'Live' : isPlaying ? `Simulating ${timeScale.toLocaleString()}×` : 'Paused';
+
+  const seasonJumps = useMemo(() => {
+    const s = getYearSeasons(year);
+    if (!s) return [];
+    return [
+      { id: 'mar', label: 'Mar Eq', full: 'March Equinox', ms: s.marEquinoxMs },
+      { id: 'jun', label: 'Jun Sol', full: 'June Solstice', ms: s.junSolsticeMs },
+      { id: 'sep', label: 'Sep Eq', full: 'September Equinox', ms: s.sepEquinoxMs },
+      { id: 'dec', label: 'Dec Sol', full: 'December Solstice', ms: s.decSolsticeMs },
+    ];
+  }, [year]);
 
   useEffect(() => {
     if (!expanded) return;
@@ -158,6 +173,46 @@ export function TimeDeck({
               onChange={(e) => handleDayScrub(Number(e.target.value))}
             />
           </label>
+
+          {(seasonJumps.length > 0 || onJumpNextEclipse) && (
+            <div className="time-popover-row time-jump-row">
+              <span className="time-popover-label">Jump</span>
+              <div className="time-jump-chips" role="group" aria-label="Astronomical events">
+                {seasonJumps.map((ev) => {
+                  const isActive = Math.abs(simulationDateMs - ev.ms) <= SEASON_MATCH_WINDOW_MS;
+                  const evDate = new Date(ev.ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+                  return (
+                    <button
+                      key={ev.id}
+                      id={`jump-season-${ev.id}`}
+                      type="button"
+                      className={`time-jump-chip mono${isActive ? ' is-active' : ''}`}
+                      aria-pressed={isActive}
+                      title={`${ev.full} · ${evDate}`}
+                      onClick={() => onScrubDateMs(ev.ms)}
+                    >
+                      {ev.label}
+                    </button>
+                  );
+                })}
+                {onJumpNextEclipse && (
+                  <button
+                    id="jump-next-eclipse"
+                    type="button"
+                    className="time-jump-chip is-eclipse mono"
+                    title="Jump to the next total or annular solar eclipse and frame the lunar shadow"
+                    onClick={onJumpNextEclipse}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                      <circle cx="8" cy="8" r="5.6" stroke="currentColor" strokeWidth="1.5" />
+                      <circle cx="8" cy="8" r="3.9" fill="currentColor" />
+                    </svg>
+                    <span>Eclipse</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="time-popover-foot mono">
             <span>Subsolar point</span>
