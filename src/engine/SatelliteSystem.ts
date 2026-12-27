@@ -12,6 +12,7 @@ import { TRACKED_SATELLITES } from '@/data/satellites';
 import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from './math/geo';
 import type { SatelliteDefinition, SatelliteTelemetry } from '@/types/terra';
 import type { TleRecord } from '@/services/tleService';
+import type { SatellitePassSource } from './satellitePasses';
 
 const MIN_ORBIT_VISUAL_RADIUS = 1.066;
 const ORIGIN = new THREE.Vector3(0, 0, 0);
@@ -298,6 +299,19 @@ export class SatelliteSystem {
 
   public getTelemetryList(): SatelliteTelemetry[] {
     return Array.from(this.sats.values(), (s) => ({ ...s.telemetry }));
+  }
+
+  /** Active orbital elements (live TLEs once synced, fallback TLEs otherwise) for pass predictions. */
+  public getPassSources(): SatellitePassSource[] {
+    return Array.from(this.sats.values(), (s) => ({
+      noradId: s.def.noradId,
+      name: s.def.name,
+      shortName: s.def.shortName,
+      regime: s.def.regime,
+      color: s.def.color,
+      satrec: s.satrec,
+      tleEpochIso: s.tleEpochIso,
+    }));
   }
 
   private rebuildOrbitCurve(state: TrackedSatState, date: Date): void {

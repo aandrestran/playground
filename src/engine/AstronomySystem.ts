@@ -174,6 +174,18 @@ function isSunUp(date: Date, observer: Observer): boolean {
   return Horizon(date, observer, equ.ra, equ.dec).altitude + semiDiameterDeg > -HORIZON_REFRACTION_DEG;
 }
 
+/** Geocentric unit direction to the Sun in Equator-of-Date (EQD) Three.js coordinates. */
+export function computeSunDirectionEq(date: Date): THREE.Vector3 {
+  const sunEq = computeGeocentricEqd(Body.Sun, date);
+  return raDecToThree(sunEq.ra, sunEq.dec, 1.0);
+}
+
+/** Geometric altitude of the Sun's centre at a surface coordinate (degrees). */
+export function computeGeometricSunAltitudeDeg(date: Date, latDeg: number, lonDeg: number): number {
+  const clampedLat = Math.max(-MAX_OBSERVER_LAT, Math.min(MAX_OBSERVER_LAT, latDeg));
+  return geometricSunAltitudeDeg(date, new Observer(clampedLat, normalizeLongitude(lonDeg), 0));
+}
+
 /**
  * UTC start (ms) of the local *mean solar* day containing `date` at longitude `lonDeg`
  * (local solar midnight = UTC midnight shifted by -lon/15 hours). Any instant within the same

@@ -11,12 +11,22 @@ import {
   getClimateBand,
   getLocalSolarDayStartUtcMs,
 } from '@/engine/AstronomySystem';
-import { formatCoordDD } from '@/engine/math/geo';
+import { degreesToCompass, formatCoordDD } from '@/engine/math/geo';
+import {
+  formatPassCountdown,
+  formatPassDuration,
+  formatPassStartTime,
+  passPredictionBucket,
+  predictSatellitePasses,
+  selectDisplayPasses,
+  type SatellitePassSource,
+} from '@/engine/satellitePasses';
 import { describeWmoWeatherCode } from '@/services/weatherService';
 import type {
   NearbyPlace,
   PlaceDetails,
   PlacePhoto,
+  SatellitePass,
   SurfaceInspection,
   SurfaceWeather,
 } from '@/types/terra';
@@ -57,6 +67,8 @@ export interface PlaceDetailsPanelProps {
   weatherLoading: boolean;
   weatherUnit: 'C' | 'F';
   simulationDateMs: number;
+  satellitePassSources?: readonly SatellitePassSource[];
+  onWatchSatellitePass?: (pass: SatellitePass) => void;
   onToggleWeatherUnit: () => void;
   onZoomCloser: () => void;
   onStartMeasure: () => void;
@@ -84,6 +96,8 @@ export function PlaceDetailsPanel({
   weatherLoading,
   weatherUnit,
   simulationDateMs,
+  satellitePassSources,
+  onWatchSatellitePass,
   onToggleWeatherUnit,
   onZoomCloser,
   onStartMeasure,
@@ -97,6 +111,7 @@ export function PlaceDetailsPanel({
   const [failedNearbyKeys, setFailedNearbyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [flagFailed, setFlagFailed] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const [visiblePassesOnly, setVisiblePassesOnly] = useState(false);
 
   const matchedLocation = inspection.matchedLocation;
   const placeTitle =
@@ -168,6 +183,28 @@ export function PlaceDetailsPanel({
   );
   const climateBand = useMemo(() => getClimateBand(inspection.lat), [inspection.lat]);
   const antipode = useMemo(() => getAntipode(inspection.lat, inspection.lon), [inspection.lat, inspection.lon]);
+
+  // Overhead satellite passes (memoized per ~1 km cell, 10-min bucket, and active TLE set)
+  const passLatKey = Math.round(inspection.lat * 100) / 100;
+  const passLonKey = Math.round(inspection.lon * 100) / 100;
+  const passBucketMs = passPredictionBucket(simulationDateMs);
+  const allSatellitePasses = useMemo(
+    () => predictSatellitePasses(passLatKey, passLonKey, passBucketMs, satellitePassSources),
+    [passLatKey, passLonKey, passBucketMs, satellitePassSources],
+  );
+  const visiblePassCount = useMemo(
+    () => allSatellitePasses.filter((p) => p.setMs > simulationDateMs && p.visibility === 'visible').length,
+    [allSatellitePasses, simulationDateMs],
+  );
+  const displayedPasses = useMemo(
+    () =>
+      selectDisplayPasses(allSatellitePasses, {
+        visibleOnly: visiblePassesOnly,
+        limit: 4,
+        nowMs: simulationDateMs,
+      }),
+    [allSatellitePasses, visiblePassesOnly, simulationDateMs],
+  );
 
   // Summary & attribution
   const wikiExtract = details?.extract?.trim() || '';
@@ -724,7 +761,118 @@ export function PlaceDetailsPanel({
         )}
       </div>
 
-      {/* 10. Clickable Nearby Notable Places */}
+      {/* 10. Overhead Satellite Passes (SGP4 + twilight visibility) */}
+      {allSatellitePasses.length > 0 && (
+        <div data-testid="place-satellite-passes" className="place-passes-section">
+          <div className="place-card-head">
+            <span className="place-section-kicker mono">Overhead Passes · 24h</span>
+            <div className="place-pass-filters" role="group" aria-label="Filter satellite passes">
+              <button
+                type="button"
+                data-testid="pass-filter-all"
+                className={`place-pass-filter-btn mono${!visiblePassesOnly ? ' is-active' : ''}`}
+                aria-pressed={!visiblePassesOnly}
+                onClick={() => setVisiblePassesOnly(false)}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                data-testid="pass-filter-visible"
+                className={`place-pass-filter-btn mono${visiblePassesOnly ? ' is-active' : ''}`}
+                aria-pressed={visiblePassesOnly}
+                onClick={() => setVisiblePassesOnly(true)}
+                title="Passes where the spacecraft is sunlit against a dark sky"
+              >
+                Visible ({visiblePassCount})
+              </button>
+            </div>
+          </div>
+
+          {displayedPasses.length > 0 ? (
+            <div className="place-pass-list">
+              {displayedPasses.map((pass) => {
+                const isOverhead = pass.riseMs <= simulationDateMs && simulationDateMs < pass.setMs;
+                const startLabel = formatPassStartTime(pass.riseMs, simulationDateMs, effectiveTimeZone);
+                const countdown = formatPassCountdown(pass.riseMs, pass.setMs, simulationDateMs);
+                const arc = `${degreesToCompass(pass.riseAzimuthDeg)}→${degreesToCompass(pass.setAzimuthDeg)}`;
+                const badgeLabel =
+                  pass.visibility === 'visible'
+                    ? 'Visible'
+                    : pass.visibility === 'eclipsed'
+                      ? 'Shadow'
+                      : 'Daylight';
+                const badgeTitle =
+                  pass.visibility === 'visible'
+                    ? 'Sunlit spacecraft in a dark sky — visible to the naked eye'
+                    : pass.visibility === 'eclipsed'
+                      ? 'Spacecraft is in Earth’s shadow during peak elevation'
+                      : 'Overhead during daytime or bright twilight';
+
+                return (
+                  <div
+                    key={`${pass.noradId}-${pass.riseMs}`}
+                    data-testid="place-pass-item"
+                    data-visibility={pass.visibility}
+                    className={`place-pass-row${isOverhead ? ' is-overhead' : ''}`}
+                  >
+                    <div className="place-pass-main">
+                      <div className="place-pass-top">
+                        <span
+                          className="place-pass-dot"
+                          style={{ backgroundColor: pass.color }}
+                          aria-hidden="true"
+                        />
+                        <span className="place-pass-name">{pass.shortName}</span>
+                        <span
+                          className={`place-pass-badge mono is-${pass.visibility}`}
+                          title={badgeTitle}
+                        >
+                          {badgeLabel}
+                        </span>
+                      </div>
+                      <div className="place-pass-meta mono">
+                        <span>{startLabel}</span>
+                        {countdown && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="place-pass-countdown">{countdown}</span>
+                          </>
+                        )}
+                      </div>
+                      <div className="place-pass-arc mono">
+                        {Math.round(pass.maxElevationDeg)}° {arc} · {formatPassDuration(pass.durationSec)}
+                      </div>
+                    </div>
+
+                    {onWatchSatellitePass && (
+                      <button
+                        type="button"
+                        data-testid="place-pass-watch-btn"
+                        className="place-pass-watch-btn mono"
+                        aria-label={`Watch ${pass.shortName} pass at ${startLabel}`}
+                        title={`Jump simulation time to ${startLabel} and watch ${pass.shortName} overhead at 60×`}
+                        onClick={() => onWatchSatellitePass(pass)}
+                      >
+                        <svg width="9" height="9" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                          <path d="M2.5 1.5v9l8-4.5z" />
+                        </svg>
+                        <span>Watch</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="place-pass-empty">
+              No naked-eye visible passes in the next 24h (sky stays bright or spacecraft pass in shadow).
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* 11. Clickable Nearby Notable Places */}
       {nearbyPlaces.length > 0 && (
         <div data-testid="place-nearby-list" className="place-nearby-section">
           <div className="place-card-head">

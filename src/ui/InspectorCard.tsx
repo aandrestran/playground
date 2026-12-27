@@ -3,6 +3,7 @@ import { getCountryByCode } from '@/data/countries';
 import { formatCoordDD } from '@/engine/math/geo';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import '@/styles/place.css';
+import type { SatellitePassSource } from '@/engine/satellitePasses';
 import type {
   MeasurementEndpoint,
   MeasurementTelemetry,
@@ -11,6 +12,7 @@ import type {
   PlaceDetails,
   PlacePhoto,
   PlanetaryEventSelection,
+  SatellitePass,
   SatelliteTelemetry,
   SurfaceInspection,
   SurfaceWeather,
@@ -42,6 +44,8 @@ interface InspectorCardProps {
   placeDetails?: PlaceDetails | null;
   placeDetailsLoading?: boolean;
   simulationDateMs?: number;
+  satellitePassSources?: readonly SatellitePassSource[];
+  onWatchSatellitePass?: (pass: SatellitePass) => void;
   onOpenLightbox?: (photos: PlacePhoto[], index: number, openerEl: HTMLElement | null) => void;
   onSelectNearbyPlace?: (place: NearbyPlace) => void;
   /**
@@ -118,6 +122,8 @@ export function InspectorCard({
   placeDetails = null,
   placeDetailsLoading = false,
   simulationDateMs,
+  satellitePassSources,
+  onWatchSatellitePass,
   onOpenLightbox,
   onSelectNearbyPlace,
   bookmark,
@@ -546,6 +552,8 @@ export function InspectorCard({
         weatherLoading={weatherLoading}
         weatherUnit={weatherUnit}
         simulationDateMs={simulationDateMs ?? Date.now()}
+        satellitePassSources={satellitePassSources}
+        onWatchSatellitePass={onWatchSatellitePass}
         onToggleWeatherUnit={onToggleWeatherUnit}
         onZoomCloser={onZoomCloser}
         onStartMeasure={handleStartMeasure}

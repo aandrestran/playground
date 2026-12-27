@@ -1,0 +1,191 @@
+import { describe, expect, it } from 'vitest';
+import { degreesToRadians, ecfToLookAngles, eciToEcf, gstime, propagate, radiansToDegrees } from 'satellite.js';
+import {
+  buildFallbackPassSources,
+  formatPassCountdown,
+  formatPassDuration,
+  formatPassStartTime,
+  passPredictionBucket,
+  predictSatellitePasses,
+  selectDisplayPasses,
+} from '@/engine/satellitePasses';
+import type { SatellitePass } from '@/types/terra';
+
+function independentElevationDeg(noradId: number, latDeg: number, lonDeg: number, utcMs: number): number {
+  const src = buildFallbackPassSources().find((s) => s.noradId === noradId);
+  if (!src) throw new Error(`Missing fallback satellite ${noradId}`);
+  const date = new Date(utcMs);
+  const pv = propagate(src.satrec, date);
+  if (!pv || !pv.position) throw new Error(`SGP4 failed for ${noradId}`);
+  const ecf = eciToEcf(pv.position, gstime(date));
+  const look = ecfToLookAngles(
+    { latitude: degreesToRadians(latDeg), longitude: degreesToRadians(lonDeg), height: 0 },
+    ecf,
+  );
+  return radiansToDegrees(look.elevation);
+}
+
+describe('overhead satellite pass prediction', () => {
+  const DEC_REF_MS = Date.parse('2026-12-27T12:00:00Z');
+  const MAR_REF_MS = Date.parse('2026-03-20T12:00:00Z');
+
+  it('predicts physically accurate non-GEO passes for Tokyo and matches independent SGP4 look angles', () => {
+    const lat = 35.6762;
+    const lon = 139.6503;
+    const passes = predictSatellitePasses(lat, lon, DEC_REF_MS);
+
+    expect(passes.length).toBeGreaterThanOrEqual(8);
+    // GEO (GOES-16, NORAD 41866) never rises/sets and must be excluded.
+    expect(passes.some((p) => p.noradId === 41866)).toBe(false);
+
+    for (let i = 0; i < passes.length; i++) {
+      const p = passes[i];
+      if (i > 0) expect(p.riseMs).toBeGreaterThanOrEqual(passes[i - 1].riseMs);
+      expect(p.riseMs).toBeLessThan(p.peakMs);
+      expect(p.peakMs).toBeLessThan(p.setMs);
+      expect(p.setMs).toBeGreaterThan(DEC_REF_MS);
+      expect(p.maxElevationDeg).toBeGreaterThanOrEqual(10);
+      expect(p.maxElevationDeg).toBeLessThanOrEqual(90);
+      expect(p.riseAzimuthDeg).toBeGreaterThanOrEqual(0);
+      expect(p.riseAzimuthDeg).toBeLessThan(360);
+      expect(p.setAzimuthDeg).toBeGreaterThanOrEqual(0);
+      expect(p.setAzimuthDeg).toBeLessThan(360);
+      expect(p.peakRangeKm).toBeGreaterThan(300);
+      expect(p.durationSec).toBe(Math.max(1, Math.round((p.setMs - p.riseMs) / 1000)));
+
+      // Visibility classification must stay strictly consistent with solar altitude & spacecraft illumination.
+      if (p.observerSunAltDeg >= -6) {
+        expect(p.visibility).toBe('daylight');
+      } else {
+        expect(p.visibility).toBe(p.satelliteSunlit ? 'visible' : 'eclipsed');
+      }
+    }
+
+    // Spot-check the first 5 passes against independent satellite.js propagation.
+    for (const p of passes.slice(0, 5)) {
+      const peakEl = independentElevationDeg(p.noradId, lat, lon, p.peakMs);
+      const riseEl = independentElevationDeg(p.noradId, lat, lon, p.riseMs);
+      const setEl = independentElevationDeg(p.noradId, lat, lon, p.setMs);
+      expect(Math.abs(peakEl - p.maxElevationDeg)).toBeLessThan(0.15);
+      expect(Math.abs(riseEl - 5)).toBeLessThan(0.5);
+      expect(Math.abs(setEl - 5)).toBeLessThan(0.5);
+      expect(peakEl).toBeGreaterThanOrEqual(independentElevationDeg(p.noradId, lat, lon, p.peakMs - 30_000));
+      expect(peakEl).toBeGreaterThanOrEqual(independentElevationDeg(p.noradId, lat, lon, p.peakMs + 30_000));
+    }
+  });
+
+  it('delivers polar SSO passes at Svalbard without including unreachable low-inclination spacecraft', () => {
+    const passes = predictSatellitePasses(78.2232, 15.6267, DEC_REF_MS);
+    expect(passes.length).toBeGreaterThanOrEqual(4);
+    expect(passes.every((p) => p.regime === 'SSO')).toBe(true);
+    expect(passes.some((p) => p.noradId === 20580 || p.noradId === 48274 || p.noradId === 25544)).toBe(false);
+  });
+
+  it('marks all passes as daylight during Antarctic 24-hour polar day (McMurdo in December)', () => {
+    const passes = predictSatellitePasses(-77.8419, 166.6863, DEC_REF_MS);
+    expect(passes.length).toBeGreaterThanOrEqual(4);
+    expect(passes.every((p) => p.visibility === 'daylight')).toBe(true);
+  });
+
+  it('keeps an already in-progress pass when queried mid-pass and drops it once it sets', () => {
+    const lat = 48.8566;
+    const lon = 2.3522;
+    const initial = predictSatellitePasses(lat, lon, DEC_REF_MS);
+    const target = initial[0];
+    expect(target).toBeDefined();
+
+    const midPass = predictSatellitePasses(lat, lon, target.peakMs);
+    const active = midPass.find((p) => p.noradId === target.noradId && Math.abs(p.peakMs - target.peakMs) < 5_000);
+    expect(active).toBeDefined();
+    expect(active!.riseMs).toBeLessThanOrEqual(target.peakMs);
+    expect(active!.setMs).toBeGreaterThan(target.peakMs);
+    expect(Math.abs(active!.riseMs - target.riseMs)).toBeLessThan(3_000);
+
+    const afterPass = predictSatellitePasses(lat, lon, target.setMs + 5_000);
+    expect(afterPass.some((p) => p.noradId === target.noradId && Math.abs(p.peakMs - target.peakMs) < 5_000)).toBe(
+      false,
+    );
+  });
+
+  it('handles frozen test dates, wrapped longitudes, and invalid coordinates safely', () => {
+    expect(predictSatellitePasses(NaN, 0, DEC_REF_MS)).toEqual([]);
+    expect(predictSatellitePasses(0, Infinity, DEC_REF_MS)).toEqual([]);
+    expect(predictSatellitePasses(95, 0, DEC_REF_MS)).toEqual([]);
+    expect(predictSatellitePasses(-91, 0, DEC_REF_MS)).toEqual([]);
+    expect(predictSatellitePasses(0, 0, NaN)).toEqual([]);
+
+    const wrapped = predictSatellitePasses(35.68, 139.65 + 360, DEC_REF_MS, undefined, { maxPasses: 6 });
+    const base = predictSatellitePasses(35.68, 139.65, DEC_REF_MS, undefined, { maxPasses: 6 });
+    expect(wrapped).toEqual(base);
+
+    const marchPasses = predictSatellitePasses(48.8566, 2.3522, MAR_REF_MS);
+    expect(marchPasses.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('selectDisplayPasses and pass UI formatters', () => {
+  const makePass = (overrides: Partial<SatellitePass> & Pick<SatellitePass, 'noradId' | 'shortName' | 'riseMs'>): SatellitePass => ({
+    name: overrides.shortName,
+    regime: 'SSO',
+    color: '#34d399',
+    peakMs: overrides.riseMs + 180_000,
+    setMs: overrides.riseMs + 360_000,
+    maxElevationDeg: 45,
+    riseAzimuthDeg: 210,
+    peakAzimuthDeg: 140,
+    setAzimuthDeg: 45,
+    peakRangeKm: 650,
+    durationSec: 360,
+    visibility: 'daylight',
+    satelliteSunlit: true,
+    observerSunAltDeg: 25,
+    ...overrides,
+  });
+
+  it('surfaces active, visible, and featured crewed passes in All mode and filters cleanly in Visible mode', () => {
+    const now = Date.parse('2026-12-27T12:00:00Z');
+    const passes: SatellitePass[] = [
+      makePass({ noradId: 25994, shortName: 'Terra', riseMs: now - 400_000, setMs: now - 40_000 }), // already ended
+      makePass({ noradId: 27424, shortName: 'Aqua', riseMs: now - 60_000, setMs: now + 300_000 }), // overhead now
+      makePass({ noradId: 43013, shortName: 'NOAA-20', riseMs: now + 600_000 }),
+      makePass({ noradId: 40697, shortName: 'Sentinel-2A', riseMs: now + 1_200_000 }),
+      makePass({ noradId: 25994, shortName: 'Terra', riseMs: now + 1_800_000 }),
+      makePass({ noradId: 25544, shortName: 'ISS', regime: 'LEO', riseMs: now + 3_600_000, visibility: 'visible', observerSunAltDeg: -14 }),
+      makePass({ noradId: 48274, shortName: 'Tiangong', regime: 'LEO', riseMs: now + 7_200_000, visibility: 'visible', observerSunAltDeg: -16 }),
+    ];
+
+    const all = selectDisplayPasses(passes, { visibleOnly: false, limit: 4, nowMs: now });
+    expect(all).toHaveLength(4);
+    expect(all.some((p) => p.setMs <= now)).toBe(false);
+    expect(all[0].shortName).toBe('Aqua'); // overhead now comes first chronologically
+    expect(all.some((p) => p.noradId === 25544 && p.visibility === 'visible')).toBe(true); // ISS visible surfaced
+    // Sorted chronologically
+    for (let i = 1; i < all.length; i++) {
+      expect(all[i].riseMs).toBeGreaterThanOrEqual(all[i - 1].riseMs);
+    }
+
+    const visible = selectDisplayPasses(passes, { visibleOnly: true, limit: 4, nowMs: now });
+    expect(visible.map((p) => p.shortName)).toEqual(['ISS', 'Tiangong']);
+  });
+
+  it('formats pass start times, countdowns, durations, and 10-minute prediction buckets', () => {
+    const ref = Date.parse('2026-12-27T12:00:00Z');
+    expect(formatPassStartTime(Date.parse('2026-12-27T14:35:00Z'), ref, 'UTC')).toBe('14:35');
+    expect(formatPassStartTime(Date.parse('2026-12-28T05:14:00Z'), ref, 'UTC')).toBe('Tmrw 05:14');
+    expect(formatPassStartTime(Date.parse('2026-12-27T14:35:00Z'), ref, null)).toBe('14:35 UTC');
+    expect(formatPassStartTime(Date.parse('2026-12-27T14:35:00Z'), ref, 'Invalid/Zone')).toBe('14:35 UTC');
+
+    expect(formatPassCountdown(ref - 60_000, ref + 240_000, ref)).toBe('Overhead now');
+    expect(formatPassCountdown(ref - 400_000, ref - 10_000, ref)).toBe('Passed');
+    expect(formatPassCountdown(ref + 14 * 60_000, ref + 20 * 60_000, ref)).toBe('in 14m');
+    expect(formatPassCountdown(ref + 120 * 60_000, ref + 126 * 60_000, ref)).toBe('in 2h');
+    expect(formatPassCountdown(ref + 200 * 60_000, ref + 206 * 60_000, ref)).toBe('in 3h 20m');
+
+    expect(formatPassDuration(30)).toBe('<1m');
+    expect(formatPassDuration(360)).toBe('6m');
+    expect(formatPassDuration(0)).toBe('—');
+
+    expect(passPredictionBucket(Date.parse('2026-12-27T12:09:59Z'))).toBe(Date.parse('2026-12-27T12:00:00Z'));
+    expect(passPredictionBucket(Date.parse('2026-12-27T12:10:00Z'))).toBe(Date.parse('2026-12-27T12:10:00Z'));
+  });
+});

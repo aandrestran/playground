@@ -185,6 +185,38 @@ export interface SatelliteTelemetry {
   tleEpochIso: string;
 }
 
+export type SatellitePassVisibility = 'visible' | 'daylight' | 'eclipsed';
+
+export interface SatellitePass {
+  noradId: number;
+  name: string;
+  shortName: string;
+  regime: 'LEO' | 'SSO' | 'GEO';
+  color: string;
+  /** Pass crosses the horizon tracking threshold rising (UTC ms). */
+  riseMs: number;
+  /** Maximum elevation instant (UTC ms). */
+  peakMs: number;
+  /** Pass drops below the horizon tracking threshold setting (UTC ms). */
+  setMs: number;
+  /** Peak elevation above the observer's horizon in degrees. */
+  maxElevationDeg: number;
+  /** Compass azimuth at rise, peak, and set (0° = N, 90° = E). */
+  riseAzimuthDeg: number;
+  peakAzimuthDeg: number;
+  setAzimuthDeg: number;
+  /** Slant range from the observer to the spacecraft at peak elevation in km. */
+  peakRangeKm: number;
+  /** Duration between rise and set in seconds. */
+  durationSec: number;
+  /** Visible: spacecraft sunlit while observer sky is past civil twilight (Sun < -6°). */
+  visibility: SatellitePassVisibility;
+  /** Whether the spacecraft is in sunlight at peak elevation. */
+  satelliteSunlit: boolean;
+  /** Observer geometric solar altitude at peak elevation in degrees. */
+  observerSunAltDeg: number;
+}
+
 export type NaturalEventCategory = 'volcanoes' | 'severeStorms' | 'wildfires' | 'seaLakeIce';
 
 export interface LiveEarthquake {

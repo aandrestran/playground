@@ -90,6 +90,11 @@
       "args": "ISO time or epoch ms",
       "example": "setSimulationDate 2026-03-20T12:00:00Z",
       "does": "Scrub the clock to a time."
+    },
+    "watchSatellitePass": {
+      "args": "isoOrMs lat lon [scale]",
+      "example": "watchSatellitePass 2026-03-20T18:00:00Z 48.8566 2.3522 60",
+      "does": "Jump simulation time to a satellite pass over a location, turn satellites on, and frame the flyover."
     }
   }
 }
