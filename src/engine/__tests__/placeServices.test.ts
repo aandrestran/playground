@@ -128,6 +128,28 @@ describe('media-list photo filter', () => {
     expect(parseMediaList(null)).toEqual([]);
     expect(parseMediaList({ items: 'nope' })).toEqual([]);
   });
+
+  it('never cuts an astral character in half when capping server-side text', () => {
+    const photo = (caption: string) =>
+      parseMediaList({
+        items: [
+          {
+            title: 'File:Earth.jpg',
+            type: 'image',
+            srcset: [{ src: '//thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Earth.jpg/500px-Earth.jpg', scale: '1x' }],
+            caption: { text: caption },
+          },
+        ],
+      })[0];
+
+    const tight = photo(`${'a'.repeat(218)}\u{1F30D}tail`);
+    expect(tight?.caption).toBe(`${'a'.repeat(218)}…`);
+    expect(() => encodeURIComponent(tight?.caption ?? '')).not.toThrow();
+
+    const spaced = photo(`${'a'.repeat(217)} \u{1F30D}tail`);
+    expect(spaced?.caption).toBe(`${'a'.repeat(217)}…`);
+    expect(() => encodeURIComponent(spaced?.caption ?? '')).not.toThrow();
+  });
 });
 
 describe('Wikidata facts parsing', () => {

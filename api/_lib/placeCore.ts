@@ -103,7 +103,9 @@ function str(val: unknown, max = 500): string | undefined {
   if (typeof val !== 'string') return undefined;
   const trimmed = val.replace(/\s+/g, ' ').trim();
   if (!trimmed) return undefined;
-  return trimmed.length > max ? `${trimmed.slice(0, max - 1).trimEnd()}…` : trimmed;
+  if (trimmed.length <= max) return trimmed;
+  // Never end on half of a surrogate pair: a lone high surrogate renders as U+FFFD and makes encodeURIComponent throw.
+  return `${trimmed.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…`;
 }
 
 /** NFD diacritic-insensitive, case-insensitive fold ('São Paulo' → 'sao paulo'). */
