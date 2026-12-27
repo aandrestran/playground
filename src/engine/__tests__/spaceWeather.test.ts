@@ -40,6 +40,16 @@ describe('spaceWeatherService', () => {
     expect(parsedLegacy?.scale.code).toBe('G1');
   });
 
+  it('reads kp_index from NOAA 1-minute Kp rows whose kp field is a letter code', () => {
+    const parsed = parseLatestKp([
+      { time_tag: '2026-12-13T20:59:00', kp_index: 4, estimated_kp: 4.33, kp: '4P' },
+      { time_tag: '2026-12-13T21:00:00', kp_index: 5, estimated_kp: 5.33, kp: '5P' },
+    ]);
+    expect(parsed?.kpIndex).toBe(5);
+    expect(parsed?.scale.code).toBe('G1');
+    expect(parsed?.timeTagIso).toBe('2026-12-13T21:00:00.000Z');
+  });
+
   it('maps NOAA OVATION [lon, lat, aurora] coordinates onto the exact Three.js equirectangular grid', () => {
     const mockPayload = {
       'Observation Time': '2026-12-13T22:22:00Z',

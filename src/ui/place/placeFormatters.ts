@@ -213,10 +213,11 @@ export function getHeroFallbackTheme(solarAltitudeDeg: number): HeroFallbackThem
 /** Compact human-readable count ('124.0M', '8.26M', '455K', '3,200'). */
 export function formatCompactNumber(value: number | null | undefined): string | null {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
-  if (value >= 1_000_000_000) {
+  // Thresholds sit where the smaller unit would round up to 1000 ("1000K", "1000M").
+  if (value >= 999_500_000) {
     return `${(value / 1_000_000_000).toFixed(2).replace(/\.?0+$/, '')}B`;
   }
-  if (value >= 1_000_000) {
+  if (value >= 999_500) {
     const decimals = value >= 100_000_000 ? 0 : value >= 10_000_000 ? 1 : 2;
     return `${(value / 1_000_000).toFixed(decimals).replace(/\.0+$/, '')}M`;
   }
@@ -391,7 +392,8 @@ export function formatTemp(tempC: number | null, unit: 'C' | 'F', decimals = 1):
   if (tempC === null) return MISSING_VALUE;
   const val = convertTempC(tempC, unit);
   const rounded = decimals === 0 ? String(Math.round(val)) : val.toFixed(decimals);
-  return `${rounded}°${unit}`;
+  // A value that rounds to zero from below would otherwise read "-0.0".
+  return `${Number(rounded) === 0 ? rounded.replace('-', '') : rounded}°${unit}`;
 }
 
 export function formatWind(speedKmh: number, directionDeg: number | null, unit: 'C' | 'F'): string {

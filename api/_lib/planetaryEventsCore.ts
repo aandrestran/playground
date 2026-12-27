@@ -97,12 +97,13 @@ function eonetEvent(ev: Record<string, unknown> | null, i: number): LiveNaturalE
   const latest = latestGeometry(geoms);
   if (!kind || !latest) return null;
   return {
-    id: typeof ev.id === 'string' ? ev.id : `eonet-${i}`,
+    // The stand-in id names the category, so the two EONET queries' lists can't collide when merged.
+    id: typeof ev.id === 'string' ? ev.id : `eonet-${kind}-${i}`,
     category: kind,
     title: optionalString(ev.title) ?? 'Active Natural Event',
     lon: round(latest.point[0], 3),
     lat: round(latest.point[1], 3),
-    dateIso: normalizeUtcIso(latest.date, 0),
+    dateIso: latest.dateIso,
     sourceUrl: firstSourceUrl(ev.sources) ?? sanitizeHttpsUrl(ev.link) ?? EONET_HOME,
   };
 }
@@ -117,17 +118,18 @@ function firstSourceUrl(sources: unknown): string | undefined {
 }
 
 /** The newest geometry with a usable point; undated geometries rank by position, below dated ones. */
-function latestGeometry(geoms: unknown[]): { point: [number, number]; date: unknown } | null {
-  let latest: { point: [number, number]; date: unknown } | null = null;
+function latestGeometry(geoms: unknown[]): { point: [number, number]; dateIso: string | null } | null {
+  let latest: { point: [number, number]; dateIso: string | null } | null = null;
   let latestScore = -Infinity;
   for (let index = 0; index < geoms.length; index++) {
     const geometry = record(geoms[index]);
     const point = geometry ? geometryPoint(geometry) : null;
     if (!geometry || !point) continue;
-    const dateMs = typeof geometry.date === 'string' ? Date.parse(geometry.date) : NaN;
+    const dateIso = normalizeUtcIso(geometry.date, 0);
+    const dateMs = dateIso ? Date.parse(dateIso) : NaN;
     const score = Number.isFinite(dateMs) ? dateMs : index;
     if (latest === null || score >= latestScore) {
-      latest = { point, date: geometry.date };
+      latest = { point, dateIso };
       latestScore = score;
     }
   }

@@ -103,7 +103,9 @@ function str(val: unknown, max = 500): string | undefined {
   if (typeof val !== 'string') return undefined;
   const trimmed = val.replace(/\s+/g, ' ').trim();
   if (!trimmed) return undefined;
-  return trimmed.length > max ? `${trimmed.slice(0, max - 1).trimEnd()}…` : trimmed;
+  if (trimmed.length <= max) return trimmed;
+  // Never end on half of a surrogate pair: a lone high surrogate renders as U+FFFD and makes encodeURIComponent throw.
+  return `${trimmed.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd()}…`;
 }
 
 /** NFD diacritic-insensitive, case-insensitive fold ('São Paulo' → 'sao paulo'). */
@@ -271,8 +273,16 @@ export function normalizeSearchQuery(raw: string | null | undefined): string | n
   return collapsed;
 }
 
+/**
+ * `encodeURIComponent` leaves `'` bare, but WHATWG URLs always serialize it as `%27` in a query — so a
+ * canonical string containing a bare apostrophe could never equal `url.search` (endless 308).
+ */
+function encodeQueryValue(value: string): string {
+  return encodeURIComponent(value).replace(/'/g, '%27');
+}
+
 export function canonicalSearchQueryString(normalized: string): string {
-  return `?q=${encodeURIComponent(normalized)}`;
+  return `?q=${encodeQueryValue(normalized)}`;
 }
 
 export interface PlaceDetailsParams {
@@ -335,7 +345,7 @@ export function normalizeDetailsParams(input: {
 /** Canonical `?title=&lat=&lon=&qid=&cc=` (fixed order, title as underscore slug). */
 export function canonicalDetailsQueryString(params: PlaceDetailsParams): string {
   const parts: string[] = [];
-  if (params.title !== undefined) parts.push(`title=${encodeURIComponent(wikiTitleToSlug(params.title))}`);
+  if (params.title !== undefined) parts.push(`title=${encodeQueryValue(wikiTitleToSlug(params.title))}`);
   if (params.lat !== undefined && params.lon !== undefined) {
     parts.push(`lat=${params.lat}`, `lon=${params.lon}`);
   }
@@ -463,7 +473,8 @@ export function parseGeocodingResults(payload: unknown, query: string): ScoredLo
     const admin1 = str(raw.admin1, 80);
     const timezone = str(raw.timezone, 64);
     const popRaw = finite(raw.population);
-    const population = popRaw !== null && popRaw > 0 ? Math.round(popRaw) : undefined;
+    const popRounded = popRaw !== null ? Math.round(popRaw) : 0;
+    const population = popRounded > 0 ? popRounded : undefined;
     const elevRaw = finite(raw.elevation);
     const elevationM = elevRaw === null || elevRaw <= -9000 ? null : elevRaw;
     const label = (featureCode && OM_FEATURE_LABEL[featureCode]) ?? (category === 'city' ? 'Place' : 'Location');

@@ -146,6 +146,18 @@ describe('Drawer ↔ Inspector exclusion', () => {
     expect(overlayAfterSelection('none', 390)).toBe('none');
   });
 
+  it('closes the time popover when a new selection arrives on intermediate widths (1025–1199px)', () => {
+    for (const w of [1025, 1100, 1199]) {
+      const overlay = overlayAfterSelection('time', w);
+      expect(overlay).toBe('none');
+      expect(shouldShowInspector({ overlay, viewportWidth: w, searchOpen: false })).toBe(true);
+      for (const o of ['none', 'views', 'layers', 'tools'] as const) {
+        expect(overlayAfterSelection(o, w)).toBe(o);
+      }
+    }
+    expect(overlayAfterSelection('time', 1200)).toBe('time');
+  });
+
   it('never changes the overlay on wide viewports when a selection arrives', () => {
     for (const o of ALL) expect(overlayAfterSelection(o, 1440)).toBe(o);
   });

@@ -259,6 +259,21 @@ describe('share links', () => {
     expect(link?.problems.join('\n')).toContain(problem);
   });
 
+  it('report a time on a day its month does not have, instead of opening a later day', () => {
+    for (const at of ['2026-02-30T12:00:00Z', '2026-04-31T00:00Z', '2027-02-29T23:59:59.5Z']) {
+      const link = parseShareLink(`#lat=10&lon=20&t=${at}&speed=60`);
+      expect(link?.state.time).toEqual({ kind: 'live' });
+      expect(link?.problems.join('\n')).toContain(`t: "${at}" is not a UTC time`);
+    }
+    // A leap day is a day its month has.
+    expect(parseShareLink('#lat=10&lon=20&t=2028-02-29T12:00:00Z')?.state.time).toEqual({
+      kind: 'fixed',
+      atMs: Date.UTC(2028, 1, 29, 12),
+      scale: 1,
+      playing: true,
+    });
+  });
+
   it('leave a part they cannot read at its default, and keep the parts they can', () => {
     const link = parseShareLink('#lat=10&lon=20&sel=sat:abc&hide=clouds,sparkles&t=never&speed=60');
     expect(link?.state).toEqual({

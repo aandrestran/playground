@@ -96,6 +96,34 @@ function firstOf(val: unknown): unknown {
   return Array.isArray(val) ? val[0] : undefined;
 }
 
+const MS_PER_DAY = 86_400_000;
+
+/**
+ * A sunrise or sunset wall-clock string, dropping legacy Unix-epoch placeholders
+ * (`1970-01-01T…`, or `1969-12-31T…` west of Greenwich).
+ */
+function sunEventLocal(raw: unknown): string | null {
+  const local = localWallClock(raw);
+  return local && !local.startsWith('1970-01-01T') && !local.startsWith('1969-12-31T') ? local : null;
+}
+
+/**
+ * Today's sunrise and sunset. Current Open-Meteo marks polar night with two identical local
+ * midnights (`YYYY-MM-DDT00:00`) and polar day with consecutive local midnights (24 h apart).
+ */
+function sunEventsLocal(rawSunrise: unknown, rawSunset: unknown): {
+  sunriseLocal: string | null;
+  sunsetLocal: string | null;
+} {
+  const sunriseLocal = sunEventLocal(rawSunrise);
+  const sunsetLocal = sunEventLocal(rawSunset);
+  if (sunriseLocal?.endsWith('T00:00') && sunsetLocal?.endsWith('T00:00')) {
+    const spanMs = Date.parse(`${sunsetLocal}Z`) - Date.parse(`${sunriseLocal}Z`);
+    if (spanMs === 0 || spanMs === MS_PER_DAY) return { sunriseLocal: null, sunsetLocal: null };
+  }
+  return { sunriseLocal, sunsetLocal };
+}
+
 /** Open-Meteo starts at the location's calendar day. Keep that date even if its data is incomplete. */
 export function parseDailyOutlook(daily: unknown) {
   const raw = record(daily) ?? {};
@@ -106,8 +134,7 @@ export function parseDailyOutlook(daily: unknown) {
     forecastDateLocal,
     dailyHighC: today?.tempMaxC ?? null,
     dailyLowC: today?.tempMinC ?? null,
-    sunriseLocal: localWallClock(firstOf(raw.sunrise)),
-    sunsetLocal: localWallClock(firstOf(raw.sunset)),
+    ...sunEventsLocal(firstOf(raw.sunrise), firstOf(raw.sunset)),
     dailyForecast,
   };
 }
@@ -209,8 +236,7 @@ export function readWeatherResponse(data: unknown, lat: number, lon: number): Su
     forecastDateLocal: localDate(raw.forecastDateLocal),
     dailyHighC: toFiniteNumber(raw.dailyHighC),
     dailyLowC: toFiniteNumber(raw.dailyLowC),
-    sunriseLocal: localWallClock(raw.sunriseLocal),
-    sunsetLocal: localWallClock(raw.sunsetLocal),
+    ...sunEventsLocal(raw.sunriseLocal, raw.sunsetLocal),
     dailyForecast: days
       .map((day) => record(day))
       .map((day) => (day ? forecastDay(day) : null))

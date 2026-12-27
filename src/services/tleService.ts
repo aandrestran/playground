@@ -42,6 +42,8 @@ export function parseTleEpochIso(line1: string): string | null {
   const fullYear = yy >= 57 ? 1900 + yy : 2000 + yy;
   const jan1Ms = Date.UTC(fullYear, 0, 1);
   const epochMs = jan1Ms + (doy - 1) * 86_400_000;
+  // Day 366 only exists in leap years; never let an epoch roll over into the following year
+  if (epochMs >= Date.UTC(fullYear + 1, 0, 1)) return null;
   if (!Number.isFinite(epochMs)) return null;
   return new Date(epochMs).toISOString();
 }

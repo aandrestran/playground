@@ -10,7 +10,8 @@ export function sanitizeHttpsUrl(raw: unknown): string | undefined {
     const parsed = new URL(raw.trim());
     if (parsed.protocol !== 'https:' || !parsed.hostname.includes('.')) return undefined;
     if (parsed.username || parsed.password) return undefined;
-    return parsed.toString();
+    const href = parsed.toString(); // percent-encoding and punycode can make it longer than `raw`
+    return href.length > 300 ? undefined : href;
   } catch {
     return undefined;
   }

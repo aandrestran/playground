@@ -155,6 +155,20 @@ describe('LOC-06 deterministic local-day ephemeris & geography helpers', () => {
     expect(south.polarState).toBe('polar-night');
   });
 
+  it('reports polar night, not polar day, when the grazing Sun never clears the horizon', () => {
+    // End of the polar night at 80°S: the Sun's centre peaks at ≈ -0.8330°, above the nominal -0.833°
+    // limit but still below the horizon for the real (smaller, near-aphelion) solar disc, so it never rises.
+    const date = new Date('2026-08-25T07:00:00Z');
+    const start = getLocalSolarDayStartUtcMs(-170, date);
+    const observer = new Astronomy.Observer(-80, -170, 0);
+    expect(Astronomy.SearchRiseSet(Astronomy.Body.Sun, observer, +1, new Date(start), 1)).toBeNull();
+    const info = computeSolarRiseSet(-80, -170, date)!;
+    expect(info.sunriseUtcMs).toBeNull();
+    expect(info.sunsetUtcMs).toBeNull();
+    expect(info.polarState).toBe('polar-night');
+    expect(info.daylightMinutes).toBe(0);
+  });
+
   it('handles single-crossing transition days around the Tromsø midnight-sun season', () => {
     // Last sunrise before midnight sun: rises but never sets within the local day
     const may = computeSolarRiseSet(69.6492, 18.9553, new Date('2026-05-18T12:00:00Z'))!;

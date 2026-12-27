@@ -299,7 +299,10 @@ function readTime(fields: Map<string, string>, problems: string[]): SharedTime {
     if (speed !== undefined || paused !== undefined) problems.push('speed and paused need a time (t), so the time is live');
     return { kind: 'live' };
   }
-  const atMs = TIME_PATTERN.test(at) ? Date.parse(at) : NaN;
+  // Date.parse reads a day the month does not have (30 February) as a day of the next month.
+  const dayMs = TIME_PATTERN.test(at) ? Date.parse(at.slice(0, 10)) : NaN;
+  const dayExists = Number.isFinite(dayMs) && new Date(dayMs).toISOString().slice(0, 10) === at.slice(0, 10);
+  const atMs = dayExists ? Date.parse(at) : NaN;
   if (!Number.isFinite(atMs) || atMs < SETTING_LIMITS.earliestTimeMs || atMs > SETTING_LIMITS.latestTimeMs) {
     problems.push(`t: "${at}" is not a UTC time from 1901 to 4000, such as 2026-03-20T12:00:00Z`);
     return { kind: 'live' };

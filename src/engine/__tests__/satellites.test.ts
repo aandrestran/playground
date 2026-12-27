@@ -97,4 +97,26 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
     expect(verifyTleChecksum(corruptedLine1)).toBe(false);
     expect(validateAndParseTle(25544, corruptedLine1, iss.fallbackTle.line2)).toBeNull();
   });
+
+  it('rejects a line-1 epoch day-of-year that does not exist in a non-leap year', () => {
+    const iss = TRACKED_SATELLITES.find((s) => s.noradId === 25544)!;
+    const withEpoch = (epochField: string): string => {
+      const body = `${iss.fallbackTle.line1.slice(0, 18)}${epochField}${iss.fallbackTle.line1.slice(32, 68)}`;
+      let sum = 0;
+      for (const ch of body) {
+        if (ch >= '0' && ch <= '9') sum += Number(ch);
+        else if (ch === '-') sum += 1;
+      }
+      return `${body}${sum % 10}`;
+    };
+
+    // Day 366 exists in leap year 2028 but not in 2026, where it would silently roll into 2027
+    expect(parseTleEpochIso(withEpoch('28366.50000000'))).toBe('2028-12-31T12:00:00.000Z');
+    expect(parseTleEpochIso(withEpoch('26365.50000000'))).toBe('2026-12-31T12:00:00.000Z');
+    expect(parseTleEpochIso(withEpoch('26366.50000000'))).toBeNull();
+
+    // A malformed epoch falls back to the provider's own timestamp instead of a wrong year
+    const rec = validateAndParseTle(25544, withEpoch('26366.50000000'), iss.fallbackTle.line2, '2026-12-20T00:00:00Z');
+    expect(rec?.epochIso).toBe('2026-12-20T00:00:00.000Z');
+  });
 });

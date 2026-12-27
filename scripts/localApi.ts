@@ -130,6 +130,7 @@ export function apiMiddleware(root: string, load: LoadRoute, logger: Logger): Ap
   const fetches = fetchSwitch();
   const cache = new Map<string, Answer>();
   const inFlight = new Map<string, Promise<Answer>>();
+  let forgotten = 0; // counts forgetAnswers calls: an answer begun before one came from the code it forgot
   const reportedMissing = new Set<string>();
   const requestMode = (req: IncomingMessage): ProviderMode =>
     req.headers[PROVIDERS_HEADER] === 'replay' ? 'replay' : serverMode;
@@ -273,12 +274,16 @@ export function apiMiddleware(root: string, load: LoadRoute, logger: Logger): Ap
     }
     let pending = inFlight.get(key);
     if (!pending) {
-      pending = run(file, url, mode).finally(() => inFlight.delete(key));
+      const started = run(file, url, mode).finally(() => {
+        if (inFlight.get(key) === started) inFlight.delete(key);
+      });
+      pending = started;
       inFlight.set(key, pending);
     }
+    const begun = forgotten;
     const answer = await pending;
     const cacheable = (answer.status >= 200 && answer.status < 300) || answer.status === 308;
-    if (mode === 'live' && cacheable && answer.expiresAt > Date.now()) {
+    if (mode === 'live' && cacheable && begun === forgotten && answer.expiresAt > Date.now()) {
       if (cache.size >= MAX_CACHE_ENTRIES) {
         const oldest = cache.keys().next().value;
         if (oldest !== undefined) cache.delete(oldest);
@@ -294,7 +299,13 @@ export function apiMiddleware(root: string, load: LoadRoute, logger: Logger): Ap
       if (!res.headersSent) write(res, errorAnswer(500, errorMessage(error), requestMode(req)), false);
     });
   };
-  return Object.assign(middleware, { forgetAnswers: () => cache.clear() });
+  return Object.assign(middleware, {
+    forgetAnswers: () => {
+      forgotten += 1;
+      cache.clear();
+      inFlight.clear(); // a request from now on runs the route again instead of sharing an older run
+    },
+  });
 }
 
 /**

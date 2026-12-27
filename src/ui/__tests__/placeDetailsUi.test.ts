@@ -94,6 +94,14 @@ describe('number, area, elevation, distance & duration formatters', () => {
     expect(formatCompactNumber(undefined)).toBeNull();
   });
 
+  it('rolls a compact population over to the next unit instead of showing 1000K or 1000M', () => {
+    expect(formatCompactNumber(999_499)).toBe('999K');
+    expect(formatCompactNumber(999_500)).toBe('1M');
+    expect(formatCompactNumber(999_960)).toBe('1M');
+    expect(formatCompactNumber(999_499_999)).toBe('999M');
+    expect(formatCompactNumber(999_700_000)).toBe('1B');
+  });
+
   it('formats areas, elevations, heights and distances cleanly', () => {
     expect(formatAreaKm2(377_930)).toBe('377,930 km²');
     expect(formatAreaKm2(42.5)).toBe('42.5 km²');
@@ -321,6 +329,13 @@ describe('weather C/F conversion, wind & 3-day forecast helpers', () => {
     expect(formatTemp(12.4, 'F', 1)).toBe('54.3°F');
     expect(formatTemp(20, 'C', 0)).toBe('20°C');
     expect(formatTemp(20, 'F', 0)).toBe('68°F');
+  });
+
+  it('never shows a negative zero for a temperature that rounds to zero', () => {
+    expect(formatTemp(-0.04, 'C', 1)).toBe('0.0°C');
+    expect(formatTemp(-17.8, 'F', 1)).toBe('0.0°F');
+    expect(formatTemp(-0.4, 'C', 0)).toBe('0°C');
+    expect(formatTemp(-0.06, 'C', 1)).toBe('-0.1°C');
   });
 
   it('formats wind speed in km/h or mph and extracts local ISO clock times', () => {

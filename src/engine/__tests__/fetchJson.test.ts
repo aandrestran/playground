@@ -4,7 +4,7 @@
  * timeout or cancel resolves null, and a 404 counts as an answer only when the caller says so.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchJson } from '../../../api/_lib/http';
+import { fetchJson, sanitizeHttpsUrl } from '../../../api/_lib/http';
 
 const URL_A = 'https://api.example.com/a';
 
@@ -86,5 +86,18 @@ describe('fetchJson', () => {
 
     expect(await fetchJson(URL_A, { timeoutMs: 60_000, signal: caller.signal })).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('sanitizeHttpsUrl', () => {
+  it('drops a link that grows past 300 characters once its non-ASCII path is percent-encoded', () => {
+    // 120 characters as the provider wrote it, 620 as a URL: the browser would drop what the route passed on.
+    const raw = `https://example.com/${'\u043f'.repeat(100)}`;
+    expect(raw.length).toBeLessThanOrEqual(300);
+    expect(sanitizeHttpsUrl(raw)).toBeUndefined();
+
+    const short = sanitizeHttpsUrl(`https://example.com/${'\u043f'.repeat(10)}`);
+    expect(short).toBe(`https://example.com/${'%D0%BF'.repeat(10)}`);
+    expect(sanitizeHttpsUrl(short)).toBe(short);
   });
 });

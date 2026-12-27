@@ -196,6 +196,17 @@ describe('planetary events from damaged USGS and EONET answers', () => {
     }
   }
 
+  it('keeps both a storm-query event and a wildfire that EONET sent without ids', async () => {
+    const sent = answers();
+    delete (sent.storms.events as Json[])[0].id;
+    delete (sent.wildfires.events as Json[])[0].id;
+    const viaRoute = await eventsFor(sent, 'route');
+    const direct = await eventsFor(sent, 'direct');
+    expect(direct, 'the route and the direct fallback disagree').toEqual(viaRoute);
+    expect(direct?.naturalEvents?.map((ev) => ev.title)).toEqual(['Etna Volcano, Italy', 'Canyon Fire, California']);
+    expect(new Set(direct?.naturalEvents?.map((ev) => ev.id)).size).toBe(2);
+  });
+
   it('reads a zone-less EONET date as UTC wherever the server and the browser are', async () => {
     const sent = damaged([...VOLCANO, 'geometry', 0, 'date'], '2026-12-13T12:00:00');
     const zone = process.env.TZ;
@@ -206,6 +217,41 @@ describe('planetary events from damaged USGS and EONET answers', () => {
       const direct = await eventsFor(sent, 'direct');
       expect(at(viaRoute, 'naturalEvents[EONET_6789].dateIso')).toBe('2026-12-13T12:00:00.000Z');
       expect(direct).toEqual(viaRoute);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  it('ranks zone-less EONET geometries in UTC even outside the UTC time zone', async () => {
+    const west = damaged([...VOLCANO, 'geometry'], [
+      { date: '2026-12-13T12:00:00', type: 'Point', coordinates: [10, 20] },
+      { date: '2026-12-13T15:00:00Z', type: 'Point', coordinates: [14.999, 37.751] },
+    ]);
+    const east = damaged([...VOLCANO, 'geometry'], [
+      { date: '2026-12-13T08:00:00Z', type: 'Point', coordinates: [10, 20] },
+      { date: '2026-12-13T12:00:00', type: 'Point', coordinates: [14.999, 37.751] },
+    ]);
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = 'America/Los_Angeles';
+      for (const path of ['route', 'direct'] as const) {
+        const res = await eventsFor(west, path);
+        expect(res?.naturalEvents?.[0], `LA (${path})`).toMatchObject({
+          lon: 14.999,
+          lat: 37.751,
+          dateIso: '2026-12-13T15:00:00.000Z',
+        });
+      }
+      process.env.TZ = 'Asia/Tokyo';
+      for (const path of ['route', 'direct'] as const) {
+        const res = await eventsFor(east, path);
+        expect(res?.naturalEvents?.[0], `Tokyo (${path})`).toMatchObject({
+          lon: 14.999,
+          lat: 37.751,
+          dateIso: '2026-12-13T12:00:00.000Z',
+        });
+      }
     } finally {
       if (zone === undefined) delete process.env.TZ;
       else process.env.TZ = zone;
