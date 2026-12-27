@@ -17,6 +17,7 @@ import { MoonSystem } from './MoonSystem';
 import { PlanetaryEventsLayer } from './PlanetaryEventsLayer';
 import { PostProcessingPipeline } from './PostProcessing';
 import { SatelliteSystem } from './SatelliteSystem';
+import type { SatellitePassSource } from './satellitePasses';
 import { DEFAULT_LAYERS, SETTING_LIMITS } from './settings';
 import {
   followedSatellite,
@@ -1481,6 +1482,35 @@ export class EarthEngine {
   public toggleFollowSatellite(noradId: number): void {
     this.dispatch({ type: 'toggleFollow', noradId });
     this.emitTelemetryNow();
+  }
+
+  /** Active SGP4 orbital sources for overhead pass prediction (live TLEs once synced). */
+  public getSatellitePassSources(): SatellitePassSource[] {
+    return this.satelliteSystem?.getPassSources() ?? [];
+  }
+
+  /**
+   * Jump simulation time to a satellite pass over `(lat, lon)`, ensure the satellites layer is on,
+   * play forward at `scale` (default 60×), and reframe the camera onto the rotated surface point
+   * so both the place pin and the overhead spacecraft arc stay in view.
+   */
+  public watchSatellitePass(riseMs: number, lat: number, lon: number, scale = 60): void {
+    if (
+      !Number.isFinite(riseMs) ||
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      !Number.isFinite(scale) ||
+      lat < -90 ||
+      lat > 90
+    ) {
+      return;
+    }
+    if (!this.layers.satellites) {
+      this.updateLayers({ satellites: true });
+    }
+    this.setClock(riseMs, scale, true);
+    const dir = this.latLonToWorldDirection(lat, lon);
+    this.cameraController?.flyToDirection(dir, 1.92, new THREE.Vector3(0, 0, 0), 1.15);
   }
 
   /** Read what the engine shows, for checks such as the debug hook. Changes nothing. */

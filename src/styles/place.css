@@ -525,9 +525,10 @@
   border: 1px solid rgba(52, 211, 153, 0.28);
 }
 
-/* 5. Country Fact Card & Solar Ephemeris Card */
+/* 5. Country Fact Card, Solar Ephemeris, Overhead Passes & Nearby Card */
 .place-country-card,
 .place-ephemeris-card,
+.place-passes-section,
 .place-nearby-section {
   padding: 9px 10px;
   border-radius: var(--radius-sm);
@@ -1031,6 +1032,176 @@
   }
 }
 
+/* 8. Overhead Satellite Passes */
+.place-pass-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.place-pass-filter-btn {
+  font-size: 0.61rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.03);
+  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.place-pass-filter-btn.is-active {
+  color: #e0f2fe;
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.4);
+}
+
+@media (hover: hover) {
+  .place-pass-filter-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+}
+
+.place-pass-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.place-pass-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.place-pass-row.is-overhead {
+  border-color: rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.09);
+}
+
+.place-pass-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.place-pass-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.place-pass-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.place-pass-name {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.place-pass-badge {
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+}
+
+.place-pass-badge.is-visible {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.place-pass-badge.is-daylight {
+  color: #cbd5e1;
+  background: rgba(148, 163, 184, 0.12);
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+.place-pass-badge.is-eclipsed {
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.6);
+  border-color: rgba(148, 163, 184, 0.2);
+}
+
+.place-pass-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 0.65rem;
+  color: var(--text-secondary);
+}
+
+.place-pass-arc {
+  font-size: 0.62rem;
+  color: var(--text-muted);
+}
+
+.place-pass-countdown {
+  color: var(--accent-orbital);
+}
+
+.place-pass-row.is-overhead .place-pass-countdown {
+  color: #6ee7b7;
+  font-weight: 600;
+}
+
+.place-pass-watch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  font-size: 0.65rem;
+  font-weight: 600;
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  flex-shrink: 0;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+@media (hover: hover) {
+  .place-pass-watch-btn:hover {
+    color: #f0f9ff;
+    background: rgba(56, 189, 248, 0.24);
+    border-color: rgba(56, 189, 248, 0.56);
+  }
+}
+
+.place-pass-watch-btn:focus-visible,
+.place-pass-filter-btn:focus-visible {
+  outline: 2px solid var(--accent-orbital);
+  outline-offset: 2px;
+}
+
+.place-pass-empty {
+  margin: 0;
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
 /* Mobile Responsive Polish */
 @media (max-width: 768px) {
   .place-gallery {
@@ -1044,6 +1215,18 @@
   .place-nearby-item {
     min-height: 48px;
     padding: 7px 8px;
+  }
+
+  .place-pass-filter-btn {
+    min-height: 32px;
+    padding: 0 10px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .place-pass-watch-btn {
+    min-height: 34px;
+    padding: 0 11px;
   }
 
   .place-summary-toggle {

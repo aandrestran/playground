@@ -1,6 +1,9 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { getAntipode } from '@/engine/AstronomySystem';
 import type { GeoLocation, NearbyPlace, PlaceDetails, SurfaceInspection } from '@/types/terra';
+import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
 import {
   buildHeroCandidates,
   buildPlacePhotos,
@@ -449,6 +452,33 @@ describe('keyed selection stability & nearby place conversion', () => {
     expect(afterLeadFail.map((v) => ({ index: v.index, thumbUrl: v.photo.thumbUrl }))).toEqual([
       { index: 1, thumbUrl: SAMPLE_THUMB_2 },
     ]);
+  });
+
+  it('renders Overhead Passes section with filter pills and Watch actions on the place card', () => {
+    const html = renderToStaticMarkup(
+      createElement(PlaceDetailsPanel, {
+        inspection: makeInspection(),
+        details: null,
+        detailsLoading: false,
+        weather: null,
+        weatherLoading: false,
+        weatherUnit: 'C',
+        simulationDateMs: Date.parse('2026-12-27T12:00:00Z'),
+        onWatchSatellitePass: () => {},
+        onToggleWeatherUnit: () => {},
+        onZoomCloser: () => {},
+        onStartMeasure: () => {},
+        onClear: () => {},
+        onOpenLightbox: () => {},
+        onSelectNearbyPlace: () => {},
+      }),
+    );
+    expect(html).toContain('data-testid="place-satellite-passes"');
+    expect(html).toContain('Overhead Passes');
+    expect(html).toContain('data-testid="pass-filter-all"');
+    expect(html).toContain('data-testid="pass-filter-visible"');
+    expect(html).toContain('data-testid="place-pass-item"');
+    expect(html).toContain('data-testid="place-pass-watch-btn"');
   });
 });
 

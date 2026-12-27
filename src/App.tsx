@@ -8,6 +8,7 @@ import { formatShareLink, parseShareLink, type ParsedLink } from '@/engine/share
 import type { CameraViewState } from '@/engine/viewState';
 import type { DebugApp } from '@/debug/terraDebug';
 import { fetchSurfaceWeather } from '@/services/weatherService';
+import type { SatellitePassSource } from '@/engine/satellitePasses';
 import type {
   CameraPresetId,
   GeoLocation,
@@ -17,6 +18,7 @@ import type {
   NearbyPlace,
   PlacePhoto,
   PlanetaryEventSelection,
+  SatellitePass,
   SurfaceWeather,
   TelemetrySnapshot,
 } from '@/types/terra';
@@ -552,6 +554,35 @@ export function App() {
     engineRef.current?.selectPlanetaryEvent(selection, true);
   }, [revealSelection]);
 
+  const watchSatellitePassEngine = useCallback(
+    (riseMs: number, lat: number, lon: number, scale = 60) => {
+      setActivePreset(null);
+      setLayers((prev) => (prev.satellites ? prev : { ...prev, satellites: true }));
+      engineRef.current?.watchSatellitePass(riseMs, lat, lon, scale);
+    },
+    [],
+  );
+
+  const handleWatchSatellitePass = useCallback(
+    (pass: SatellitePass) => {
+      const inspection = telemetry.inspection;
+      if (!inspection) return;
+      watchSatellitePassEngine(pass.riseMs, inspection.lat, inspection.lon, 60);
+      showToast(`Watching ${pass.shortName} pass · 60×`);
+    },
+    [showToast, telemetry.inspection, watchSatellitePassEngine],
+  );
+
+  const [satellitePassSources, setSatellitePassSources] = useState<readonly SatellitePassSource[] | undefined>(
+    undefined,
+  );
+  const tleKey = telemetry.satellites.map((s) => `${s.noradId}:${s.tleEpochIso}`).join('|');
+  useEffect(() => {
+    if (!tleKey) return;
+    const sources = engineRef.current?.getSatellitePassSources();
+    if (sources && sources.length > 0) setSatellitePassSources(sources);
+  }, [tleKey]);
+
   // The debug hook runs these actions the way the HUD does, and checks the drawer's layers against the globe's.
   useLayoutEffect(() => {
     debugAppRef.current = {
@@ -564,6 +595,7 @@ export function App() {
         focusLocation: handleSelectLocation,
         restoreViewState: showSavedView,
         openSharedLink,
+        watchSatellitePass: watchSatellitePassEngine,
       },
       layers,
     };
@@ -736,6 +768,8 @@ export function App() {
             placeDetails={placeDetailsState.data}
             placeDetailsLoading={placeDetailsState.loading}
             simulationDateMs={telemetry.simulationDateMs}
+            satellitePassSources={satellitePassSources}
+            onWatchSatellitePass={handleWatchSatellitePass}
             onOpenLightbox={handleOpenLightbox}
             onSelectNearbyPlace={handleSelectNearbyPlace}
           />

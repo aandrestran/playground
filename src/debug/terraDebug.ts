@@ -26,6 +26,7 @@ type NotAction =
   | 'observe'
   | 'getCameraViewState'
   | 'getSharedState'
+  | 'getSatellitePassSources'
   | 'captureCleanSnapshotDataUrl'
   | 'setPlaceCardSize'
   | 'dispose';
@@ -49,6 +50,7 @@ export type AppActions = Pick<
   | 'focusLocation'
   | 'restoreViewState'
   | 'openSharedLink'
+  | 'watchSatellitePass'
 >;
 
 /** What App.tsx gives the hook: the HUD's handlers for those actions, and what its own controls show. */
@@ -216,7 +218,7 @@ function resolveArgs(name: ActionName, args: unknown[], engine: EarthEngine): un
     if (!link) throw new Error(`Not a share link: "${first}". Give the link, or its part from #, with lat and lon.`);
     return [link, ...rest];
   }
-  if (name === 'setSimulationDate') {
+  if (name === 'setSimulationDate' || name === 'watchSatellitePass') {
     const ms = Date.parse(first);
     if (!Number.isFinite(ms)) throw new Error(`Not a time: "${first}"`);
     return [ms, ...rest];

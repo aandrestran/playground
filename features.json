@@ -85,9 +85,10 @@
       "drive": ["--freeze", "2026-03-20T12:00:00Z", "--act", "updateLayers countryBorders=true graticule=true clouds=false", "--shot"]
     },
     "satellites": {
-      "summary": "Satellites: pick one, follow it, and drop it when the layer is hidden.",
+      "summary": "Satellites: pick one, follow it, predict overhead passes over any place, and drop it when the layer is hidden.",
       "files": [
         "src/engine/SatelliteSystem.ts",
+        "src/engine/satellitePasses.ts",
         "src/engine/selection.ts",
         "src/engine/selectionRules.ts",
         "src/data/satellites.ts",
@@ -95,6 +96,7 @@
       ],
       "tests": [
         "src/engine/__tests__/satellites.test.ts",
+        "src/engine/__tests__/satellitePasses.test.ts",
         "src/engine/__tests__/selection.test.ts",
         "src/engine/__tests__/selectionExplorer.ts",
         "tests/e2e/test_tier1_features.py"

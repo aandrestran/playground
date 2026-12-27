@@ -403,6 +403,41 @@ class TestInspector:
         H.click(page, "#inspector-close-btn")
         H.wait_hidden(page, H.INSPECTOR)
 
+    def test_overhead_satellite_passes_and_watch(self, page):
+        # Hide satellites first so Watch pass must turn them back on in both drawer and globe.
+        _open_drawer(page)
+        H.click(page, "#toggle-satellites")
+        expect(page.locator("#toggle-satellites")).to_have_attribute("aria-checked", "false")
+        H.click(page, "#drawer-close-btn")
+        H.wait_hidden(page, H.DRAWER)
+
+        H.open_place(page, "Paris")
+        section = H.need(page, '[data-testid="place-satellite-passes"]', timeout=H.NET_TIMEOUT_MS, visible=True)
+        section.scroll_into_view_if_needed()
+        rows = section.locator('[data-testid="place-pass-item"]')
+        assert 1 <= rows.count() <= 4, f"expected 1..4 overhead pass rows, got {rows.count()}"
+
+        # Toggle Visible filter and back to All cleanly.
+        H.click(page, '[data-testid="pass-filter-visible"]')
+        expect(page.locator('[data-testid="pass-filter-visible"]')).to_have_attribute("aria-pressed", "true")
+        H.click(page, '[data-testid="pass-filter-all"]')
+        expect(page.locator('[data-testid="pass-filter-all"]')).to_have_attribute("aria-pressed", "true")
+
+        # Click Watch on the first pass: simulation jumps, satellites layer turns on, toast announces it.
+        watch_btn = section.locator('[data-testid="place-pass-watch-btn"]').first
+        watch_btn.click()
+        expect(page.locator("#hud-toast")).to_contain_text("Watching", timeout=5000)
+        expect(page.locator("#time-live-btn")).to_have_attribute("aria-pressed", "false")
+        expect(section.locator(".place-pass-row.is-overhead").first).to_be_visible(timeout=5000)
+
+        # Drawer reflects satellites layer turned back on.
+        _open_drawer(page)
+        expect(page.locator("#toggle-satellites")).to_have_attribute("aria-checked", "true")
+        H.click(page, "#drawer-close-btn")
+        H.wait_hidden(page, H.DRAWER)
+        section.scroll_into_view_if_needed()
+        H.shot(page, "t1_inspector_satellite_passes")
+
     @pytest.mark.live
     def test_gallery_thumbs(self, page):
         H.open_place(page, "Tokyo")
