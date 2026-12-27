@@ -5,6 +5,7 @@ import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import { itemsToShow } from '@/engine/eventFeeds';
 import { combinedFeedStatus } from '@/ui/feedStatus';
 import { formatDepthKm } from '@/ui/place/placeFormatters';
+import { useWallClockTick } from '@/ui/useWallClockTick';
 import type {
   EventFeed,
   EventFeedStatus,
@@ -161,8 +162,8 @@ const NATURAL_SHORT_LABEL: Record<NaturalEventCategory, string> = {
   seaLakeIce: 'SEA ICE',
 };
 
-function formatCompactAge(timeMs: number): string {
-  const diffMin = Math.max(0, Math.round((Date.now() - timeMs) / 60000));
+function formatCompactAge(timeMs: number, nowMs = Date.now()): string {
+  const diffMin = Math.max(0, Math.round((nowMs - timeMs) / 60000));
   if (diffMin < 60) return `${diffMin}m ago`;
   const hrs = Math.floor(diffMin / 60);
   if (hrs < 24) return `${hrs}h ago`;
@@ -515,6 +516,8 @@ const EventsTabContent = memo(function EventsTabContent({
     }
   }, [eventFilter, earthquakes, naturalEvents]);
 
+  const nowMs = useWallClockTick(filteredEvents.some((sel) => sel.kind === 'earthquake'));
+
   return (
     <>
       <div className="sat-status-bar">
@@ -586,7 +589,7 @@ const EventsTabContent = memo(function EventsTabContent({
                   </span>
                   <span className="sat-row-metrics mono">
                     <span>Depth {formatDepthKm(eq.depthKm, 0)}</span>
-                    <span>{formatCompactAge(eq.timeMs)}</span>
+                    <span>{formatCompactAge(eq.timeMs, nowMs)}</span>
                     <span>
                       {formatCoordDD(eq.lat, 'N', 'S', 1)}, {formatCoordDD(eq.lon, 'E', 'W', 1)}
                     </span>

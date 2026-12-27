@@ -22,6 +22,7 @@ import { ElevationProfileChart } from '@/ui/ElevationProfileChart';
 import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
 import { formatDepthKm } from '@/ui/place/placeFormatters';
 import { BookmarkIcon } from '@/ui/explore/ExplorePanel';
+import { useWallClockTick } from '@/ui/useWallClockTick';
 
 interface InspectorCardProps {
   bookmark?: { saved: boolean; onToggle: () => void };
@@ -82,8 +83,8 @@ function formatEndpointLabel(ep: MeasurementEndpoint): string {
   return `${formatCoordDD(ep.lat, 'N', 'S', 1)}, ${formatCoordDD(ep.lon, 'E', 'W', 1)}`;
 }
 
-function formatRelativeAge(timeMs: number): string {
-  const diffMin = Math.max(0, Math.round((Date.now() - timeMs) / 60000));
+function formatRelativeAge(timeMs: number, nowMs = Date.now()): string {
+  const diffMin = Math.max(0, Math.round((nowMs - timeMs) / 60000));
   if (diffMin < 60) return `${diffMin}m ago`;
   const hrs = Math.floor(diffMin / 60);
   const mins = diffMin % 60;
@@ -156,6 +157,10 @@ export const InspectorCard = memo(function InspectorCard({
         (nearestDistKm !== undefined && nearestDistKm <= 65 ? nearestLocName : undefined),
     });
   }, [inspLat, inspLon, inspMatchedName, placeTitle, nearestDistKm, nearestLocName, onStartMeasureFrom]);
+
+  const nowMs = useWallClockTick(
+    !measurement && !isMeasuring && selectedEvent?.kind === 'earthquake',
+  );
 
   // 1. 3D Great-Circle Measurement Telemetry Card
   if (measurement || isMeasuring) {
@@ -332,7 +337,7 @@ export const InspectorCard = memo(function InspectorCard({
             </div>
             <div className="metric-cell">
               <span className="metric-label">Occurred</span>
-              <span className="metric-value mono">{formatRelativeAge(eq.timeMs)}</span>
+              <span className="metric-value mono">{formatRelativeAge(eq.timeMs, nowMs)}</span>
               <span className="metric-sub mono">{utcTime}</span>
             </div>
           </div>

@@ -8,6 +8,7 @@
     "src/styles/tokens.css",
     "src/engine/EarthEngine.ts",
     "src/engine/dateTimeFormatCache.ts",
+    "src/ui/useWallClockTick.ts",
     "src/engine/math/",
     "src/services/lruCache.ts",
     "api/_lib/clock.ts",
