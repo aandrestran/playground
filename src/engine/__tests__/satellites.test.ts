@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { degreesLat, degreesLong, eciToGeodetic, gstime, propagate, twoline2satrec } from 'satellite.js';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from '@/engine/math/geo';
-import { isPointInEarthSunlight } from '@/engine/SatelliteSystem';
+import { computeGroundTrackPoints, computeSatelliteFootprint } from '@/engine/satelliteFootprint';
+import { isPointInEarthSunlight, SatelliteSystem } from '@/engine/SatelliteSystem';
 import { parseTleEpochIso, validateAndParseTle, verifyTleChecksum } from '@/services/tleService';
 
 describe('SGP4 satellite propagation and coordinate alignment', () => {
@@ -118,5 +119,68 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
     // A malformed epoch falls back to the provider's own timestamp instead of a wrong year
     const rec = validateAndParseTle(25544, withEpoch('26366.50000000'), iss.fallbackTle.line2, '2026-12-20T00:00:00Z');
     expect(rec?.epochIso).toBe('2026-12-20T00:00:00.000Z');
+  });
+
+  it('computes physically accurate spherical horizon and 10° pass footprints across LEO, SSO, and GEO', () => {
+    const iss = computeSatelliteFootprint(420);
+    expect(iss.horizonRadiusKm).toBeCloseTo(2253, -1);
+    expect(iss.passRadiusKm).toBeCloseTo(1389, -1);
+    expect(iss.passRadiusKm).toBeLessThan(iss.horizonRadiusKm);
+    expect(iss.earthCoveragePct).toBeCloseTo(3.09, 1);
+
+    const noaa = computeSatelliteFootprint(825);
+    expect(noaa.horizonRadiusKm).toBeGreaterThan(3000);
+    expect(noaa.earthCoveragePct).toBeGreaterThan(5.5);
+
+    const goes = computeSatelliteFootprint(35_786);
+    expect(THREE.MathUtils.radToDeg(goes.horizonAngleRad)).toBeCloseTo(81.3, 1);
+    expect(goes.horizonRadiusKm).toBeCloseTo(9041, -1);
+    expect(goes.earthCoveragePct).toBeCloseTo(42.4, 1);
+    expect(goes.earthCoveragePct).toBeLessThan(50);
+
+    // Non-finite / non-positive altitudes fall back safely without NaN
+    const safeNan = computeSatelliteFootprint(Number.NaN);
+    expect(Number.isFinite(safeNan.horizonRadiusKm)).toBe(true);
+    const safeLow = computeSatelliteFootprint(0);
+    expect(safeLow.horizonRadiusKm).toBeGreaterThan(0);
+  });
+
+  it('propagates a rotating Earth-fixed ISS ground track showing ~23° westward nodal shift per orbit', () => {
+    const iss = TRACKED_SATELLITES.find((s) => s.noradId === 25544)!;
+    const satrec = twoline2satrec(iss.fallbackTle.line1, iss.fallbackTle.line2);
+    const periodMin = (2 * Math.PI) / satrec.no;
+    const track = computeGroundTrackPoints(satrec, testDate, 0, periodMin, 90, 1.006);
+
+    expect(track.points).toHaveLength(91);
+    expect(track.samples).toHaveLength(91);
+    for (const p of track.points) {
+      expect(p.length()).toBeCloseTo(1.006, 4);
+    }
+
+    // After 1 orbital period (~93 min), Earth rotates ~23.2° eastward so the ground track shifts ~23° westward
+    const start = track.samples[0];
+    const end = track.samples[90];
+    let deltaLon = end.lon - start.lon;
+    if (deltaLon > 180) deltaLon -= 360;
+    if (deltaLon < -180) deltaLon += 360;
+    expect(deltaLon).toBeLessThan(-20);
+    expect(deltaLon).toBeGreaterThan(-26);
+  });
+
+  it('updates SatelliteSystem footprint and ground track cleanly for LEO and GEO selections', () => {
+    const sys = new SatelliteSystem();
+    const sunDir = new THREE.Vector3(1, 0, 0);
+
+    sys.setSelected(25544); // ISS (LEO)
+    sys.update(testDate, sunDir, 2.5, true, 1.006);
+    expect(sys.getSelected()).toBe(25544);
+
+    sys.setSelected(41866); // GOES-16 (GEO)
+    sys.update(testDate, sunDir, 7.5, true, 1.006);
+    expect(sys.getSelected()).toBe(41866);
+
+    sys.setSelected(null);
+    sys.update(testDate, sunDir, 2.5, true, 1.006);
+    sys.dispose();
   });
 });

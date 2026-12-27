@@ -1523,6 +1523,18 @@ export class EarthEngine {
       // Asking again to follow the satellite being followed restores the standard chase view.
       this.cameraController?.reframeFollow();
     } else if (!follow) {
+      const simDate = new Date(this.simulationDateMs);
+      const astro = computeAstronomyState(simDate);
+      this.applyAstronomyFrame(astro);
+      const effectiveDisp = this.layers.terrainRelief ? this.layers.displacementScale : 0;
+      this.satelliteSystem?.update(
+        simDate,
+        astro.sunDirectionEq,
+        this.camera.position.length(),
+        this.layers.satellites,
+        1.006 + effectiveDisp,
+      );
+      this.eclipticTiltGroup.updateMatrixWorld(true);
       const pos = this.satelliteSystem?.getWorldPosition(noradId, this.tmpSatWorld);
       if (pos) {
         const dir = pos.clone().normalize();

@@ -13,11 +13,86 @@ import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from './math/geo';
 import type { SatelliteDefinition, SatelliteTelemetry } from '@/types/terra';
 import type { TleRecord } from '@/services/tleService';
 import type { SatellitePassSource } from './satellitePasses';
+import { computeGroundTrackPoints, computeSatelliteFootprint } from './satelliteFootprint';
 
 const MIN_ORBIT_VISUAL_RADIUS = 1.066;
 const ORIGIN = new THREE.Vector3(0, 0, 0);
 const UP_Y = new THREE.Vector3(0, 1, 0);
 const LOCAL_Z = new THREE.Vector3(0, 0, 1);
+
+const FOOTPRINT_CAP_VERT = /* glsl */ `
+  uniform float uCapAngleRad;
+  uniform float uRadius;
+  varying float vRingFrac;
+
+  void main() {
+    float theta = position.x * uCapAngleRad;
+    float phi = position.y;
+    float sinT = sin(theta);
+    vec3 localPos = vec3(sinT * cos(phi), sinT * sin(phi), cos(theta)) * uRadius;
+    vRingFrac = position.x;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(localPos, 1.0);
+  }
+`;
+
+const FOOTPRINT_CAP_FRAG = /* glsl */ `
+  precision highp float;
+  uniform vec3 uColor;
+  varying float vRingFrac;
+
+  void main() {
+    float rim = smoothstep(0.52, 1.0, vRingFrac);
+    float alpha = 0.035 + rim * rim * 0.145;
+    gl_FragColor = vec4(uColor, alpha);
+  }
+`;
+
+function buildUnitCircleGeometry(segments = 96): THREE.BufferGeometry {
+  const positions = new Float32Array(segments * 3);
+  for (let i = 0; i < segments; i++) {
+    const phi = (i / segments) * Math.PI * 2;
+    positions[i * 3] = Math.cos(phi);
+    positions[i * 3 + 1] = Math.sin(phi);
+    positions[i * 3 + 2] = 0;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  return geo;
+}
+
+/** Polar grid storing (ringFrac, phi, 0) in position so the vertex shader projects an exact curved spherical cap. */
+function buildSphericalCapParamGeometry(rings = 8, segments = 96): THREE.BufferGeometry {
+  const vertCount = (rings + 1) * (segments + 1);
+  const positions = new Float32Array(vertCount * 3);
+  const indices: number[] = [];
+
+  let ptr = 0;
+  for (let r = 0; r <= rings; r++) {
+    const ringFrac = r / rings;
+    for (let s = 0; s <= segments; s++) {
+      const phi = (s / segments) * Math.PI * 2;
+      positions[ptr++] = ringFrac;
+      positions[ptr++] = phi;
+      positions[ptr++] = 0;
+    }
+  }
+
+  const stride = segments + 1;
+  for (let r = 0; r < rings; r++) {
+    for (let s = 0; s < segments; s++) {
+      const a = r * stride + s;
+      const b = (r + 1) * stride + s;
+      const c = (r + 1) * stride + (s + 1);
+      const d = r * stride + (s + 1);
+      indices.push(a, b, c, a, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setIndex(indices);
+  return geo;
+}
 
 /**
  * Tests whether a spacecraft at physical ECI/EQD position (in Earth radii, unclamped)
@@ -109,7 +184,18 @@ export class SatelliteSystem {
 
   private selectedNoradId: number | null = null;
   private readonly nadirLine: THREE.Line;
-  private readonly footprintRing: THREE.Mesh;
+  private readonly footprintGroup = new THREE.Group();
+  private readonly footprintCapMesh: THREE.Mesh;
+  private readonly footprintCapMat: THREE.ShaderMaterial;
+  private readonly horizonRing: THREE.LineLoop;
+  private readonly passRing: THREE.LineLoop;
+  private readonly nadirDot: THREE.Mesh;
+  private readonly groundTrackGroup = new THREE.Group();
+  private readonly groundTrackFutureLine: THREE.Line;
+  private readonly groundTrackPastLine: THREE.Line;
+  private groundTrackNoradId: number | null = null;
+  private lastGroundTrackBuildMs = -Infinity;
+  private lastGroundTrackRadius = 0;
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpFootPos = new THREE.Vector3();
@@ -180,7 +266,7 @@ export class SatelliteSystem {
       });
     }
 
-    // Nadir drop beam + ground footprint ring for the active selected satellite
+    // Nadir drop beam for the active selected satellite
     const nadirGeo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(),
       new THREE.Vector3(0, 1, 0),
@@ -194,19 +280,95 @@ export class SatelliteSystem {
     this.nadirLine = new THREE.Line(nadirGeo, nadirMat);
     this.nadirLine.visible = false;
     this.nadirLine.frustumCulled = false;
+    this.nadirLine.renderOrder = 9;
     this.group.add(this.nadirLine);
 
-    const fpGeo = new THREE.RingGeometry(0.022, 0.027, 48);
-    const fpMat = new THREE.MeshBasicMaterial({
-      color: '#38bdf8',
-      side: THREE.DoubleSide,
+    // Physically scaled curved horizon visibility footprint (0° radio horizon + 10° clear-sky pass ring + translucent cap)
+    this.footprintGroup.visible = false;
+    this.footprintCapMat = new THREE.ShaderMaterial({
+      vertexShader: FOOTPRINT_CAP_VERT,
+      fragmentShader: FOOTPRINT_CAP_FRAG,
+      uniforms: {
+        uCapAngleRad: { value: 0.35 },
+        uRadius: { value: 1.006 },
+        uColor: { value: new THREE.Color('#38bdf8') },
+      },
       transparent: true,
-      opacity: 0.65,
       depthWrite: false,
+      side: THREE.FrontSide,
     });
-    this.footprintRing = new THREE.Mesh(fpGeo, fpMat);
-    this.footprintRing.visible = false;
-    this.group.add(this.footprintRing);
+    this.footprintCapMesh = new THREE.Mesh(buildSphericalCapParamGeometry(8, 96), this.footprintCapMat);
+    this.footprintCapMesh.frustumCulled = false;
+    this.footprintCapMesh.renderOrder = 6;
+
+    const unitCircleGeo = buildUnitCircleGeometry(96);
+    this.horizonRing = new THREE.LineLoop(
+      unitCircleGeo,
+      new THREE.LineBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      }),
+    );
+    this.horizonRing.frustumCulled = false;
+    this.horizonRing.renderOrder = 8;
+
+    this.passRing = new THREE.LineLoop(
+      unitCircleGeo,
+      new THREE.LineBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+      }),
+    );
+    this.passRing.frustumCulled = false;
+    this.passRing.renderOrder = 7;
+
+    this.nadirDot = new THREE.Mesh(
+      new THREE.RingGeometry(0.0065, 0.011, 24),
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      }),
+    );
+    this.nadirDot.renderOrder = 9;
+
+    this.footprintGroup.add(this.footprintCapMesh, this.passRing, this.horizonRing, this.nadirDot);
+    this.group.add(this.footprintGroup);
+
+    // Rotating Earth-fixed ground track (future +1 orbit ahead & past trailing wake)
+    this.groundTrackGroup.visible = false;
+    this.groundTrackFutureLine = new THREE.Line(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      }),
+    );
+    this.groundTrackFutureLine.frustumCulled = false;
+    this.groundTrackFutureLine.renderOrder = 8;
+
+    this.groundTrackPastLine = new THREE.Line(
+      new THREE.BufferGeometry(),
+      new THREE.LineBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      }),
+    );
+    this.groundTrackPastLine.frustumCulled = false;
+    this.groundTrackPastLine.renderOrder = 7;
+
+    this.groundTrackGroup.add(this.groundTrackPastLine, this.groundTrackFutureLine);
+    this.group.add(this.groundTrackGroup);
   }
 
   public applyLiveTles(records: Map<number, TleRecord>): number {
@@ -249,6 +411,9 @@ export class SatelliteSystem {
         state.telemetry.periodMin = (2 * Math.PI) / satrec.no;
         state.telemetry.inclinationDeg = THREE.MathUtils.radToDeg(satrec.inclo);
         state.lastOrbitBuildMs = -Infinity;
+        if (noradId === this.groundTrackNoradId) {
+          this.groundTrackNoradId = null;
+        }
         applied++;
       } catch {
         // Keep bundled verified fallback TLE
@@ -264,6 +429,7 @@ export class SatelliteSystem {
 
   public setSelected(noradId: number | null): void {
     this.selectedNoradId = noradId;
+    this.groundTrackNoradId = null;
     for (const [id, state] of this.sats.entries()) {
       const isSelected = id === noradId;
       const mat = state.orbitLine.material as THREE.LineBasicMaterial;
@@ -271,7 +437,12 @@ export class SatelliteSystem {
       mat.opacity = isSelected ? 0.85 : state.def.regime === 'GEO' ? 0.0 : 0.065;
       if (isSelected) {
         (this.nadirLine.material as THREE.LineBasicMaterial).color.set(state.def.color);
-        (this.footprintRing.material as THREE.MeshBasicMaterial).color.set(state.def.color);
+        (this.horizonRing.material as THREE.LineBasicMaterial).color.set(state.def.color);
+        (this.passRing.material as THREE.LineBasicMaterial).color.set(state.def.color);
+        (this.nadirDot.material as THREE.MeshBasicMaterial).color.set(state.def.color);
+        this.footprintCapMat.uniforms.uColor.value.set(state.def.color);
+        (this.groundTrackFutureLine.material as THREE.LineBasicMaterial).color.set(state.def.color);
+        (this.groundTrackPastLine.material as THREE.LineBasicMaterial).color.set(state.def.color);
       }
     }
   }
@@ -458,7 +629,7 @@ export class SatelliteSystem {
 
     if (visible && selectedState) {
       this.nadirLine.visible = true;
-      this.footprintRing.visible = true;
+      this.footprintGroup.visible = true;
 
       // Project nadir ground footprint along true geodetic sub-satellite (lat, lon) rotated by GMST
       // rather than geocentric normalize(positionEq) (~20 km mid-latitude accuracy improvement).
@@ -476,15 +647,67 @@ export class SatelliteSystem {
       attr.setXYZ(1, this.tmpFootPos.x, this.tmpFootPos.y, this.tmpFootPos.z);
       attr.needsUpdate = true;
 
-      this.footprintRing.position.copy(this.tmpFootPos);
-      // Pure local-space orientation so ring stays tangent to Earth under the 23.44° axial tilt group
-      this.footprintRing.quaternion.setFromUnitVectors(LOCAL_Z, this.tmpVec);
-      const fpScale = THREE.MathUtils.clamp(selectedState.telemetry.altitudeKm / 420, 0.8, 3.2);
-      this.footprintRing.scale.setScalar(fpScale);
+      // Orient spherical footprint group toward nadir in local EQD space (immune to 23.44° axial tilt)
+      this.footprintGroup.quaternion.setFromUnitVectors(LOCAL_Z, this.tmpVec);
+      const fp = computeSatelliteFootprint(selectedState.telemetry.altitudeKm);
+      const r = footprintClearanceRadius;
+
+      const hCos = Math.cos(fp.horizonAngleRad);
+      const hSin = Math.sin(fp.horizonAngleRad);
+      this.horizonRing.position.set(0, 0, r * hCos);
+      this.horizonRing.scale.set(r * hSin, r * hSin, 1);
+
+      const showPassRing = fp.passAngleRad > 0.01;
+      this.passRing.visible = showPassRing;
+      if (showPassRing) {
+        const pCos = Math.cos(fp.passAngleRad);
+        const pSin = Math.sin(fp.passAngleRad);
+        this.passRing.position.set(0, 0, r * pCos);
+        this.passRing.scale.set(r * pSin, r * pSin, 1);
+      }
+
+      this.nadirDot.position.set(0, 0, r + 0.0005);
+      this.nadirDot.scale.setScalar(THREE.MathUtils.clamp((cameraDistance - 1.0) * 0.45, 0.55, 1.5));
+
+      this.footprintCapMat.uniforms.uCapAngleRad.value = fp.horizonAngleRad;
+      this.footprintCapMat.uniforms.uRadius.value = r;
+
+      // Rotating Earth-fixed ground track for LEO/SSO spacecraft (GEO stays anchored over one longitude)
+      const showGroundTrack = selectedState.def.regime !== 'GEO';
+      this.groundTrackGroup.visible = showGroundTrack;
+      if (showGroundTrack) {
+        this.groundTrackGroup.rotation.y = gmst;
+        const needsRebuild =
+          this.groundTrackNoradId !== selectedState.def.noradId ||
+          Math.abs(nowMs - this.lastGroundTrackBuildMs) > 60_000 ||
+          Math.abs(r - this.lastGroundTrackRadius) > 0.001;
+        if (needsRebuild) {
+          this.rebuildGroundTrack(selectedState, date, r + 0.0006);
+        }
+      }
     } else {
       this.nadirLine.visible = false;
-      this.footprintRing.visible = false;
+      this.footprintGroup.visible = false;
+      this.groundTrackGroup.visible = false;
     }
+  }
+
+  private rebuildGroundTrack(state: TrackedSatState, date: Date, radius: number): void {
+    const periodMin = Math.min(state.telemetry.periodMin, 240);
+    const future = computeGroundTrackPoints(state.satrec, date, 0, periodMin, 120, radius);
+    const past = computeGroundTrackPoints(state.satrec, date, -periodMin * 0.35, 0, 42, radius);
+
+    this.groundTrackFutureLine.geometry.dispose();
+    this.groundTrackFutureLine.geometry = new THREE.BufferGeometry().setFromPoints(future.points);
+    this.groundTrackFutureLine.visible = future.points.length >= 2;
+
+    this.groundTrackPastLine.geometry.dispose();
+    this.groundTrackPastLine.geometry = new THREE.BufferGeometry().setFromPoints(past.points);
+    this.groundTrackPastLine.visible = past.points.length >= 2;
+
+    this.groundTrackNoradId = state.def.noradId;
+    this.lastGroundTrackBuildMs = date.getTime();
+    this.lastGroundTrackRadius = radius - 0.0006;
   }
 
   public dispose(): void {
@@ -506,8 +729,18 @@ export class SatelliteSystem {
     }
     disposedGeos.add(this.nadirLine.geometry);
     disposedMats.add(this.nadirLine.material as THREE.Material);
-    disposedGeos.add(this.footprintRing.geometry);
-    disposedMats.add(this.footprintRing.material as THREE.Material);
+    disposedGeos.add(this.footprintCapMesh.geometry);
+    disposedMats.add(this.footprintCapMat);
+    disposedGeos.add(this.horizonRing.geometry);
+    disposedMats.add(this.horizonRing.material as THREE.Material);
+    disposedGeos.add(this.passRing.geometry);
+    disposedMats.add(this.passRing.material as THREE.Material);
+    disposedGeos.add(this.nadirDot.geometry);
+    disposedMats.add(this.nadirDot.material as THREE.Material);
+    disposedGeos.add(this.groundTrackFutureLine.geometry);
+    disposedMats.add(this.groundTrackFutureLine.material as THREE.Material);
+    disposedGeos.add(this.groundTrackPastLine.geometry);
+    disposedMats.add(this.groundTrackPastLine.material as THREE.Material);
     for (const geo of disposedGeos) geo.dispose();
     for (const mat of disposedMats) mat.dispose();
   }

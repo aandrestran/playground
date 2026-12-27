@@ -88,6 +88,7 @@
       "summary": "Satellites: pick one, follow it, predict overhead passes over any place, and drop it when the layer is hidden.",
       "files": [
         "src/engine/SatelliteSystem.ts",
+        "src/engine/satelliteFootprint.ts",
         "src/engine/satellitePasses.ts",
         "src/engine/selection.ts",
         "src/engine/selectionRules.ts",

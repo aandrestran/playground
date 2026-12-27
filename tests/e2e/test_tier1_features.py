@@ -330,6 +330,38 @@ class TestSatelliteFollow:
         page.wait_for_timeout(300)
         assert not H.is_visible(page, H.INSPECTOR), "showing satellites again must not reselect the ISS"
 
+    def test_footprint_and_ground_track_metrics(self, make_page):
+        page = make_page(1280, 800, path="/?debug")
+        page.wait_for_function("() => window.__terra?.state().ready", timeout=H.APP_READY_TIMEOUT_MS)
+
+        # 1. ISS (LEO ~420 km): ~2,200 km horizon radius and ~3% Earth coverage + curved ground track
+        page.evaluate(
+            """async () => {
+                __terra.freeze('2026-06-21T14:45:00Z');
+                await __terra.act('selectSatellite', 25544, false);
+                await __terra.idle();
+            }"""
+        )
+        H.need(page, H.INSPECTOR, visible=True)
+        expect(page.locator("#satellite-footprint-radius")).to_have_text(re.compile(r"^2,\d{3} km$"))
+        expect(page.locator("#satellite-earth-coverage")).to_have_text(re.compile(r"^3\.\d% of globe$"))
+        assert not H.overlaps(page), f"ISS inspector overlaps: {H.overlaps(page)}"
+        assert not H.out_of_viewport(page), f"ISS inspector clipped: {H.out_of_viewport(page)}"
+        H.shot(page, "t1_sat_iss_footprint")
+
+        # 2. GOES-16 (GEO ~35,786 km): ~9,000 km horizon radius and ~42% full-hemisphere coverage
+        page.evaluate(
+            """async () => {
+                await __terra.act('selectSatellite', 41866, false);
+                await __terra.idle();
+            }"""
+        )
+        expect(page.locator("#satellite-footprint-radius")).to_have_text(re.compile(r"^9,\d{3} km$"))
+        expect(page.locator("#satellite-earth-coverage")).to_have_text(re.compile(r"^42\.\d% of globe$"))
+        assert not H.overlaps(page), f"GOES-16 inspector overlaps: {H.overlaps(page)}"
+        assert not H.out_of_viewport(page), f"GOES-16 inspector clipped: {H.out_of_viewport(page)}"
+        H.shot(page, "t1_sat_goes_footprint")
+
 
 # ----------------------------------------------------------------- time pill
 class TestTimePill:
