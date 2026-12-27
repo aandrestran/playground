@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   countryCodeFromName,
   getCountryByCode,
@@ -23,10 +23,12 @@ import {
 } from '@/engine/satellitePasses';
 import { describeWmoWeatherCode } from '@/services/weatherService';
 import type {
+  CountryProfile,
   NearbyPlace,
   PlaceDetails,
   PlacePhoto,
   SatellitePass,
+  SolarRiseSetInfo,
   SurfaceInspection,
   SurfaceWeather,
 } from '@/types/terra';
@@ -43,6 +45,7 @@ import {
   formatForecastDayLabel,
   formatHeightM,
   formatInstantInZone,
+  formatLocalIsoDate,
   formatLocalIsoTime,
   formatLocalWallClock,
   formatPercent,
@@ -67,6 +70,7 @@ export interface PlaceDetailsPanelProps {
   weatherLoading: boolean;
   weatherUnit: 'C' | 'F';
   simulationDateMs: number;
+  isLiveUtc?: boolean;
   satellitePassSources?: readonly SatellitePassSource[];
   onWatchSatellitePass?: (pass: SatellitePass) => void;
   onToggleWeatherUnit: () => void;
@@ -76,6 +80,9 @@ export interface PlaceDetailsPanelProps {
   onOpenLightbox: (photos: PlacePhoto[], index: number, openerEl: HTMLElement | null) => void;
   onSelectNearbyPlace: (place: NearbyPlace) => void;
 }
+
+const WEATHER_LIVE_DRIFT_MS = 6 * 3_600_000;
+const EMPTY_NEARBY: readonly NearbyPlace[] = [];
 
 function formatCategoryBadge(inspection: SurfaceInspection): string {
   const loc = inspection.matchedLocation;
@@ -88,7 +95,358 @@ function formatCategoryBadge(inspection: SurfaceInspection): string {
   return inspection.isOcean ? 'Open Ocean' : 'Surface';
 }
 
-export function PlaceDetailsPanel({
+interface PlaceCountryCardProps {
+  countryProfile: CountryProfile;
+}
+
+const PlaceCountryCard = memo(function PlaceCountryCard({ countryProfile }: PlaceCountryCardProps) {
+  const [flagFailed, setFlagFailed] = useState(false);
+  const flagSvgUrl = getFlagSvgUrl(countryProfile.code);
+  const flagEmoji = getFlagEmoji(countryProfile.code);
+
+  return (
+    <div data-testid="place-country-card" className="place-country-card">
+      <div className="place-country-head">
+        <div className="place-flag-wrap">
+          {flagSvgUrl && !flagFailed ? (
+            <img
+              src={flagSvgUrl}
+              alt={`${countryProfile.name} flag`}
+              className="place-flag-img"
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
+              onError={() => setFlagFailed(true)}
+            />
+          ) : (
+            <span className="place-flag-emoji" aria-hidden="true">
+              {flagEmoji || countryProfile.code}
+            </span>
+          )}
+        </div>
+        <div className="place-country-titles">
+          <span className="place-country-name">{countryProfile.name}</span>
+          <span className="place-country-region">
+            {countryProfile.subregion && countryProfile.subregion !== countryProfile.region
+              ? `${countryProfile.region} · ${countryProfile.subregion}`
+              : countryProfile.region}
+          </span>
+        </div>
+        <span className="place-country-iso mono">{countryProfile.code}</span>
+      </div>
+
+      <div className="place-country-grid">
+        {countryProfile.capital && (
+          <div className="place-kv">
+            <span className="place-kv-label">Capital</span>
+            <span className="place-kv-value">{countryProfile.capital}</span>
+          </div>
+        )}
+        {countryProfile.population !== undefined && (
+          <div className="place-kv">
+            <span className="place-kv-label">Population</span>
+            <span className="place-kv-value mono">
+              {formatCompactNumber(countryProfile.population)}
+            </span>
+          </div>
+        )}
+        {countryProfile.areaKm2 !== undefined && (
+          <div className="place-kv">
+            <span className="place-kv-label">Area</span>
+            <span className="place-kv-value mono">
+              {formatAreaKm2(countryProfile.areaKm2)}
+            </span>
+          </div>
+        )}
+        {countryProfile.currency && (
+          <div className="place-kv">
+            <span className="place-kv-label">Currency</span>
+            <span className="place-kv-value">{countryProfile.currency}</span>
+          </div>
+        )}
+        {countryProfile.languages && countryProfile.languages.length > 0 && (
+          <div className="place-kv is-wide">
+            <span className="place-kv-label">Languages</span>
+            <span className="place-kv-value">
+              {countryProfile.languages.slice(0, 4).join(', ')}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+interface PlaceSolarEphemerisCardProps {
+  solarEphemeris: SolarRiseSetInfo | null;
+  effectiveTimeZone: string | null;
+  climateBand: string | null;
+  antipode: { lat: number; lon: number } | null;
+}
+
+const PlaceSolarEphemerisCard = memo(function PlaceSolarEphemerisCard({
+  solarEphemeris,
+  effectiveTimeZone,
+  climateBand,
+  antipode,
+}: PlaceSolarEphemerisCardProps) {
+  const sunriseLabel = solarEphemeris
+    ? solarEphemeris.polarState === 'polar-day'
+      ? '24h Sun'
+      : solarEphemeris.polarState === 'polar-night'
+        ? 'No Sunrise'
+        : formatInstantInZone(solarEphemeris.sunriseUtcMs, effectiveTimeZone)
+    : '—';
+
+  const sunsetLabel = solarEphemeris
+    ? solarEphemeris.polarState === 'polar-day'
+      ? 'No Sunset'
+      : solarEphemeris.polarState === 'polar-night'
+        ? '24h Night'
+        : formatInstantInZone(solarEphemeris.sunsetUtcMs, effectiveTimeZone)
+    : '—';
+
+  return (
+    <div data-testid="place-solar-ephemeris" className="place-ephemeris-card">
+      <div className="place-card-head">
+        <span className="place-section-kicker mono">Solar Ephemeris & Geography</span>
+        {climateBand && <span className="place-climate-pill mono">{climateBand}</span>}
+      </div>
+      <div className="place-ephemeris-grid">
+        <div className="place-kv">
+          <span className="place-kv-label">Sunrise</span>
+          <span className="place-kv-value mono">{sunriseLabel}</span>
+        </div>
+        <div className="place-kv">
+          <span className="place-kv-label">Sunset</span>
+          <span className="place-kv-value mono">{sunsetLabel}</span>
+        </div>
+        <div className="place-kv">
+          <span className="place-kv-label">Daylight</span>
+          <span className="place-kv-value mono">
+            {solarEphemeris
+              ? formatDaylightDuration(solarEphemeris.daylightMinutes, solarEphemeris.polarState)
+              : '—'}
+          </span>
+        </div>
+        <div className="place-kv">
+          <span className="place-kv-label">Solar Noon Max</span>
+          <span className="place-kv-value mono">
+            {solarEphemeris
+              ? `${solarEphemeris.solarNoonAltDeg >= 0 ? '+' : ''}${solarEphemeris.solarNoonAltDeg.toFixed(1)}°`
+              : '—'}
+          </span>
+        </div>
+        <div className="place-kv is-wide">
+          <span className="place-kv-label">Antipode</span>
+          <span className="place-kv-value mono">{formatAntipodeCoords(antipode)}</span>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+interface PlaceWeatherSectionProps {
+  weather: SurfaceWeather | null;
+  weatherLoading: boolean;
+  weatherUnit: 'C' | 'F';
+  isTimeMismatched: boolean;
+  onToggleWeatherUnit: () => void;
+}
+
+const PlaceWeatherSection = memo(function PlaceWeatherSection({
+  weather,
+  weatherLoading,
+  weatherUnit,
+  isTimeMismatched,
+  onToggleWeatherUnit,
+}: PlaceWeatherSectionProps) {
+  const displayTemp = weather ? formatTemp(weather.temperatureC, weatherUnit, 1) : null;
+  const displayFeels = weather ? formatTemp(weather.apparentTempC, weatherUnit, 0) : null;
+  const displayWind = weather
+    ? formatWind(weather.windSpeedKmh, weather.windDirectionDeg, weatherUnit)
+    : null;
+  const hasHighLow = weather !== null && weather.dailyHighC !== null && weather.dailyLowC !== null;
+  const weatherSunrise = formatLocalIsoTime(weather?.sunriseLocal);
+  const weatherSunset = formatLocalIsoTime(weather?.sunsetLocal);
+  const showWeatherRiseSet = !isTimeMismatched && Boolean(weatherSunrise && weatherSunset);
+  const dailyForecast = weather?.dailyForecast.slice(0, 3) ?? [];
+
+  return (
+    <div id="weather-strip" className="weather-strip">
+      <div className="weather-head">
+        <span className="metric-label">Live Surface Weather</span>
+        <button
+          id="weather-unit-toggle"
+          type="button"
+          className="unit-toggle mono"
+          onClick={onToggleWeatherUnit}
+          aria-label={`Switch temperature and wind units to ${weatherUnit === 'C' ? 'Fahrenheit and mph' : 'Celsius and km/h'}`}
+          aria-pressed={weatherUnit === 'F'}
+          title="Switch between Celsius/km·h and Fahrenheit/mph"
+        >
+          <span className={weatherUnit === 'C' ? 'is-active' : ''} aria-hidden="true">
+            °C
+          </span>
+          <span aria-hidden="true">|</span>
+          <span className={weatherUnit === 'F' ? 'is-active' : ''} aria-hidden="true">
+            °F
+          </span>
+        </button>
+      </div>
+
+      {weatherLoading && !weather ? (
+        <div className="weather-loading mono">Syncing live weather telemetry…</div>
+      ) : weather ? (
+        <>
+          {isTimeMismatched && (
+            <div data-testid="weather-live-notice" className="weather-live-notice mono">
+              Current real-world conditions
+            </div>
+          )}
+          <div className="weather-primary">
+            <span id="weather-temp" className="weather-temp mono">
+              {displayTemp}
+            </span>
+            <span className="weather-cond">{describeWmoWeatherCode(weather.weatherCode) ?? MISSING_VALUE}</span>
+            <span className="weather-feels mono">Feels {displayFeels}</span>
+          </div>
+          <div className="weather-meta mono">
+            <span>Wind {displayWind}</span>
+            <span>·</span>
+            <span>Clouds {formatPercent(weather.cloudCoverPct)}</span>
+            <span>·</span>
+            <span>{formatPressure(weather.pressureHpa)}</span>
+          </div>
+          {(hasHighLow || showWeatherRiseSet) && (
+            <div className="weather-submeta mono">
+              {hasHighLow && (
+                <span>
+                  H {formatTemp(weather.dailyHighC, weatherUnit, 0)} · L{' '}
+                  {formatTemp(weather.dailyLowC, weatherUnit, 0)}
+                </span>
+              )}
+              {showWeatherRiseSet && (
+                <span>
+                  Rise {weatherSunrise} · Set {weatherSunset}
+                </span>
+              )}
+            </div>
+          )}
+
+          {dailyForecast.length > 0 && (
+            <div data-testid="weather-forecast" className="weather-forecast">
+              {dailyForecast.map((day) => (
+                <div key={day.date} className="weather-forecast-row">
+                  <span className="weather-fc-day mono">
+                    {formatForecastDayLabel(
+                      day.date,
+                      isTimeMismatched ? null : weather.forecastDateLocal,
+                      isTimeMismatched,
+                    )}
+                  </span>
+                  <span className="weather-fc-cond">{describeWmoWeatherCode(day.weatherCode) ?? MISSING_VALUE}</span>
+                  <span className="weather-fc-extra mono">
+                    {day.precipProbMax !== null && day.precipProbMax > 0
+                      ? `${Math.round(day.precipProbMax)}%`
+                      : day.uvIndexMax !== null
+                        ? `UV ${Math.round(day.uvIndexMax)}`
+                        : ''}
+                  </span>
+                  <span className="weather-fc-temps mono">
+                    <span>{formatTemp(day.tempMaxC, weatherUnit, 0)}</span>
+                    <span className="weather-fc-low">
+                      {formatTemp(day.tempMinC, weatherUnit, 0)}
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="weather-loading mono">Live weather temporarily unavailable</div>
+      )}
+    </div>
+  );
+});
+
+interface PlaceNearbySectionProps {
+  nearbyPlaces: readonly NearbyPlace[];
+  onSelectNearbyPlace: (place: NearbyPlace) => void;
+}
+
+const PlaceNearbySection = memo(function PlaceNearbySection({
+  nearbyPlaces,
+  onSelectNearbyPlace,
+}: PlaceNearbySectionProps) {
+  const [failedNearbyKeys, setFailedNearbyKeys] = useState<ReadonlySet<string>>(() => new Set());
+
+  const markNearbyThumbFailed = (key: string) => {
+    setFailedNearbyKeys((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
+
+  return (
+    <div data-testid="place-nearby-list" className="place-nearby-section">
+      <div className="place-card-head">
+        <span className="place-section-kicker mono">Nearby Notable Places</span>
+        <span className="place-nearby-count mono">{nearbyPlaces.length}</span>
+      </div>
+      <div className="place-nearby-items">
+        {nearbyPlaces.map((nearby) => {
+          const key = `${nearby.wikiTitle}-${nearby.lat.toFixed(4)}-${nearby.lon.toFixed(4)}`;
+          const thumb = !failedNearbyKeys.has(key)
+            ? sanitizeImageUrl(nearby.thumbnailUrl)
+            : undefined;
+
+          return (
+            <button
+              key={key}
+              type="button"
+              data-testid="place-nearby-item"
+              className="place-nearby-item"
+              onClick={() => onSelectNearbyPlace(nearby)}
+            >
+              <span className="place-nearby-thumb" aria-hidden="true">
+                {thumb ? (
+                  <img
+                    src={thumb}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
+                    onError={() => markNearbyThumbFailed(key)}
+                  />
+                ) : (
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                    <circle cx="12" cy="10" r="3" />
+                  </svg>
+                )}
+              </span>
+              <span className="place-nearby-text">
+                <span className="place-nearby-title">{nearby.title}</span>
+                {nearby.description && (
+                  <span className="place-nearby-desc">{nearby.description}</span>
+                )}
+              </span>
+              <span className="place-nearby-dist mono">
+                {formatDistanceKm(nearby.distanceKm)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+});
+
+export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
   inspection,
   details,
   detailsLoading,
@@ -96,6 +454,7 @@ export function PlaceDetailsPanel({
   weatherLoading,
   weatherUnit,
   simulationDateMs,
+  isLiveUtc = true,
   satellitePassSources,
   onWatchSatellitePass,
   onToggleWeatherUnit,
@@ -108,8 +467,6 @@ export function PlaceDetailsPanel({
   const [failedHeroUrls, setFailedHeroUrls] = useState<ReadonlySet<string>>(() => new Set());
   const [loadedHeroUrl, setLoadedHeroUrl] = useState<string | null>(null);
   const [failedThumbUrls, setFailedThumbUrls] = useState<ReadonlySet<string>>(() => new Set());
-  const [failedNearbyKeys, setFailedNearbyKeys] = useState<ReadonlySet<string>>(() => new Set());
-  const [flagFailed, setFlagFailed] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [visiblePassesOnly, setVisiblePassesOnly] = useState(false);
 
@@ -162,6 +519,21 @@ export function PlaceDetailsPanel({
     ],
   );
 
+  const simLocalDate = useMemo(
+    () =>
+      formatLocalIsoDate(
+        simulationDateMs,
+        effectiveTimeZone,
+        inspection.lon,
+        weather?.utcOffsetSeconds,
+      ),
+    [simulationDateMs, effectiveTimeZone, inspection.lon, weather?.utcOffsetSeconds],
+  );
+  const isWeatherTimeMismatched = Boolean(
+    (weather?.forecastDateLocal && simLocalDate !== weather.forecastDateLocal) ||
+      (!isLiveUtc && Math.abs(simulationDateMs - Date.now()) > WEATHER_LIVE_DRIFT_MS),
+  );
+
   // Country profile lookup (offline ISO-3166 table)
   const countryCode =
     matchedLocation?.countryCode ??
@@ -169,8 +541,6 @@ export function PlaceDetailsPanel({
     countryCodeFromName(matchedLocation?.country) ??
     null;
   const countryProfile = useMemo(() => getCountryByCode(countryCode), [countryCode]);
-  const flagSvgUrl = countryProfile ? getFlagSvgUrl(countryProfile.code) : null;
-  const flagEmoji = countryProfile ? getFlagEmoji(countryProfile.code) : '';
 
   // Deterministic solar ephemeris (memoized per place + local solar day to avoid 4Hz recompute)
   const solarDayStartMs = getLocalSolarDayStartUtcMs(inspection.lon, new Date(simulationDateMs));
@@ -240,19 +610,11 @@ export function PlaceDetailsPanel({
   if (mergedHeight) extraFacts.push({ label: 'Height', value: mergedHeight });
   if (inceptionYear) extraFacts.push({ label: 'Established', value: inceptionYear });
 
-  // Weather derived formatting
-  const displayTemp = weather ? formatTemp(weather.temperatureC, weatherUnit, 1) : null;
-  const displayFeels = weather ? formatTemp(weather.apparentTempC, weatherUnit, 0) : null;
-  const displayWind = weather
-    ? formatWind(weather.windSpeedKmh, weather.windDirectionDeg, weatherUnit)
-    : null;
-  const hasHighLow = weather !== null && weather.dailyHighC !== null && weather.dailyLowC !== null;
-  const weatherSunrise = formatLocalIsoTime(weather?.sunriseLocal);
-  const weatherSunset = formatLocalIsoTime(weather?.sunsetLocal);
-  const dailyForecast = weather?.dailyForecast.slice(0, 3) ?? [];
-
-  // Nearby places (up to 5)
-  const nearbyPlaces = details?.nearby?.slice(0, 5) ?? [];
+  // Nearby places (up to 5, memoized so PlaceNearbySection stays stable across 10 Hz ticks)
+  const nearbyPlaces = useMemo(
+    () => details?.nearby?.slice(0, 5) ?? EMPTY_NEARBY,
+    [details?.nearby],
+  );
 
   const markHeroFailed = (url: string) => {
     setFailedHeroUrls((prev) => {
@@ -272,33 +634,8 @@ export function PlaceDetailsPanel({
     });
   };
 
-  const markNearbyThumbFailed = (key: string) => {
-    setFailedNearbyKeys((prev) => {
-      if (prev.has(key)) return prev;
-      const next = new Set(prev);
-      next.add(key);
-      return next;
-    });
-  };
-
   const isHeroLoaded = activeHero !== null && loadedHeroUrl === activeHero.url;
   const coordsText = `${formatCoordDD(inspection.lat, 'N', 'S', 2)}, ${formatCoordDD(inspection.lon, 'E', 'W', 2)}`;
-
-  const sunriseLabel = solarEphemeris
-    ? solarEphemeris.polarState === 'polar-day'
-      ? '24h Sun'
-      : solarEphemeris.polarState === 'polar-night'
-        ? 'No Sunrise'
-        : formatInstantInZone(solarEphemeris.sunriseUtcMs, effectiveTimeZone)
-    : '—';
-
-  const sunsetLabel = solarEphemeris
-    ? solarEphemeris.polarState === 'polar-day'
-      ? 'No Sunset'
-      : solarEphemeris.polarState === 'polar-night'
-        ? '24h Night'
-        : formatInstantInZone(solarEphemeris.sunsetUtcMs, effectiveTimeZone)
-    : '—';
 
   return (
     <div className="inspector-place-body">
@@ -564,202 +901,25 @@ export function PlaceDetailsPanel({
 
       {/* 7. Offline Country Fact Card with FlagCDN SVG + Emoji Fallback */}
       {countryProfile && (
-        <div data-testid="place-country-card" className="place-country-card">
-          <div className="place-country-head">
-            <div className="place-flag-wrap">
-              {flagSvgUrl && !flagFailed ? (
-                <img
-                  src={flagSvgUrl}
-                  alt={`${countryProfile.name} flag`}
-                  className="place-flag-img"
-                  referrerPolicy="no-referrer"
-                  loading="lazy"
-                  decoding="async"
-                  onError={() => setFlagFailed(true)}
-                />
-              ) : (
-                <span className="place-flag-emoji" aria-hidden="true">
-                  {flagEmoji || countryProfile.code}
-                </span>
-              )}
-            </div>
-            <div className="place-country-titles">
-              <span className="place-country-name">{countryProfile.name}</span>
-              <span className="place-country-region">
-                {countryProfile.subregion && countryProfile.subregion !== countryProfile.region
-                  ? `${countryProfile.region} · ${countryProfile.subregion}`
-                  : countryProfile.region}
-              </span>
-            </div>
-            <span className="place-country-iso mono">{countryProfile.code}</span>
-          </div>
-
-          <div className="place-country-grid">
-            {countryProfile.capital && (
-              <div className="place-kv">
-                <span className="place-kv-label">Capital</span>
-                <span className="place-kv-value">{countryProfile.capital}</span>
-              </div>
-            )}
-            {countryProfile.population !== undefined && (
-              <div className="place-kv">
-                <span className="place-kv-label">Population</span>
-                <span className="place-kv-value mono">
-                  {formatCompactNumber(countryProfile.population)}
-                </span>
-              </div>
-            )}
-            {countryProfile.areaKm2 !== undefined && (
-              <div className="place-kv">
-                <span className="place-kv-label">Area</span>
-                <span className="place-kv-value mono">
-                  {formatAreaKm2(countryProfile.areaKm2)}
-                </span>
-              </div>
-            )}
-            {countryProfile.currency && (
-              <div className="place-kv">
-                <span className="place-kv-label">Currency</span>
-                <span className="place-kv-value">{countryProfile.currency}</span>
-              </div>
-            )}
-            {countryProfile.languages && countryProfile.languages.length > 0 && (
-              <div className="place-kv is-wide">
-                <span className="place-kv-label">Languages</span>
-                <span className="place-kv-value">
-                  {countryProfile.languages.slice(0, 4).join(', ')}
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
+        <PlaceCountryCard key={countryProfile.code} countryProfile={countryProfile} />
       )}
 
       {/* 8. Deterministic Solar Ephemeris, Climate Band & Antipode */}
-      <div data-testid="place-solar-ephemeris" className="place-ephemeris-card">
-        <div className="place-card-head">
-          <span className="place-section-kicker mono">Solar Ephemeris & Geography</span>
-          {climateBand && <span className="place-climate-pill mono">{climateBand}</span>}
-        </div>
-        <div className="place-ephemeris-grid">
-          <div className="place-kv">
-            <span className="place-kv-label">Sunrise</span>
-            <span className="place-kv-value mono">{sunriseLabel}</span>
-          </div>
-          <div className="place-kv">
-            <span className="place-kv-label">Sunset</span>
-            <span className="place-kv-value mono">{sunsetLabel}</span>
-          </div>
-          <div className="place-kv">
-            <span className="place-kv-label">Daylight</span>
-            <span className="place-kv-value mono">
-              {solarEphemeris
-                ? formatDaylightDuration(solarEphemeris.daylightMinutes, solarEphemeris.polarState)
-                : '—'}
-            </span>
-          </div>
-          <div className="place-kv">
-            <span className="place-kv-label">Solar Noon Max</span>
-            <span className="place-kv-value mono">
-              {solarEphemeris
-                ? `${solarEphemeris.solarNoonAltDeg >= 0 ? '+' : ''}${solarEphemeris.solarNoonAltDeg.toFixed(1)}°`
-                : '—'}
-            </span>
-          </div>
-          <div className="place-kv is-wide">
-            <span className="place-kv-label">Antipode</span>
-            <span className="place-kv-value mono">{formatAntipodeCoords(antipode)}</span>
-          </div>
-        </div>
-      </div>
+      <PlaceSolarEphemerisCard
+        solarEphemeris={solarEphemeris}
+        effectiveTimeZone={effectiveTimeZone}
+        climateBand={climateBand}
+        antipode={antipode}
+      />
 
       {/* 9. Upgraded Live Surface Weather & 3-Day Outlook */}
-      <div id="weather-strip" className="weather-strip">
-        <div className="weather-head">
-          <span className="metric-label">Live Surface Weather</span>
-          <button
-            id="weather-unit-toggle"
-            type="button"
-            className="unit-toggle mono"
-            onClick={onToggleWeatherUnit}
-            aria-label={`Switch temperature and wind units to ${weatherUnit === 'C' ? 'Fahrenheit and mph' : 'Celsius and km/h'}`}
-            aria-pressed={weatherUnit === 'F'}
-            title="Switch between Celsius/km·h and Fahrenheit/mph"
-          >
-            <span className={weatherUnit === 'C' ? 'is-active' : ''} aria-hidden="true">
-              °C
-            </span>
-            <span aria-hidden="true">|</span>
-            <span className={weatherUnit === 'F' ? 'is-active' : ''} aria-hidden="true">
-              °F
-            </span>
-          </button>
-        </div>
-
-        {weatherLoading && !weather ? (
-          <div className="weather-loading mono">Syncing live weather telemetry…</div>
-        ) : weather ? (
-          <>
-            <div className="weather-primary">
-              <span id="weather-temp" className="weather-temp mono">
-                {displayTemp}
-              </span>
-              <span className="weather-cond">{describeWmoWeatherCode(weather.weatherCode) ?? MISSING_VALUE}</span>
-              <span className="weather-feels mono">Feels {displayFeels}</span>
-            </div>
-            <div className="weather-meta mono">
-              <span>Wind {displayWind}</span>
-              <span>·</span>
-              <span>Clouds {formatPercent(weather.cloudCoverPct)}</span>
-              <span>·</span>
-              <span>{formatPressure(weather.pressureHpa)}</span>
-            </div>
-            {(hasHighLow || (weatherSunrise && weatherSunset)) && (
-              <div className="weather-submeta mono">
-                {hasHighLow && (
-                  <span>
-                    H {formatTemp(weather.dailyHighC, weatherUnit, 0)} · L{' '}
-                    {formatTemp(weather.dailyLowC, weatherUnit, 0)}
-                  </span>
-                )}
-                {weatherSunrise && weatherSunset && (
-                  <span>
-                    Rise {weatherSunrise} · Set {weatherSunset}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {dailyForecast.length > 0 && (
-              <div data-testid="weather-forecast" className="weather-forecast">
-                {dailyForecast.map((day) => (
-                  <div key={day.date} className="weather-forecast-row">
-                    <span className="weather-fc-day mono">
-                      {formatForecastDayLabel(day.date, weather.forecastDateLocal)}
-                    </span>
-                    <span className="weather-fc-cond">{describeWmoWeatherCode(day.weatherCode) ?? MISSING_VALUE}</span>
-                    <span className="weather-fc-extra mono">
-                      {day.precipProbMax !== null && day.precipProbMax > 0
-                        ? `${Math.round(day.precipProbMax)}%`
-                        : day.uvIndexMax !== null
-                          ? `UV ${Math.round(day.uvIndexMax)}`
-                          : ''}
-                    </span>
-                    <span className="weather-fc-temps mono">
-                      <span>{formatTemp(day.tempMaxC, weatherUnit, 0)}</span>
-                      <span className="weather-fc-low">
-                        {formatTemp(day.tempMinC, weatherUnit, 0)}
-                      </span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="weather-loading mono">Live weather temporarily unavailable</div>
-        )}
-      </div>
+      <PlaceWeatherSection
+        weather={weather}
+        weatherLoading={weatherLoading}
+        weatherUnit={weatherUnit}
+        isTimeMismatched={isWeatherTimeMismatched}
+        onToggleWeatherUnit={onToggleWeatherUnit}
+      />
 
       {/* 10. Overhead Satellite Passes (SGP4 + twilight visibility) */}
       {allSatellitePasses.length > 0 && (
@@ -874,57 +1034,10 @@ export function PlaceDetailsPanel({
 
       {/* 11. Clickable Nearby Notable Places */}
       {nearbyPlaces.length > 0 && (
-        <div data-testid="place-nearby-list" className="place-nearby-section">
-          <div className="place-card-head">
-            <span className="place-section-kicker mono">Nearby Notable Places</span>
-            <span className="place-nearby-count mono">{nearbyPlaces.length}</span>
-          </div>
-          <div className="place-nearby-items">
-            {nearbyPlaces.map((nearby) => {
-              const key = `${nearby.wikiTitle}-${nearby.lat.toFixed(4)}-${nearby.lon.toFixed(4)}`;
-              const thumb = !failedNearbyKeys.has(key)
-                ? sanitizeImageUrl(nearby.thumbnailUrl)
-                : undefined;
-
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  data-testid="place-nearby-item"
-                  className="place-nearby-item"
-                  onClick={() => onSelectNearbyPlace(nearby)}
-                >
-                  <span className="place-nearby-thumb" aria-hidden="true">
-                    {thumb ? (
-                      <img
-                        src={thumb}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        decoding="async"
-                        onError={() => markNearbyThumbFailed(key)}
-                      />
-                    ) : (
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                        <circle cx="12" cy="10" r="3" />
-                      </svg>
-                    )}
-                  </span>
-                  <span className="place-nearby-text">
-                    <span className="place-nearby-title">{nearby.title}</span>
-                    {nearby.description && (
-                      <span className="place-nearby-desc">{nearby.description}</span>
-                    )}
-                  </span>
-                  <span className="place-nearby-dist mono">
-                    {formatDistanceKm(nearby.distanceKm)}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <PlaceNearbySection
+          nearbyPlaces={nearbyPlaces}
+          onSelectNearbyPlace={onSelectNearbyPlace}
+        />
       )}
 
       {/* Nearest curated landmark readout for raw globe clicks */}
@@ -937,4 +1050,4 @@ export function PlaceDetailsPanel({
       )}
     </div>
   );
-}
+});

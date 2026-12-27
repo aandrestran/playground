@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import '@/styles/search.css';
 import type { CameraPresetId, GeoLocation } from '@/types/terra';
 import type { ActiveHudOverlay } from '@/ui/hudState';
@@ -141,7 +141,7 @@ function useIsCompactViewport(): boolean {
   return compact;
 }
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
   activePreset,
   overlay,
   hasMeasurement,
@@ -537,4 +537,4 @@ export function TopBar({
       </div>
     </header>
   );
-}
+});

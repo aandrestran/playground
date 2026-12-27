@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatCoordDD } from '@/engine/math/geo';
 import { ExplorePanel, type ExplorePanelProps } from './explore/ExplorePanel';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
@@ -9,6 +9,8 @@ import type {
   EventFeed,
   EventFeedStatus,
   LayerSettings,
+  LiveEarthquake,
+  LiveFeedStatus,
   LiveNaturalEvent,
   NaturalEventCategory,
   PlanetaryEventSelection,
@@ -75,10 +77,16 @@ function feedTally<T>(feed: EventFeed<T>, keep: (item: T) => boolean = () => tru
   return feedText(feed, { syncing: '…', unavailable: '—', loaded: (items) => String(items.filter(keep).length) });
 }
 
-function emptyEventsMessage(filter: EventFilter, telemetry: TelemetrySnapshot): string {
+function emptyEventsMessage(
+  filter: EventFilter,
+  feedsByKey: {
+    earthquakes: EventFeed<LiveEarthquake>;
+    naturalEvents: EventFeed<LiveNaturalEvent>;
+  },
+): string {
   const feeds = FILTER_FEEDS[filter];
-  if (feeds.some((key) => telemetry[key].status === 'syncing')) return 'Syncing live planetary hazards…';
-  const down = feeds.filter((key) => telemetry[key].status === 'unavailable').map((key) => FEED_NAMES[key]);
+  if (feeds.some((key) => feedsByKey[key].status === 'syncing')) return 'Syncing live planetary hazards…';
+  const down = feeds.filter((key) => feedsByKey[key].status === 'unavailable').map((key) => FEED_NAMES[key]);
   if (down.length > 1) return 'The USGS and NASA EONET feeds are unavailable right now.';
   if (down.length === 1) return `The ${down[0]} feed is unavailable right now.`;
   return 'No active events in this filter.';
@@ -161,66 +169,305 @@ function formatCompactAge(timeMs: number): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
-export function ControlDrawer({
+interface LayersTabContentProps {
+  layers: LayerSettings;
+  cloudSyncStatus: LiveFeedStatus;
+  cloudSourceLabel: string;
+  auroraSyncStatus: LiveFeedStatus;
+  kpIndex: number | null;
+  geomagneticScale: string;
+  auroraMaxProb: number | null;
+  earthquakes: EventFeed<LiveEarthquake>;
+  naturalEvents: EventFeed<LiveNaturalEvent>;
+  advancedOpen: boolean;
+  onToggleAdvanced: () => void;
+  onUpdateLayers: (patch: Partial<LayerSettings>) => void;
+}
+
+const LayersTabContent = memo(function LayersTabContent({
   layers,
-  explore,
-  telemetry,
+  cloudSyncStatus,
+  cloudSourceLabel,
+  auroraSyncStatus,
+  kpIndex,
+  geomagneticScale,
+  auroraMaxProb,
+  earthquakes,
+  naturalEvents,
+  advancedOpen,
+  onToggleAdvanced,
   onUpdateLayers,
-  onSelectSatellite,
-  onSelectEvent,
-  onClose,
-}: ControlDrawerProps) {
-  const [tab, setTab] = useState<DrawerTab>('layers');
-  const [eventFilter, setEventFilter] = useState<EventFilter>('all');
-  const [infoOpen, setInfoOpen] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const tabRefs = useRef<Partial<Record<DrawerTab, HTMLButtonElement | null>>>({});
-
-  // Move focus into the drawer when it opens so keyboard users land on the tablist.
-  useEffect(() => {
-    tabRefs.current.layers?.focus({ preventScroll: true });
-  }, []);
-
+}: LayersTabContentProps) {
   const toggle = (key: keyof LayerSettings) => {
     onUpdateLayers({ [key]: !layers[key] } as Partial<LayerSettings>);
   };
 
   const cloudBadge = !layers.liveClouds
     ? { text: 'NASA', isLive: false }
-    : telemetry.cloudSyncStatus === 'live'
+    : cloudSyncStatus === 'live'
       ? { text: 'LIVE', isLive: true }
-      : telemetry.cloudSyncStatus === 'syncing'
+      : cloudSyncStatus === 'syncing'
         ? { text: 'SYNCING', isLive: false }
         : { text: 'FALLBACK', isLive: false };
 
   const auroraBadge = !layers.liveAurora
     ? { text: 'PROCEDURAL', isLive: false }
-    : telemetry.auroraSyncStatus === 'live'
+    : auroraSyncStatus === 'live'
       ? { text: 'LIVE', isLive: true }
-      : telemetry.auroraSyncStatus === 'syncing'
+      : auroraSyncStatus === 'syncing'
         ? { text: 'SYNCING', isLive: false }
         : { text: 'FALLBACK', isLive: false };
 
-  const quakesBadge = FEED_BADGES[telemetry.earthquakes.status];
-  // The Events tab lists both feeds, so its header is live while either one is.
-  const eventsBadge = FEED_BADGES[combinedFeedStatus([telemetry.earthquakes.status, telemetry.naturalEvents.status])];
+  const quakesBadge = FEED_BADGES[earthquakes.status];
 
   const liveAuroraSub =
-    layers.liveAurora && telemetry.auroraSyncStatus === 'live'
-      ? `Kp ${telemetry.kpIndex !== null ? telemetry.kpIndex.toFixed(2) : '—'} · ${telemetry.geomagneticScale} · Peak ${telemetry.auroraMaxProb ?? 0}%`
+    layers.liveAurora && auroraSyncStatus === 'live'
+      ? `Kp ${kpIndex !== null ? kpIndex.toFixed(2) : '—'} · ${geomagneticScale} · Peak ${auroraMaxProb ?? 0}%`
       : 'NOAA SWPC 5-min oval & Planetary Kp index';
 
   const liveCloudSub =
-    layers.liveClouds && telemetry.cloudSyncStatus === 'live'
-      ? `${telemetry.cloudSourceLabel} · real-time weather`
+    layers.liveClouds && cloudSyncStatus === 'live'
+      ? `${cloudSourceLabel} · real-time weather`
       : 'EUMETSAT every 3h · NASA mosaic offline';
 
+  const elevationFactorLabel = `${(layers.displacementScale / 0.018).toFixed(1)}×`;
+
+  return (
+    <>
+      <span className="section-label">Earth</span>
+      <SwitchRow
+        id="toggle-clouds"
+        label="Clouds"
+        hint={layers.liveClouds && cloudSyncStatus === 'live' ? 'Live EUMETSAT weather satellite imagery' : 'Animated NASA cloud mosaic'}
+        checked={layers.clouds}
+        onToggle={() => toggle('clouds')}
+        badge={layers.clouds ? cloudBadge : undefined}
+      />
+      <SwitchRow
+        id="toggle-city-lights"
+        label="City lights"
+        hint="HDR night-side urban illumination (Black Marble)"
+        checked={layers.cityLights}
+        onToggle={() => toggle('cityLights')}
+      />
+      <SwitchRow
+        id="toggle-auroras"
+        label="Auroras"
+        hint="Volumetric night-side auroral curtains"
+        checked={layers.auroras}
+        onToggle={() => toggle('auroras')}
+        badge={layers.auroras ? auroraBadge : undefined}
+      />
+      <SwitchRow
+        id="toggle-terrain"
+        label="3D terrain"
+        hint="GEBCO vertex displacement & mountain normals"
+        checked={layers.terrainRelief}
+        onToggle={() => toggle('terrainRelief')}
+      />
+
+      <SwitchRow
+        id="toggle-country-borders"
+        label="Country borders"
+        hint="Approximate land borders from Natural Earth"
+        checked={layers.countryBorders}
+        onToggle={() => toggle('countryBorders')}
+      />
+      <SwitchRow
+        id="toggle-graticule"
+        label="Latitude & longitude"
+        hint="15° grid with a brighter equator and prime meridian"
+        checked={layers.graticule}
+        onToggle={() => toggle('graticule')}
+      />
+      <span className="section-label">Live events</span>
+      <SwitchRow
+        id="toggle-earthquakes"
+        label="Earthquakes"
+        sublabel={feedText(earthquakes, {
+          syncing: 'Syncing USGS feed…',
+          unavailable: 'Feed unavailable',
+          loaded: (quakes, cached) => `${quakes.length} ${cached ? 'cached' : 'live'} · USGS M2.5+ 24h`,
+        })}
+        checked={layers.earthquakes}
+        onToggle={() => toggle('earthquakes')}
+        badge={quakesBadge}
+      />
+      <SwitchRow
+        id="toggle-natural-events"
+        label="Storms, volcanoes & ice"
+        sublabel={feedText(naturalEvents, {
+          syncing: 'Syncing NASA EONET feed…',
+          unavailable: 'Feed unavailable',
+          loaded: (events, cached) =>
+            `${events.filter(isNotWildfire).length} ${cached ? 'cached' : 'active'} · NASA EONET`,
+        })}
+        checked={layers.naturalEvents}
+        onToggle={() => toggle('naturalEvents')}
+      />
+
+      <span className="section-label">Space</span>
+      <SwitchRow
+        id="toggle-satellites"
+        label="Satellites"
+        hint="Live SGP4 trajectories (ISS, Hubble, NOAA…)"
+        checked={layers.satellites}
+        onToggle={() => toggle('satellites')}
+      />
+      <SwitchRow
+        id="toggle-landmarks"
+        label="Landmarks"
+        hint="Cities, natural wonders & spaceports"
+        checked={layers.landmarks}
+        onToggle={() => toggle('landmarks')}
+      />
+      <SwitchRow
+        id="toggle-moon"
+        label="Moon"
+        hint="Real-time phase & NASA LRO crater relief"
+        checked={layers.moon}
+        onToggle={() => toggle('moon')}
+      />
+
+      <button
+        id="layers-advanced-toggle"
+        type="button"
+        className={`accordion-toggle${advancedOpen ? ' is-open' : ''}`}
+        aria-expanded={advancedOpen}
+        aria-controls={advancedOpen ? 'layers-advanced-panel' : undefined}
+        onClick={onToggleAdvanced}
+      >
+        <span>Advanced &amp; Simulation</span>
+        <span className="accordion-meta">
+          <span className="accordion-count mono">8</span>
+          <svg className="accordion-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </span>
+      </button>
+
+      {advancedOpen && (
+        <div id="layers-advanced-panel" className="advanced-panel" role="region" aria-label="Advanced and simulation settings">
+          <span className="section-label">Atmosphere &amp; clouds</span>
+          <SwitchRow
+            id="toggle-atmosphere"
+            label="Rayleigh / Mie atmosphere"
+            sublabel="Horizon glow & terminator scattering"
+            checked={layers.atmosphere}
+            onToggle={() => toggle('atmosphere')}
+          />
+          <SwitchRow
+            id="toggle-live-clouds"
+            label="Live satellite clouds"
+            sublabel={layers.clouds ? liveCloudSub : 'Applies when Clouds is on'}
+            checked={layers.liveClouds}
+            onToggle={() => toggle('liveClouds')}
+            nested
+            inactive={!layers.clouds}
+            badge={cloudBadge}
+          />
+          <SwitchRow
+            id="toggle-cloud-shadows"
+            label="Cloud shadows"
+            sublabel={layers.clouds ? 'Solar shadow raycast onto the surface' : 'Applies when Clouds is on'}
+            checked={layers.cloudShadows}
+            onToggle={() => toggle('cloudShadows')}
+            nested
+            inactive={!layers.clouds}
+          />
+
+          <span className="section-label">Auroras &amp; terrain</span>
+          <SwitchRow
+            id="toggle-live-aurora"
+            label="Live NOAA OVATION"
+            sublabel={layers.auroras ? liveAuroraSub : 'Applies when Auroras is on'}
+            checked={layers.liveAurora}
+            onToggle={() => toggle('liveAurora')}
+            nested
+            inactive={!layers.auroras}
+            badge={auroraBadge}
+          />
+          <label className={`slider-group is-nested${layers.terrainRelief ? '' : ' is-inactive'}`}>
+            <span className="slider-meta">
+              <span>Elevation exaggeration</span>
+              <span className="mono">{elevationFactorLabel}</span>
+            </span>
+            <input
+              id="slider-displacement"
+              type="range"
+              className="terra-range"
+              min={0.004}
+              max={0.048}
+              step={0.002}
+              value={layers.displacementScale}
+              aria-valuetext={`${elevationFactorLabel} vertical exaggeration`}
+              onChange={(e) => onUpdateLayers({ displacementScale: Number(e.target.value) })}
+            />
+          </label>
+
+          <span className="section-label">Events</span>
+          <SwitchRow
+            id="toggle-wildfires"
+            label="Active wildfires"
+            sublabel={feedText(naturalEvents, {
+              syncing: 'Syncing NASA EONET feed…',
+              unavailable: 'Feed unavailable',
+              loaded: (events, cached) =>
+                `${events.filter(isWildfire).length} ${cached ? 'cached' : 'open'} EONET hotspots (opt-in)`,
+            })}
+            checked={layers.wildfires}
+            onToggle={() => toggle('wildfires')}
+          />
+
+          <span className="section-label">Moon &amp; orbit</span>
+          <SwitchRow
+            id="toggle-true-moon"
+            label="True Moon distance (60.3 R⊕)"
+            sublabel={layers.moon ? 'Physical scale vs orbital showcase' : 'Applies when Moon is on'}
+            checked={layers.trueMoonScale}
+            onToggle={() => toggle('trueMoonScale')}
+            nested
+            inactive={!layers.moon}
+          />
+          <SwitchRow
+            id="toggle-ecliptic-tilt"
+            label="23.44° axial obliquity"
+            sublabel="Tilt Earth’s axis relative to the ecliptic"
+            checked={layers.eclipticTilt}
+            onToggle={() => toggle('eclipticTilt')}
+          />
+        </div>
+      )}
+    </>
+  );
+});
+
+interface EventsTabContentProps {
+  earthquakes: EventFeed<LiveEarthquake>;
+  naturalEvents: EventFeed<LiveNaturalEvent>;
+  selectedEvent: PlanetaryEventSelection | null;
+  eventFilter: EventFilter;
+  onSetEventFilter: (filter: EventFilter) => void;
+  onSelectEvent: (selection: PlanetaryEventSelection) => void;
+}
+
+const EventsTabContent = memo(function EventsTabContent({
+  earthquakes,
+  naturalEvents,
+  selectedEvent,
+  eventFilter,
+  onSetEventFilter,
+  onSelectEvent,
+}: EventsTabContentProps) {
+  // The Events tab lists both feeds, so its header is live while either one is.
+  const eventsBadge = FEED_BADGES[combinedFeedStatus([earthquakes.status, naturalEvents.status])];
+
   const filteredEvents = useMemo<PlanetaryEventSelection[]>(() => {
-    const natural = itemsToShow(telemetry.naturalEvents);
+    const natural = itemsToShow(naturalEvents);
     const stormAndIceEvents = natural.filter(isStormOrIce);
     const volcanoEvents = natural.filter(isVolcano);
     const wildfireEvents = natural.filter(isWildfire);
-    const quakes: PlanetaryEventSelection[] = itemsToShow(telemetry.earthquakes).map((event) => ({
+    const quakes: PlanetaryEventSelection[] = itemsToShow(earthquakes).map((event) => ({
       kind: 'earthquake',
       event,
     }));
@@ -266,7 +513,146 @@ export function ControlDrawer({
         return interleaved;
       }
     }
-  }, [eventFilter, telemetry.earthquakes, telemetry.naturalEvents]);
+  }, [eventFilter, earthquakes, naturalEvents]);
+
+  return (
+    <>
+      <div className="sat-status-bar">
+        <span>USGS Seismic + NASA EONET</span>
+        <span
+          id="events-status-badge"
+          className={`status-badge mono${eventsBadge.isLive ? ' is-live' : ''}`}
+        >
+          {eventsBadge.text}
+        </span>
+      </div>
+
+      <div className="event-filter-bar" role="group" aria-label="Filter planetary events">
+        {(
+          [
+            { id: 'all', label: 'All' },
+            { id: 'quakes', label: `Quakes (${feedTally(earthquakes)})` },
+            { id: 'storms', label: `Storms & Ice (${feedTally(naturalEvents, isStormOrIce)})` },
+            { id: 'volcanoes', label: `Volcanoes (${feedTally(naturalEvents, isVolcano)})` },
+            { id: 'wildfires', label: `Fires (${feedTally(naturalEvents, isWildfire)})` },
+          ] as { id: EventFilter; label: string }[]
+        ).map((f) => (
+          <button
+            key={f.id}
+            id={`event-filter-${f.id}`}
+            type="button"
+            aria-pressed={eventFilter === f.id}
+            className={`event-filter-btn mono${eventFilter === f.id ? ' is-active' : ''}`}
+            onClick={() => onSetEventFilter(f.id)}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      {filteredEvents.length === 0 ? (
+        <div className="credits-block mono">
+          {emptyEventsMessage(eventFilter, { earthquakes, naturalEvents })}
+        </div>
+      ) : (
+        <div className="sat-list">
+          {filteredEvents.map((sel, idx) => {
+            const isSelected =
+              selectedEvent?.kind === sel.kind &&
+              selectedEvent?.event.id === sel.event.id;
+
+            if (sel.kind === 'earthquake') {
+              const eq = sel.event;
+              const tier = classifyMagnitudeTier(eq.mag);
+              const dotColor =
+                tier === 'strong' ? '#ef4444' : tier === 'moderate' ? '#f97316' : '#f59e0b';
+              return (
+                <button
+                  key={`eq-${eq.id}`}
+                  id={idx === 0 ? 'first-event-item' : undefined}
+                  type="button"
+                  aria-current={isSelected ? 'true' : undefined}
+                  className={`sat-row${isSelected ? ' is-selected' : ''}`}
+                  onClick={() => onSelectEvent(sel)}
+                >
+                  <span className="sat-row-head">
+                    <span className="sat-name-wrap">
+                      <span className="sat-dot" style={{ background: dotColor }} />
+                      <span className="event-title-ellipsis">{eq.place}</span>
+                    </span>
+                    <span className={`event-mag-pill mono is-quake-${tier}`}>
+                      M{eq.mag.toFixed(1)}
+                    </span>
+                  </span>
+                  <span className="sat-row-metrics mono">
+                    <span>Depth {formatDepthKm(eq.depthKm, 0)}</span>
+                    <span>{formatCompactAge(eq.timeMs)}</span>
+                    <span>
+                      {formatCoordDD(eq.lat, 'N', 'S', 1)}, {formatCoordDD(eq.lon, 'E', 'W', 1)}
+                    </span>
+                  </span>
+                </button>
+              );
+            }
+
+            const ev = sel.event;
+            return (
+              <button
+                key={`ev-${ev.id}`}
+                id={idx === 0 ? 'first-event-item' : undefined}
+                type="button"
+                aria-current={isSelected ? 'true' : undefined}
+                className={`sat-row${isSelected ? ' is-selected' : ''}`}
+                onClick={() => onSelectEvent(sel)}
+              >
+                <span className="sat-row-head">
+                  <span className="sat-name-wrap">
+                    <span
+                      className="sat-dot"
+                      style={{ background: NATURAL_DOT_COLORS[ev.category] }}
+                    />
+                    <span className="event-title-ellipsis">{ev.title}</span>
+                  </span>
+                  <span className="sat-regime mono">{NATURAL_SHORT_LABEL[ev.category]}</span>
+                </span>
+                <span className="sat-row-metrics mono">
+                  <span>{ev.dateIso ? ev.dateIso.slice(0, 10) : 'Active'}</span>
+                  <span>
+                    {formatCoordDD(ev.lat, 'N', 'S', 1)}, {formatCoordDD(ev.lon, 'E', 'W', 1)}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+});
+
+export function ControlDrawer({
+  layers,
+  explore,
+  telemetry,
+  onUpdateLayers,
+  onSelectSatellite,
+  onSelectEvent,
+  onClose,
+}: ControlDrawerProps) {
+  const [tab, setTab] = useState<DrawerTab>('layers');
+  const [eventFilter, setEventFilter] = useState<EventFilter>('all');
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const tabRefs = useRef<Partial<Record<DrawerTab, HTMLButtonElement | null>>>({});
+
+  // Move focus into the drawer when it opens so keyboard users land on the tablist.
+  useEffect(() => {
+    tabRefs.current.layers?.focus({ preventScroll: true });
+  }, []);
+
+  const handleToggleAdvanced = useCallback(() => {
+    setAdvancedOpen((o) => !o);
+  }, []);
 
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
     let nextIdx: number | null = null;
@@ -283,8 +669,6 @@ export function ControlDrawer({
       tabRefs.current[nextTab]?.focus();
     }
   };
-
-  const elevationFactorLabel = `${(layers.displacementScale / 0.018).toFixed(1)}×`;
 
   return (
     <aside
@@ -360,326 +744,33 @@ export function ControlDrawer({
         aria-labelledby={`tab-${tab}`}
       >
         {tab === 'layers' && (
-          <>
-            <span className="section-label">Earth</span>
-            <SwitchRow
-              id="toggle-clouds"
-              label="Clouds"
-              hint={layers.liveClouds && telemetry.cloudSyncStatus === 'live' ? 'Live EUMETSAT weather satellite imagery' : 'Animated NASA cloud mosaic'}
-              checked={layers.clouds}
-              onToggle={() => toggle('clouds')}
-              badge={layers.clouds ? cloudBadge : undefined}
-            />
-            <SwitchRow
-              id="toggle-city-lights"
-              label="City lights"
-              hint="HDR night-side urban illumination (Black Marble)"
-              checked={layers.cityLights}
-              onToggle={() => toggle('cityLights')}
-            />
-            <SwitchRow
-              id="toggle-auroras"
-              label="Auroras"
-              hint="Volumetric night-side auroral curtains"
-              checked={layers.auroras}
-              onToggle={() => toggle('auroras')}
-              badge={layers.auroras ? auroraBadge : undefined}
-            />
-            <SwitchRow
-              id="toggle-terrain"
-              label="3D terrain"
-              hint="GEBCO vertex displacement & mountain normals"
-              checked={layers.terrainRelief}
-              onToggle={() => toggle('terrainRelief')}
-            />
-
-            <SwitchRow
-              id="toggle-country-borders"
-              label="Country borders"
-              hint="Approximate land borders from Natural Earth"
-              checked={layers.countryBorders}
-              onToggle={() => toggle('countryBorders')}
-            />
-            <SwitchRow
-              id="toggle-graticule"
-              label="Latitude & longitude"
-              hint="15° grid with a brighter equator and prime meridian"
-              checked={layers.graticule}
-              onToggle={() => toggle('graticule')}
-            />
-            <span className="section-label">Live events</span>
-            <SwitchRow
-              id="toggle-earthquakes"
-              label="Earthquakes"
-              sublabel={feedText(telemetry.earthquakes, {
-                syncing: 'Syncing USGS feed…',
-                unavailable: 'Feed unavailable',
-                loaded: (quakes, cached) => `${quakes.length} ${cached ? 'cached' : 'live'} · USGS M2.5+ 24h`,
-              })}
-              checked={layers.earthquakes}
-              onToggle={() => toggle('earthquakes')}
-              badge={quakesBadge}
-            />
-            <SwitchRow
-              id="toggle-natural-events"
-              label="Storms, volcanoes & ice"
-              sublabel={feedText(telemetry.naturalEvents, {
-                syncing: 'Syncing NASA EONET feed…',
-                unavailable: 'Feed unavailable',
-                loaded: (events, cached) =>
-                  `${events.filter(isNotWildfire).length} ${cached ? 'cached' : 'active'} · NASA EONET`,
-              })}
-              checked={layers.naturalEvents}
-              onToggle={() => toggle('naturalEvents')}
-            />
-
-            <span className="section-label">Space</span>
-            <SwitchRow
-              id="toggle-satellites"
-              label="Satellites"
-              hint="Live SGP4 trajectories (ISS, Hubble, NOAA…)"
-              checked={layers.satellites}
-              onToggle={() => toggle('satellites')}
-            />
-            <SwitchRow
-              id="toggle-landmarks"
-              label="Landmarks"
-              hint="Cities, natural wonders & spaceports"
-              checked={layers.landmarks}
-              onToggle={() => toggle('landmarks')}
-            />
-            <SwitchRow
-              id="toggle-moon"
-              label="Moon"
-              hint="Real-time phase & NASA LRO crater relief"
-              checked={layers.moon}
-              onToggle={() => toggle('moon')}
-            />
-
-            <button
-              id="layers-advanced-toggle"
-              type="button"
-              className={`accordion-toggle${advancedOpen ? ' is-open' : ''}`}
-              aria-expanded={advancedOpen}
-              aria-controls={advancedOpen ? 'layers-advanced-panel' : undefined}
-              onClick={() => setAdvancedOpen((o) => !o)}
-            >
-              <span>Advanced &amp; Simulation</span>
-              <span className="accordion-meta">
-                <span className="accordion-count mono">8</span>
-                <svg className="accordion-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </span>
-            </button>
-
-            {advancedOpen && (
-              <div id="layers-advanced-panel" className="advanced-panel" role="region" aria-label="Advanced and simulation settings">
-                <span className="section-label">Atmosphere &amp; clouds</span>
-                <SwitchRow
-                  id="toggle-atmosphere"
-                  label="Rayleigh / Mie atmosphere"
-                  sublabel="Horizon glow & terminator scattering"
-                  checked={layers.atmosphere}
-                  onToggle={() => toggle('atmosphere')}
-                />
-                <SwitchRow
-                  id="toggle-live-clouds"
-                  label="Live satellite clouds"
-                  sublabel={layers.clouds ? liveCloudSub : 'Applies when Clouds is on'}
-                  checked={layers.liveClouds}
-                  onToggle={() => toggle('liveClouds')}
-                  nested
-                  inactive={!layers.clouds}
-                  badge={cloudBadge}
-                />
-                <SwitchRow
-                  id="toggle-cloud-shadows"
-                  label="Cloud shadows"
-                  sublabel={layers.clouds ? 'Solar shadow raycast onto the surface' : 'Applies when Clouds is on'}
-                  checked={layers.cloudShadows}
-                  onToggle={() => toggle('cloudShadows')}
-                  nested
-                  inactive={!layers.clouds}
-                />
-
-                <span className="section-label">Auroras &amp; terrain</span>
-                <SwitchRow
-                  id="toggle-live-aurora"
-                  label="Live NOAA OVATION"
-                  sublabel={layers.auroras ? liveAuroraSub : 'Applies when Auroras is on'}
-                  checked={layers.liveAurora}
-                  onToggle={() => toggle('liveAurora')}
-                  nested
-                  inactive={!layers.auroras}
-                  badge={auroraBadge}
-                />
-                <label className={`slider-group is-nested${layers.terrainRelief ? '' : ' is-inactive'}`}>
-                  <span className="slider-meta">
-                    <span>Elevation exaggeration</span>
-                    <span className="mono">{elevationFactorLabel}</span>
-                  </span>
-                  <input
-                    id="slider-displacement"
-                    type="range"
-                    className="terra-range"
-                    min={0.004}
-                    max={0.048}
-                    step={0.002}
-                    value={layers.displacementScale}
-                    aria-valuetext={`${elevationFactorLabel} vertical exaggeration`}
-                    onChange={(e) => onUpdateLayers({ displacementScale: Number(e.target.value) })}
-                  />
-                </label>
-
-                <span className="section-label">Events</span>
-                <SwitchRow
-                  id="toggle-wildfires"
-                  label="Active wildfires"
-                  sublabel={feedText(telemetry.naturalEvents, {
-                    syncing: 'Syncing NASA EONET feed…',
-                    unavailable: 'Feed unavailable',
-                    loaded: (events, cached) =>
-                      `${events.filter(isWildfire).length} ${cached ? 'cached' : 'open'} EONET hotspots (opt-in)`,
-                  })}
-                  checked={layers.wildfires}
-                  onToggle={() => toggle('wildfires')}
-                />
-
-                <span className="section-label">Moon &amp; orbit</span>
-                <SwitchRow
-                  id="toggle-true-moon"
-                  label="True Moon distance (60.3 R⊕)"
-                  sublabel={layers.moon ? 'Physical scale vs orbital showcase' : 'Applies when Moon is on'}
-                  checked={layers.trueMoonScale}
-                  onToggle={() => toggle('trueMoonScale')}
-                  nested
-                  inactive={!layers.moon}
-                />
-                <SwitchRow
-                  id="toggle-ecliptic-tilt"
-                  label="23.44° axial obliquity"
-                  sublabel="Tilt Earth’s axis relative to the ecliptic"
-                  checked={layers.eclipticTilt}
-                  onToggle={() => toggle('eclipticTilt')}
-                />
-              </div>
-            )}
-          </>
+          <LayersTabContent
+            layers={layers}
+            cloudSyncStatus={telemetry.cloudSyncStatus}
+            cloudSourceLabel={telemetry.cloudSourceLabel}
+            auroraSyncStatus={telemetry.auroraSyncStatus}
+            kpIndex={telemetry.kpIndex}
+            geomagneticScale={telemetry.geomagneticScale}
+            auroraMaxProb={telemetry.auroraMaxProb}
+            earthquakes={telemetry.earthquakes}
+            naturalEvents={telemetry.naturalEvents}
+            advancedOpen={advancedOpen}
+            onToggleAdvanced={handleToggleAdvanced}
+            onUpdateLayers={onUpdateLayers}
+          />
         )}
 
         {tab === 'explore' && <ExplorePanel {...explore} />}
 
         {tab === 'events' && (
-          <>
-            <div className="sat-status-bar">
-              <span>USGS Seismic + NASA EONET</span>
-              <span
-                id="events-status-badge"
-                className={`status-badge mono${eventsBadge.isLive ? ' is-live' : ''}`}
-              >
-                {eventsBadge.text}
-              </span>
-            </div>
-
-            <div className="event-filter-bar" role="group" aria-label="Filter planetary events">
-              {(
-                [
-                  { id: 'all', label: 'All' },
-                  { id: 'quakes', label: `Quakes (${feedTally(telemetry.earthquakes)})` },
-                  { id: 'storms', label: `Storms & Ice (${feedTally(telemetry.naturalEvents, isStormOrIce)})` },
-                  { id: 'volcanoes', label: `Volcanoes (${feedTally(telemetry.naturalEvents, isVolcano)})` },
-                  { id: 'wildfires', label: `Fires (${feedTally(telemetry.naturalEvents, isWildfire)})` },
-                ] as { id: EventFilter; label: string }[]
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  id={`event-filter-${f.id}`}
-                  type="button"
-                  aria-pressed={eventFilter === f.id}
-                  className={`event-filter-btn mono${eventFilter === f.id ? ' is-active' : ''}`}
-                  onClick={() => setEventFilter(f.id)}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-
-            {filteredEvents.length === 0 ? (
-              <div className="credits-block mono">{emptyEventsMessage(eventFilter, telemetry)}</div>
-            ) : (
-              <div className="sat-list">
-                {filteredEvents.map((sel, idx) => {
-                  const isSelected =
-                    telemetry.selectedEvent?.kind === sel.kind &&
-                    telemetry.selectedEvent?.event.id === sel.event.id;
-
-                  if (sel.kind === 'earthquake') {
-                    const eq = sel.event;
-                    const tier = classifyMagnitudeTier(eq.mag);
-                    const dotColor =
-                      tier === 'strong' ? '#ef4444' : tier === 'moderate' ? '#f97316' : '#f59e0b';
-                    return (
-                      <button
-                        key={`eq-${eq.id}`}
-                        id={idx === 0 ? 'first-event-item' : undefined}
-                        type="button"
-                        aria-current={isSelected ? 'true' : undefined}
-                        className={`sat-row${isSelected ? ' is-selected' : ''}`}
-                        onClick={() => onSelectEvent(sel)}
-                      >
-                        <span className="sat-row-head">
-                          <span className="sat-name-wrap">
-                            <span className="sat-dot" style={{ background: dotColor }} />
-                            <span className="event-title-ellipsis">{eq.place}</span>
-                          </span>
-                          <span className={`event-mag-pill mono is-quake-${tier}`}>
-                            M{eq.mag.toFixed(1)}
-                          </span>
-                        </span>
-                        <span className="sat-row-metrics mono">
-                          <span>Depth {formatDepthKm(eq.depthKm, 0)}</span>
-                          <span>{formatCompactAge(eq.timeMs)}</span>
-                          <span>
-                            {formatCoordDD(eq.lat, 'N', 'S', 1)}, {formatCoordDD(eq.lon, 'E', 'W', 1)}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  }
-
-                  const ev = sel.event;
-                  return (
-                    <button
-                      key={`ev-${ev.id}`}
-                      id={idx === 0 ? 'first-event-item' : undefined}
-                      type="button"
-                      aria-current={isSelected ? 'true' : undefined}
-                      className={`sat-row${isSelected ? ' is-selected' : ''}`}
-                      onClick={() => onSelectEvent(sel)}
-                    >
-                      <span className="sat-row-head">
-                        <span className="sat-name-wrap">
-                          <span
-                            className="sat-dot"
-                            style={{ background: NATURAL_DOT_COLORS[ev.category] }}
-                          />
-                          <span className="event-title-ellipsis">{ev.title}</span>
-                        </span>
-                        <span className="sat-regime mono">{NATURAL_SHORT_LABEL[ev.category]}</span>
-                      </span>
-                      <span className="sat-row-metrics mono">
-                        <span>{ev.dateIso ? ev.dateIso.slice(0, 10) : 'Active'}</span>
-                        <span>
-                          {formatCoordDD(ev.lat, 'N', 'S', 1)}, {formatCoordDD(ev.lon, 'E', 'W', 1)}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </>
+          <EventsTabContent
+            earthquakes={telemetry.earthquakes}
+            naturalEvents={telemetry.naturalEvents}
+            selectedEvent={telemetry.selectedEvent}
+            eventFilter={eventFilter}
+            onSetEventFilter={setEventFilter}
+            onSelectEvent={onSelectEvent}
+          />
         )}
 
         {tab === 'satellites' && (

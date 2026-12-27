@@ -1,11 +1,17 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { degreesLat, degreesLong, eciToGeodetic, gstime, propagate, twoline2satrec } from 'satellite.js';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from '@/engine/math/geo';
 import { computeGroundTrackPoints, computeSatelliteFootprint } from '@/engine/satelliteFootprint';
 import { isPointInEarthSunlight, SatelliteSystem } from '@/engine/SatelliteSystem';
 import { parseTleEpochIso, validateAndParseTle, verifyTleChecksum } from '@/services/tleService';
+
+function drawnVertexCount(line: THREE.Line): number {
+  const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!pos) return 0;
+  return Math.min(pos.count, line.geometry.drawRange.count);
+}
 
 describe('SGP4 satellite propagation and coordinate alignment', () => {
   const testDate = new Date('2026-12-13T21:30:00Z');
@@ -170,17 +176,130 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
   it('updates SatelliteSystem footprint and ground track cleanly for LEO and GEO selections', () => {
     const sys = new SatelliteSystem();
     const sunDir = new THREE.Vector3(1, 0, 0);
+    const nadirLine = sys.group.children[16] as THREE.Line;
+    const footprintGroup = sys.group.children[17] as THREE.Group;
+    const passRing = footprintGroup.children[1] as THREE.LineLoop;
+    const horizonRing = footprintGroup.children[2] as THREE.LineLoop;
+    const groundTrackGroup = sys.group.children[18] as THREE.Group;
+    const pastLine = groundTrackGroup.children[0] as THREE.Line;
+    const futureLine = groundTrackGroup.children[1] as THREE.Line;
 
     sys.setSelected(25544); // ISS (LEO)
     sys.update(testDate, sunDir, 2.5, true, 1.006);
     expect(sys.getSelected()).toBe(25544);
+    expect(nadirLine.visible).toBe(true);
+    expect(footprintGroup.visible).toBe(true);
+    expect(passRing.visible).toBe(true);
+    expect(horizonRing.scale.x).toBeGreaterThan(passRing.scale.x);
+    expect(groundTrackGroup.visible).toBe(true);
+    expect(pastLine.visible).toBe(true);
+    expect(futureLine.visible).toBe(true);
+    expect(drawnVertexCount(pastLine)).toBeGreaterThanOrEqual(2);
+    expect(drawnVertexCount(futureLine)).toBeGreaterThanOrEqual(2);
 
     sys.setSelected(41866); // GOES-16 (GEO)
     sys.update(testDate, sunDir, 7.5, true, 1.006);
     expect(sys.getSelected()).toBe(41866);
+    expect(footprintGroup.visible).toBe(true);
+    expect(horizonRing.scale.x).toBeGreaterThan(0.9);
+    expect(groundTrackGroup.visible).toBe(false);
 
     sys.setSelected(null);
     sys.update(testDate, sunDir, 2.5, true, 1.006);
+    expect(nadirLine.visible).toBe(false);
+    expect(footprintGroup.visible).toBe(false);
+    expect(groundTrackGroup.visible).toBe(false);
     sys.dispose();
+  });
+
+  it('reuses pre-allocated VBOs without BufferGeometry dispose churn and throttles high-speed rebuilds', () => {
+    let wallNowMs = 1000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => wallNowMs);
+    const sys = new SatelliteSystem();
+    const sunDir = new THREE.Vector3(1, 0, 0);
+    const issOrbitLine = sys.group.children[1] as THREE.Line;
+    const groundTrackGroup = sys.group.children[18] as THREE.Group;
+    const pastLine = groundTrackGroup.children[0] as THREE.Line;
+    const futureLine = groundTrackGroup.children[1] as THREE.Line;
+
+    try {
+      sys.setSelected(25544);
+      sys.update(testDate, sunDir, 2.5, true, 1.006);
+
+      const orbitGeo = issOrbitLine.geometry;
+      const pastGeo = pastLine.geometry;
+      const futureGeo = futureLine.geometry;
+      const orbitAttr = orbitGeo.getAttribute('position') as THREE.BufferAttribute;
+      const initialOrbitVersion = orbitAttr.version;
+
+      const disposeSpy = vi.spyOn(THREE.BufferGeometry.prototype, 'dispose');
+
+      // 10 frames at 10000x (+160 s sim, +16 ms wall per frame -> 160 ms < 250 ms cooldown)
+      let simMs = testDate.getTime();
+      for (let frame = 0; frame < 10; frame++) {
+        simMs += 160_000;
+        wallNowMs += 16;
+        sys.update(new Date(simMs), sunDir, 2.5, true, 1.006);
+      }
+
+      expect(disposeSpy).not.toHaveBeenCalled();
+      expect(issOrbitLine.geometry).toBe(orbitGeo);
+      expect(pastLine.geometry).toBe(pastGeo);
+      expect(futureLine.geometry).toBe(futureGeo);
+      expect(orbitAttr.version).toBe(initialOrbitVersion);
+
+      // Advance wall clock past the 250 ms cooldown (160 + 120 = 280 ms) -> in-place orbit update without dispose
+      simMs += 160_000;
+      wallNowMs += 120;
+      sys.update(new Date(simMs), sunDir, 2.5, true, 1.006);
+
+      expect(disposeSpy).not.toHaveBeenCalled();
+      expect(issOrbitLine.geometry).toBe(orbitGeo);
+      expect(orbitAttr.version).toBe(initialOrbitVersion + 1);
+      disposeSpy.mockRestore();
+    } finally {
+      sys.dispose();
+      perfSpy.mockRestore();
+    }
+  });
+
+  it('keeps the past/future ground-track split anchored smoothly to nadir at 60x without 1-second snapping', () => {
+    let wallNowMs = 1000;
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => wallNowMs);
+    const sys = new SatelliteSystem();
+    const sunDir = new THREE.Vector3(1, 0, 0);
+    const groundTrackGroup = sys.group.children[18] as THREE.Group;
+    const pastLine = groundTrackGroup.children[0] as THREE.Line;
+    const futureLine = groundTrackGroup.children[1] as THREE.Line;
+
+    try {
+      sys.setSelected(25544);
+      sys.update(testDate, sunDir, 2.5, true, 1.006);
+
+      // Advance +30 s simulated (0.5 s real at 60x, strictly below the legacy 60 s rebuild threshold)
+      wallNowMs += 500;
+      const nextDate = new Date(testDate.getTime() + 30_000);
+      sys.update(nextDate, sunDir, 2.5, true, 1.006);
+
+      const issTel = sys.getTelemetryList().find((s) => s.noradId === 25544)!;
+      const expectedNadir = latLonToVector3(issTel.lat, issTel.lon, 1.0066);
+
+      const futurePos = futureLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const futureStart = new THREE.Vector3(futurePos.getX(0), futurePos.getY(0), futurePos.getZ(0));
+
+      const pastPos = pastLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const pastLastIdx = drawnVertexCount(pastLine) - 1;
+      const pastEnd = new THREE.Vector3(
+        pastPos.getX(pastLastIdx),
+        pastPos.getY(pastLastIdx),
+        pastPos.getZ(pastLastIdx),
+      );
+
+      expect(futureStart.distanceTo(expectedNadir)).toBeLessThan(0.0005);
+      expect(pastEnd.distanceTo(expectedNadir)).toBeLessThan(0.0005);
+    } finally {
+      sys.dispose();
+      perfSpy.mockRestore();
+    }
   });
 });

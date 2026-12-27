@@ -13,9 +13,22 @@ import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from './math/geo';
 import type { SatelliteDefinition, SatelliteTelemetry } from '@/types/terra';
 import type { TleRecord } from '@/services/tleService';
 import type { SatellitePassSource } from './satellitePasses';
-import { computeGroundTrackPoints, computeSatelliteFootprint } from './satelliteFootprint';
+import { computeSatelliteFootprint } from './satelliteFootprint';
 
 const MIN_ORBIT_VISUAL_RADIUS = 1.066;
+const ORBIT_CURVE_STEPS = 128;
+const ORBIT_CURVE_MAX_VERTS = ORBIT_CURVE_STEPS + 1;
+const ORBIT_REBUILD_MIN_WALL_MS = 250;
+
+const GROUND_TRACK_PAST_FRAC = 0.35;
+const GROUND_TRACK_FUTURE_FRAC = 1.0;
+const GROUND_TRACK_BUFFER_FRAC = 0.25;
+const GROUND_TRACK_CACHE_STEPS = 185;
+const GROUND_TRACK_MAX_CACHE_VERTS = GROUND_TRACK_CACHE_STEPS + 1;
+const GROUND_TRACK_MAX_SLICE_VERTS = GROUND_TRACK_MAX_CACHE_VERTS + 2;
+const GROUND_TRACK_REBUILD_MIN_WALL_MS = 250;
+const DISCRETE_JUMP_BYPASS_MS = 6 * 3_600_000;
+
 const ORIGIN = new THREE.Vector3(0, 0, 0);
 const UP_Y = new THREE.Vector3(0, 1, 0);
 const LOCAL_Z = new THREE.Vector3(0, 0, 1);
@@ -117,7 +130,9 @@ interface TrackedSatState {
   markerGroup: THREE.Group;
   hitMesh: THREE.Mesh;
   orbitLine: THREE.Line;
+  orbitPosAttr: THREE.BufferAttribute;
   lastOrbitBuildMs: number;
+  lastOrbitWallMs: number;
   positionEq: THREE.Vector3;
   telemetry: SatelliteTelemetry;
 }
@@ -193,11 +208,20 @@ export class SatelliteSystem {
   private readonly groundTrackGroup = new THREE.Group();
   private readonly groundTrackFutureLine: THREE.Line;
   private readonly groundTrackPastLine: THREE.Line;
+  private readonly groundTrackFutureAttr: THREE.BufferAttribute;
+  private readonly groundTrackPastAttr: THREE.BufferAttribute;
+  private readonly groundTrackCacheTimes = new Float64Array(GROUND_TRACK_MAX_CACHE_VERTS);
+  private readonly groundTrackCachePos = new Float32Array(GROUND_TRACK_MAX_CACHE_VERTS * 3);
+  private groundTrackCacheCount = 0;
+  private groundTrackCacheStartMs = -Infinity;
+  private groundTrackCacheEndMs = -Infinity;
   private groundTrackNoradId: number | null = null;
-  private lastGroundTrackBuildMs = -Infinity;
+  private lastGroundTrackWallMs = -Infinity;
   private lastGroundTrackRadius = 0;
+  private lastUpdateSimMs = Number.NaN;
 
   private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpTrackVec = new THREE.Vector3();
   private readonly tmpFootPos = new THREE.Vector3();
   private readonly tmpPhysicalEq = new THREE.Vector3();
   private readonly tmpVelEq = new THREE.Vector3();
@@ -219,7 +243,11 @@ export class SatelliteSystem {
       this.hitToNorad.set(hitMesh, def.noradId);
       this.group.add(markerGroup);
 
+      const orbitPosAttr = new THREE.BufferAttribute(new Float32Array(ORBIT_CURVE_MAX_VERTS * 3), 3);
+      orbitPosAttr.setUsage(THREE.DynamicDrawUsage);
       const orbitGeo = new THREE.BufferGeometry();
+      orbitGeo.setAttribute('position', orbitPosAttr);
+      orbitGeo.setDrawRange(0, 0);
       const orbitMat = new THREE.LineBasicMaterial({
         color: def.color,
         transparent: true,
@@ -243,7 +271,9 @@ export class SatelliteSystem {
         markerGroup,
         hitMesh,
         orbitLine,
+        orbitPosAttr,
         lastOrbitBuildMs: -Infinity,
+        lastOrbitWallMs: -Infinity,
         positionEq: new THREE.Vector3(1.07, 0, 0),
         telemetry: {
           noradId: def.noradId,
@@ -343,8 +373,16 @@ export class SatelliteSystem {
 
     // Rotating Earth-fixed ground track (future +1 orbit ahead & past trailing wake)
     this.groundTrackGroup.visible = false;
+    this.groundTrackFutureAttr = new THREE.BufferAttribute(
+      new Float32Array(GROUND_TRACK_MAX_SLICE_VERTS * 3),
+      3,
+    );
+    this.groundTrackFutureAttr.setUsage(THREE.DynamicDrawUsage);
+    const futureGeo = new THREE.BufferGeometry();
+    futureGeo.setAttribute('position', this.groundTrackFutureAttr);
+    futureGeo.setDrawRange(0, 0);
     this.groundTrackFutureLine = new THREE.Line(
-      new THREE.BufferGeometry(),
+      futureGeo,
       new THREE.LineBasicMaterial({
         color: '#38bdf8',
         transparent: true,
@@ -355,8 +393,16 @@ export class SatelliteSystem {
     this.groundTrackFutureLine.frustumCulled = false;
     this.groundTrackFutureLine.renderOrder = 8;
 
+    this.groundTrackPastAttr = new THREE.BufferAttribute(
+      new Float32Array(GROUND_TRACK_MAX_SLICE_VERTS * 3),
+      3,
+    );
+    this.groundTrackPastAttr.setUsage(THREE.DynamicDrawUsage);
+    const pastGeo = new THREE.BufferGeometry();
+    pastGeo.setAttribute('position', this.groundTrackPastAttr);
+    pastGeo.setDrawRange(0, 0);
     this.groundTrackPastLine = new THREE.Line(
-      new THREE.BufferGeometry(),
+      pastGeo,
       new THREE.LineBasicMaterial({
         color: '#38bdf8',
         transparent: true,
@@ -411,8 +457,10 @@ export class SatelliteSystem {
         state.telemetry.periodMin = (2 * Math.PI) / satrec.no;
         state.telemetry.inclinationDeg = THREE.MathUtils.radToDeg(satrec.inclo);
         state.lastOrbitBuildMs = -Infinity;
+        state.lastOrbitWallMs = -Infinity;
         if (noradId === this.groundTrackNoradId) {
           this.groundTrackNoradId = null;
+          this.groundTrackCacheCount = 0;
         }
         applied++;
       } catch {
@@ -430,6 +478,7 @@ export class SatelliteSystem {
   public setSelected(noradId: number | null): void {
     this.selectedNoradId = noradId;
     this.groundTrackNoradId = null;
+    this.groundTrackCacheCount = 0;
     for (const [id, state] of this.sats.entries()) {
       const isSelected = id === noradId;
       const mat = state.orbitLine.material as THREE.LineBasicMaterial;
@@ -485,16 +534,17 @@ export class SatelliteSystem {
     }));
   }
 
-  private rebuildOrbitCurve(state: TrackedSatState, date: Date): void {
+  private rebuildOrbitCurve(state: TrackedSatState, date: Date, wallNowMs: number): void {
     const periodMin = Math.min(state.telemetry.periodMin, 1440);
-    const steps = 128;
-    const points: THREE.Vector3[] = [];
     const baseMs = date.getTime();
     const halfSpanMs = (periodMin * 0.55) * 60_000;
+    const positions = state.orbitPosAttr.array as Float32Array;
+    const sampleDate = new Date(0);
+    let count = 0;
 
-    for (let i = 0; i <= steps; i++) {
-      const frac = i / steps;
-      const sampleDate = new Date(baseMs - halfSpanMs * 0.45 + frac * halfSpanMs * 2);
+    for (let i = 0; i <= ORBIT_CURVE_STEPS; i++) {
+      const frac = i / ORBIT_CURVE_STEPS;
+      sampleDate.setTime(baseMs - halfSpanMs * 0.45 + frac * halfSpanMs * 2);
       const pv = propagate(state.satrec, sampleDate);
       if (
         !pv ||
@@ -509,17 +559,23 @@ export class SatelliteSystem {
         pv.position.x / EARTH_RADIUS_KM,
         pv.position.y / EARTH_RADIUS_KM,
         pv.position.z / EARTH_RADIUS_KM,
+        this.tmpTrackVec,
       );
       if (v.length() < MIN_ORBIT_VISUAL_RADIUS) {
         v.setLength(MIN_ORBIT_VISUAL_RADIUS);
       }
-      points.push(v);
+      const offset = count * 3;
+      positions[offset] = v.x;
+      positions[offset + 1] = v.y;
+      positions[offset + 2] = v.z;
+      count++;
     }
 
-    if (points.length >= 2) {
-      state.orbitLine.geometry.dispose();
-      state.orbitLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    if (count >= 2) {
+      state.orbitPosAttr.needsUpdate = true;
+      state.orbitLine.geometry.setDrawRange(0, count);
       state.lastOrbitBuildMs = baseMs;
+      state.lastOrbitWallMs = wallNowMs;
     }
   }
 
@@ -534,6 +590,10 @@ export class SatelliteSystem {
 
     const gmst = gstime(date);
     const nowMs = date.getTime();
+    const wallNowMs = performance.now();
+    const isDiscreteJump =
+      Number.isFinite(this.lastUpdateSimMs) &&
+      Math.abs(nowMs - this.lastUpdateSimMs) > DISCRETE_JUMP_BYPASS_MS;
     const scaleFactor = THREE.MathUtils.clamp((cameraDistance - 0.8) * 0.68, 0.48, 2.2);
 
     let selectedState: TrackedSatState | null = null;
@@ -618,9 +678,12 @@ export class SatelliteSystem {
         state.markerGroup.quaternion.setFromRotationMatrix(this.tmpLookMat);
         state.markerGroup.scale.setScalar(scaleFactor * (isSelected ? 1.38 : 1.0));
 
-        // Refresh orbit curve whenever simulation time jumps > 5 minutes
-        if (Math.abs(nowMs - state.lastOrbitBuildMs) > 300_000) {
-          this.rebuildOrbitCurve(state, date);
+        // Refresh orbit curve whenever simulation time drifts > 5 minutes, wall-clock throttled at 4 Hz
+        const orbitSimStale = Math.abs(nowMs - state.lastOrbitBuildMs) > 300_000;
+        const orbitFirstBuild = state.lastOrbitBuildMs === -Infinity;
+        const orbitWallReady = wallNowMs - state.lastOrbitWallMs >= ORBIT_REBUILD_MIN_WALL_MS;
+        if (orbitFirstBuild || (orbitSimStale && (isDiscreteJump || orbitWallReady))) {
+          this.rebuildOrbitCurve(state, date, wallNowMs);
         }
 
         if (isSelected) selectedState = state;
@@ -677,37 +740,218 @@ export class SatelliteSystem {
       this.groundTrackGroup.visible = showGroundTrack;
       if (showGroundTrack) {
         this.groundTrackGroup.rotation.y = gmst;
-        const needsRebuild =
+        const periodMin = Math.min(selectedState.telemetry.periodMin, 240);
+        const periodMs = periodMin * 60_000;
+        const trackRadius = r + 0.0006;
+        const targetPastStartMs = nowMs - periodMs * GROUND_TRACK_PAST_FRAC;
+        const targetFutureEndMs = nowMs + periodMs * GROUND_TRACK_FUTURE_FRAC;
+        const mustRebuild =
           this.groundTrackNoradId !== selectedState.def.noradId ||
-          Math.abs(nowMs - this.lastGroundTrackBuildMs) > 60_000 ||
-          Math.abs(r - this.lastGroundTrackRadius) > 0.001;
-        if (needsRebuild) {
-          this.rebuildGroundTrack(selectedState, date, r + 0.0006);
+          Math.abs(r - this.lastGroundTrackRadius) > 0.001 ||
+          this.groundTrackCacheCount < 2;
+        const outOfWindow =
+          targetPastStartMs < this.groundTrackCacheStartMs ||
+          targetFutureEndMs > this.groundTrackCacheEndMs;
+        const trackWallReady = wallNowMs - this.lastGroundTrackWallMs >= GROUND_TRACK_REBUILD_MIN_WALL_MS;
+        if (mustRebuild || (outOfWindow && (isDiscreteJump || trackWallReady))) {
+          this.rebuildGroundTrackCache(selectedState, date, r, periodMin, wallNowMs);
         }
+        this.updateGroundTrackSplit(
+          nowMs,
+          selectedState.telemetry.lat,
+          selectedState.telemetry.lon,
+          periodMs,
+          trackRadius,
+        );
       }
     } else {
       this.nadirLine.visible = false;
       this.footprintGroup.visible = false;
       this.groundTrackGroup.visible = false;
     }
+
+    this.lastUpdateSimMs = nowMs;
   }
 
-  private rebuildGroundTrack(state: TrackedSatState, date: Date, radius: number): void {
-    const periodMin = Math.min(state.telemetry.periodMin, 240);
-    const future = computeGroundTrackPoints(state.satrec, date, 0, periodMin, 120, radius);
-    const past = computeGroundTrackPoints(state.satrec, date, -periodMin * 0.35, 0, 42, radius);
+  private rebuildGroundTrackCache(
+    state: TrackedSatState,
+    date: Date,
+    clearanceRadius: number,
+    periodMin: number,
+    wallNowMs: number,
+  ): void {
+    const baseMs = date.getTime();
+    const startMin = -(GROUND_TRACK_PAST_FRAC + GROUND_TRACK_BUFFER_FRAC) * periodMin;
+    const endMin = (GROUND_TRACK_FUTURE_FRAC + GROUND_TRACK_BUFFER_FRAC) * periodMin;
+    const spanMin = endMin - startMin;
+    const trackRadius = clearanceRadius + 0.0006;
+    const sampleDate = new Date(0);
+    let count = 0;
 
-    this.groundTrackFutureLine.geometry.dispose();
-    this.groundTrackFutureLine.geometry = new THREE.BufferGeometry().setFromPoints(future.points);
-    this.groundTrackFutureLine.visible = future.points.length >= 2;
+    for (let i = 0; i <= GROUND_TRACK_CACHE_STEPS; i++) {
+      const offsetMin = startMin + (i / GROUND_TRACK_CACHE_STEPS) * spanMin;
+      const sampleMs = baseMs + offsetMin * 60_000;
+      sampleDate.setTime(sampleMs);
+      const pv = propagate(state.satrec, sampleDate);
+      if (
+        !pv ||
+        !pv.position ||
+        !Number.isFinite(pv.position.x) ||
+        !Number.isFinite(pv.position.y) ||
+        !Number.isFinite(pv.position.z)
+      ) {
+        continue;
+      }
+      const gmst = gstime(sampleDate);
+      const gd = eciToGeodetic(pv.position, gmst);
+      const lat = degreesLat(gd.latitude);
+      const lon = degreesLong(gd.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
 
-    this.groundTrackPastLine.geometry.dispose();
-    this.groundTrackPastLine.geometry = new THREE.BufferGeometry().setFromPoints(past.points);
-    this.groundTrackPastLine.visible = past.points.length >= 2;
+      latLonToVector3(lat, lon, trackRadius, this.tmpTrackVec);
+      this.groundTrackCacheTimes[count] = sampleMs;
+      const offset = count * 3;
+      this.groundTrackCachePos[offset] = this.tmpTrackVec.x;
+      this.groundTrackCachePos[offset + 1] = this.tmpTrackVec.y;
+      this.groundTrackCachePos[offset + 2] = this.tmpTrackVec.z;
+      count++;
+    }
 
+    this.groundTrackCacheCount = count;
+    this.groundTrackCacheStartMs = count > 0 ? this.groundTrackCacheTimes[0] : -Infinity;
+    this.groundTrackCacheEndMs = count > 0 ? this.groundTrackCacheTimes[count - 1] : -Infinity;
     this.groundTrackNoradId = state.def.noradId;
-    this.lastGroundTrackBuildMs = date.getTime();
-    this.lastGroundTrackRadius = radius - 0.0006;
+    this.lastGroundTrackRadius = clearanceRadius;
+    this.lastGroundTrackWallMs = wallNowMs;
+  }
+
+  private writeInterpolatedTrackVertex(
+    dst: Float32Array,
+    writeIdx: number,
+    targetMs: number,
+    trackRadius: number,
+  ): void {
+    const count = this.groundTrackCacheCount;
+    const times = this.groundTrackCacheTimes;
+    const pos = this.groundTrackCachePos;
+    const dstOffset = writeIdx * 3;
+
+    if (targetMs <= times[0]) {
+      dst[dstOffset] = pos[0];
+      dst[dstOffset + 1] = pos[1];
+      dst[dstOffset + 2] = pos[2];
+      return;
+    }
+    const lastIdx = count - 1;
+    if (targetMs >= times[lastIdx]) {
+      const srcOffset = lastIdx * 3;
+      dst[dstOffset] = pos[srcOffset];
+      dst[dstOffset + 1] = pos[srcOffset + 1];
+      dst[dstOffset + 2] = pos[srcOffset + 2];
+      return;
+    }
+
+    let lo = 0;
+    let hi = lastIdx;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid] <= targetMs) lo = mid;
+      else hi = mid;
+    }
+    const t0 = times[lo];
+    const t1 = times[hi];
+    const alpha = t1 > t0 ? (targetMs - t0) / (t1 - t0) : 0;
+    const i0 = lo * 3;
+    const i1 = hi * 3;
+    const x = pos[i0] + (pos[i1] - pos[i0]) * alpha;
+    const y = pos[i0 + 1] + (pos[i1 + 1] - pos[i0 + 1]) * alpha;
+    const z = pos[i0 + 2] + (pos[i1 + 2] - pos[i0 + 2]) * alpha;
+    const len = Math.hypot(x, y, z);
+    const scale = len > 1e-8 ? trackRadius / len : 1;
+    dst[dstOffset] = x * scale;
+    dst[dstOffset + 1] = y * scale;
+    dst[dstOffset + 2] = z * scale;
+  }
+
+  private updateGroundTrackSplit(
+    nowMs: number,
+    lat: number,
+    lon: number,
+    periodMs: number,
+    trackRadius: number,
+  ): void {
+    const count = this.groundTrackCacheCount;
+    if (count < 2) {
+      this.groundTrackPastLine.visible = false;
+      this.groundTrackFutureLine.visible = false;
+      this.groundTrackPastLine.geometry.setDrawRange(0, 0);
+      this.groundTrackFutureLine.geometry.setDrawRange(0, 0);
+      return;
+    }
+
+    if (nowMs < this.groundTrackCacheStartMs || nowMs > this.groundTrackCacheEndMs) {
+      // Hold the last valid split during extreme throttled time-warp frames to prevent flicker.
+      return;
+    }
+
+    latLonToVector3(lat, lon, trackRadius, this.tmpTrackVec);
+    const nadirX = this.tmpTrackVec.x;
+    const nadirY = this.tmpTrackVec.y;
+    const nadirZ = this.tmpTrackVec.z;
+
+    const times = this.groundTrackCacheTimes;
+    const pos = this.groundTrackCachePos;
+    const pastStartMs = Math.max(nowMs - periodMs * GROUND_TRACK_PAST_FRAC, this.groundTrackCacheStartMs);
+    const futureEndMs = Math.min(nowMs + periodMs * GROUND_TRACK_FUTURE_FRAC, this.groundTrackCacheEndMs);
+
+    // Past trailing wake: [interpolated(pastStartMs), ...cached in (pastStartMs, nowMs), exact nadir]
+    const pastDst = this.groundTrackPastAttr.array as Float32Array;
+    let pCount = 0;
+    this.writeInterpolatedTrackVertex(pastDst, pCount++, pastStartMs, trackRadius);
+    for (let i = 0; i < count; i++) {
+      const t = times[i];
+      if (t > pastStartMs && t < nowMs) {
+        const s = i * 3;
+        const d = pCount * 3;
+        pastDst[d] = pos[s];
+        pastDst[d + 1] = pos[s + 1];
+        pastDst[d + 2] = pos[s + 2];
+        pCount++;
+      }
+    }
+    const pNadir = pCount * 3;
+    pastDst[pNadir] = nadirX;
+    pastDst[pNadir + 1] = nadirY;
+    pastDst[pNadir + 2] = nadirZ;
+    pCount++;
+
+    this.groundTrackPastAttr.needsUpdate = true;
+    this.groundTrackPastLine.geometry.setDrawRange(0, pCount);
+    this.groundTrackPastLine.visible = pCount >= 2;
+
+    // Future ground track: [exact nadir, ...cached in (nowMs, futureEndMs), interpolated(futureEndMs)]
+    const futureDst = this.groundTrackFutureAttr.array as Float32Array;
+    let fCount = 0;
+    futureDst[0] = nadirX;
+    futureDst[1] = nadirY;
+    futureDst[2] = nadirZ;
+    fCount++;
+    for (let i = 0; i < count; i++) {
+      const t = times[i];
+      if (t > nowMs && t < futureEndMs) {
+        const s = i * 3;
+        const d = fCount * 3;
+        futureDst[d] = pos[s];
+        futureDst[d + 1] = pos[s + 1];
+        futureDst[d + 2] = pos[s + 2];
+        fCount++;
+      }
+    }
+    this.writeInterpolatedTrackVertex(futureDst, fCount++, futureEndMs, trackRadius);
+
+    this.groundTrackFutureAttr.needsUpdate = true;
+    this.groundTrackFutureLine.geometry.setDrawRange(0, fCount);
+    this.groundTrackFutureLine.visible = fCount >= 2;
   }
 
   public dispose(): void {

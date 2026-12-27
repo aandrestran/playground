@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import '@/styles/place.css';
 import type { PlacePhoto } from '@/types/terra';
@@ -24,7 +24,7 @@ function formatPhotoCaption(photo: PlacePhoto, placeTitle: string): string {
   return placeTitle;
 }
 
-export function PhotoLightbox({
+export const PhotoLightbox = memo(function PhotoLightbox({
   photos,
   initialIndex,
   placeTitle,
@@ -264,4 +264,4 @@ export function PhotoLightbox({
     </div>,
     document.body,
   );
-}
+});

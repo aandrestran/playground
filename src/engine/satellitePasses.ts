@@ -14,6 +14,7 @@ import {
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { computeGeometricSunAltitudeDeg, computeSunDirectionEq } from '@/engine/AstronomySystem';
 import { EARTH_RADIUS_KM, eqjToThree, normalizeLongitude } from '@/engine/math/geo';
+import { getDateTimeFormatter } from '@/engine/dateTimeFormatCache';
 import { isPointInEarthSunlight } from '@/engine/SatelliteSystem';
 import type { SatellitePass, SatellitePassVisibility } from '@/types/terra';
 
@@ -423,36 +424,27 @@ export function formatPassStartTime(
   const ref = new Date(Number.isFinite(referenceMs) ? referenceMs : utcMs);
   const tz = timeZone && timeZone.trim() ? timeZone.trim() : null;
 
-  const formatWithZone = (zone: string, suffix: string): string => {
-    const timeStr = new Intl.DateTimeFormat('en-US', {
-      timeZone: zone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).format(target);
-    const dayFmt = new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    });
+  const formatWithZone = (zone: string, suffix: string): string | null => {
+    const timeFmt = getDateTimeFormatter('timeH23', zone);
+    if (!timeFmt) return null;
+    const dayFmt = getDateTimeFormatter('isoDate', zone);
+    if (!dayFmt) return null;
+    const timeStr = timeFmt.format(target);
     const targetDay = dayFmt.format(target);
     const refDay = dayFmt.format(ref);
     if (targetDay === refDay) return `${timeStr}${suffix}`;
     const tomorrowDay = dayFmt.format(new Date(ref.getTime() + MS_PER_DAY));
     if (targetDay === tomorrowDay) return `Tmrw ${timeStr}${suffix}`;
-    const weekday = new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short' }).format(target);
-    return `${weekday} ${timeStr}${suffix}`;
+    const weekdayFmt = getDateTimeFormatter('weekdayShort', zone);
+    if (!weekdayFmt) return null;
+    return `${weekdayFmt.format(target)} ${timeStr}${suffix}`;
   };
 
   if (tz) {
-    try {
-      return formatWithZone(tz, '');
-    } catch {
-      // Invalid IANA timezone string: fall back to UTC
-    }
+    const formatted = formatWithZone(tz, '');
+    if (formatted !== null) return formatted;
   }
-  return formatWithZone('UTC', ' UTC');
+  return formatWithZone('UTC', ' UTC') ?? '—';
 }
 
 /** Compact relative status for a pass ("Overhead now", "in 14m", "in 3h 20m"). */

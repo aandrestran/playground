@@ -1,4 +1,5 @@
 import { getCountryByCode } from '@/data/countries';
+import { getDateTimeFormatter } from '@/engine/dateTimeFormatCache';
 import { degreesToCompass, formatCoordDD } from '@/engine/math/geo';
 import { sanitizeImageUrl, sanitizeWikipediaUrl } from '@/services/placeDetailsService';
 import type {
@@ -297,30 +298,17 @@ export function formatLocalWallClock(
   const date = new Date(safeMs);
 
   if (timeZone && timeZone.trim()) {
-    try {
-      const tz = timeZone.trim();
-      const timeText = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      }).format(date);
-      const dateText = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-      }).format(date);
-      const zoneParts = new Intl.DateTimeFormat('en-US', {
-        timeZone: tz,
-        hour: '2-digit',
-        timeZoneName: 'short',
-      }).formatToParts(date);
+    const tz = timeZone.trim();
+    const timeFmt = getDateTimeFormatter('timeH23', tz);
+    const dateFmt = timeFmt ? getDateTimeFormatter('weekdayMonthDay', tz) : null;
+    const zoneFmt = dateFmt ? getDateTimeFormatter('zoneShort', tz) : null;
+    if (timeFmt && dateFmt && zoneFmt) {
+      const timeText = timeFmt.format(date);
+      const dateText = dateFmt.format(date);
+      const zoneParts = zoneFmt.formatToParts(date);
       const zoneLabel =
         zoneParts.find((part) => part.type === 'timeZoneName')?.value ?? tz;
       return { timeText, dateText, zoneLabel, isEstimated: false };
-    } catch {
-      // Invalid IANA timezone string: fall through to solar/offset estimate
     }
   }
 
@@ -329,12 +317,8 @@ export function formatLocalWallClock(
       ? utcOffsetSeconds
       : Math.round((Number.isFinite(lon) ? lon : 0) / 15) * 3600;
   const shiftedDate = new Date(safeMs + estOffsetSec * 1000);
-  const dateText = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'UTC',
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-  }).format(shiftedDate);
+  const utcDateFmt = getDateTimeFormatter('weekdayMonthDay', 'UTC');
+  const dateText = utcDateFmt ? utcDateFmt.format(shiftedDate) : '';
 
   return {
     timeText: localSolarTime || '—',
@@ -342,6 +326,27 @@ export function formatLocalWallClock(
     zoneLabel: `Est. ${formatUtcOffsetLabel(estOffsetSec)}`,
     isEstimated: true,
   };
+}
+
+/** Formats a timestamp as local YYYY-MM-DD in the place's IANA timezone (or estimated UTC offset). */
+export function formatLocalIsoDate(
+  dateMs: number,
+  timeZone: string | null | undefined,
+  lon: number,
+  utcOffsetSeconds?: number | null,
+): string {
+  const safeMs = Number.isFinite(dateMs) ? dateMs : Date.now();
+  if (timeZone && timeZone.trim()) {
+    const tzFmt = getDateTimeFormatter('isoDate', timeZone.trim());
+    if (tzFmt) return tzFmt.format(new Date(safeMs));
+  }
+  const estOffsetSec =
+    typeof utcOffsetSeconds === 'number' && Number.isFinite(utcOffsetSeconds)
+      ? utcOffsetSeconds
+      : Math.round((Number.isFinite(lon) ? lon : 0) / 15) * 3600;
+  const shiftedDate = new Date(safeMs + estOffsetSec * 1000);
+  const utcFmt = getDateTimeFormatter('isoDate', 'UTC');
+  return utcFmt ? utcFmt.format(shiftedDate) : shiftedDate.toISOString().slice(0, 10);
 }
 
 /** Formats an ephemeris UTC timestamp in the place's IANA timezone (or UTC if unknown). */
@@ -353,24 +358,12 @@ export function formatInstantInZone(
   const date = new Date(utcMs);
 
   if (timeZone && timeZone.trim()) {
-    try {
-      return new Intl.DateTimeFormat('en-US', {
-        timeZone: timeZone.trim(),
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      }).format(date);
-    } catch {
-      // Fall back to UTC below
-    }
+    const tzFmt = getDateTimeFormatter('timeH23', timeZone.trim());
+    if (tzFmt) return tzFmt.format(date);
   }
 
-  const utcStr = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'UTC',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).format(date);
+  const utcFmt = getDateTimeFormatter('timeH23', 'UTC');
+  const utcStr = utcFmt ? utcFmt.format(date) : '—';
   return `${utcStr} UTC`;
 }
 
@@ -415,14 +408,17 @@ export function formatPressure(hpa: number | null): string {
 }
 
 /** Only call a forecast "Today" when it matches the original local forecast date. */
-export function formatForecastDayLabel(dateIso: string, todayLocal?: string | null): string {
-  if (todayLocal && dateIso === todayLocal) return 'Today';
+export function formatForecastDayLabel(
+  dateIso: string,
+  todayLocal?: string | null,
+  includeMonthDay = false,
+): string {
+  if (!includeMonthDay && todayLocal && dateIso === todayLocal) return 'Today';
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso.trim());
   if (!match) return dateIso;
   const utcMidday = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0);
-  return new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' }).format(
-    new Date(utcMidday),
-  );
+  const fmt = getDateTimeFormatter(includeMonthDay ? 'monthDay' : 'weekdayShort', 'UTC');
+  return fmt ? fmt.format(new Date(utcMidday)) : dateIso;
 }
 
 /** Extracts 'HH:MM' from Open-Meteo location-local ISO ('2026-12-14T06:41'). */

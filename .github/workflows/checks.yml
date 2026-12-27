@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  verify-shard:
     name: verify (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -27,10 +27,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The feature recipes render at desktop size on a software GPU, which is slow on these
-          # runners. Running them beside the rest of the browser tests keeps CI near 11 minutes.
-          - part: suite
-            tests: --ignore=test_features.py
+          # Balanced 4-way split keeping each SwiftShader browser shard near 5-7 minutes.
+          # `flows` uses --ignore so any new tests/e2e/test_*.py file is automatically covered.
+          - part: features
+            tests: test_selfcheck.py test_tier1_features.py
+          - part: responsive
+            tests: test_tier2_responsive.py test_tier3_cross.py test_tier4_workloads.py test_prove_fix.py
+          - part: flows
+            tests: --ignore=test_features.py --ignore=test_selfcheck.py --ignore=test_tier1_features.py --ignore=test_tier2_responsive.py --ignore=test_tier3_cross.py --ignore=test_tier4_workloads.py --ignore=test_prove_fix.py
           - part: recipes
             tests: test_features.py
     steps:
@@ -43,13 +47,18 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Type-check and run unit and static tests
-        if: matrix.part == 'suite'
+        if: matrix.part == 'responsive'
         run: npm run check
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: tests/e2e/requirements.txt
+      - name: Cache Playwright Chromium
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/e2e/requirements.txt') }}
       - name: Install browser test dependencies
         run: |
           python -m pip install -r tests/e2e/requirements.txt
@@ -71,3 +80,16 @@ jobs:
             tests/e2e/artifacts/summary.json
             tests/e2e/artifacts/screenshots/FAIL_*.png
             tests/e2e/artifacts/recipes/
+
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    needs: verify-shard
+    if: always()
+    steps:
+      - name: Check shard results
+        env:
+          RESULT: ${{ needs.verify-shard.result }}
+        run: |
+          echo "verify-shard result: $RESULT"
+          test "$RESULT" = "success"

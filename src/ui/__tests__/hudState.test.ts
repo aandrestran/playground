@@ -1,4 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { ElevationProfileChart } from '@/ui/ElevationProfileChart';
+import { ExplorePanel, JourneyGuide } from '@/ui/explore/ExplorePanel';
 import {
   dismissOnOutsidePointer,
   isMobileViewport,
@@ -14,6 +20,12 @@ import {
   type ActiveHudOverlay,
   type EscapeContext,
 } from '@/ui/hudState';
+import { InspectorCard } from '@/ui/InspectorCard';
+import { LoadingCurtain } from '@/ui/LoadingCurtain';
+import { PhotoLightbox } from '@/ui/PhotoLightbox';
+import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
+import { TimeDeck } from '@/ui/TimeDeck';
+import { TopBar } from '@/ui/TopBar';
 
 const ALL: ActiveHudOverlay[] = ['none', 'views', 'layers', 'tools', 'time'];
 
@@ -261,5 +273,117 @@ describe('DOM contract helpers', () => {
     expect(OVERLAY_ROOTS.views).toBe(OVERLAY_ROOTS.tools);
     expect(OVERLAY_ROOTS.views).toBe(OVERLAY_ROOTS.layers);
     expect(OVERLAY_ROOTS.time).not.toBe(OVERLAY_ROOTS.views);
+  });
+});
+
+describe('HUD memoization and prop stability under 10 Hz telemetry updates', () => {
+  it('wraps hot HUD subtrees in React.memo and renders memoized components cleanly', () => {
+    const REACT_MEMO_TYPE = Symbol.for('react.memo');
+    const memoizedComponents: Array<[string, unknown]> = [
+      ['LoadingCurtain', LoadingCurtain],
+      ['TopBar', TopBar],
+      ['PhotoLightbox', PhotoLightbox],
+      ['ElevationProfileChart', ElevationProfileChart],
+      ['ExplorePanel', ExplorePanel],
+      ['JourneyGuide', JourneyGuide],
+      ['TimeDeck', TimeDeck],
+      ['InspectorCard', InspectorCard],
+      ['PlaceDetailsPanel', PlaceDetailsPanel],
+    ];
+    for (const [name, Component] of memoizedComponents) {
+      expect(
+        (Component as { $$typeof?: symbol }).$$typeof,
+        `${name} should be wrapped in React.memo`,
+      ).toBe(REACT_MEMO_TYPE);
+    }
+
+    const curtainHtml = renderToStaticMarkup(
+      createElement(LoadingCurtain, {
+        progress: { loaded: 9, total: 9, percent: 100, currentAsset: 'Ready', ready: true },
+      }),
+    );
+    expect(curtainHtml).toContain('loading-curtain');
+    expect(curtainHtml).toContain('100%');
+
+    const timeHtml = renderToStaticMarkup(
+      createElement(TimeDeck, {
+        simulationDateMs: Date.parse('2026-03-20T12:00:00Z'),
+        isLiveUtc: false,
+        isPlaying: false,
+        timeScale: 1,
+        subsolarLat: 0,
+        subsolarLon: 0,
+        expanded: false,
+        onToggleExpanded: () => {},
+        onSetLiveUtc: () => {},
+        onTogglePlay: () => {},
+        onSetTimeScale: () => {},
+        onScrubDateMs: () => {},
+      }),
+    );
+    expect(timeHtml).toContain('id="utc-clock"');
+    expect(timeHtml).toContain('2026-03-20');
+  });
+
+  it('passes stable props from App.tsx to memoized HUD components without inline functions, objects, or JSX', () => {
+    const source = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8');
+    const sf = ts.createSourceFile('src/App.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const memoizedTags = new Set([
+      'TopBar',
+      'ControlDrawer',
+      'InspectorCard',
+      'TimeDeck',
+      'PhotoLightbox',
+      'LoadingCurtain',
+    ]);
+
+    const unstable: string[] = [];
+    const checkExpr = (expr: ts.Expression, tag: string, propName: string): void => {
+      if (ts.isParenthesizedExpression(expr)) {
+        checkExpr(expr.expression, tag, propName);
+        return;
+      }
+      if (ts.isConditionalExpression(expr)) {
+        checkExpr(expr.whenTrue, tag, propName);
+        checkExpr(expr.whenFalse, tag, propName);
+        return;
+      }
+      if (ts.isBinaryExpression(expr)) {
+        checkExpr(expr.left, tag, propName);
+        checkExpr(expr.right, tag, propName);
+        return;
+      }
+      if (
+        ts.isArrowFunction(expr) ||
+        ts.isFunctionExpression(expr) ||
+        ts.isObjectLiteralExpression(expr) ||
+        ts.isJsxElement(expr) ||
+        ts.isJsxSelfClosingElement(expr) ||
+        ts.isJsxFragment(expr)
+      ) {
+        const line = sf.getLineAndCharacterOfPosition(expr.getStart(sf)).line + 1;
+        unstable.push(`src/App.tsx:${line} <${tag} ${propName}={...}>`);
+      }
+    };
+
+    const visit = (node: ts.Node): void => {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        const tag = node.tagName.getText(sf);
+        if (memoizedTags.has(tag)) {
+          for (const prop of node.attributes.properties) {
+            if (!ts.isJsxAttribute(prop) || !prop.initializer || !ts.isJsxExpression(prop.initializer)) continue;
+            if (!prop.initializer.expression) continue;
+            checkExpr(prop.initializer.expression, tag, prop.name.getText(sf));
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+
+    expect(
+      unstable,
+      'Stabilize props with useCallback/useMemo in src/App.tsx so React.memo prevents 10 Hz HUD re-renders',
+    ).toEqual([]);
   });
 });

@@ -154,7 +154,7 @@ function createSurfaceSamplers(
   const w = elevImg ? Math.min(2048, elevImg.naturalWidth || 1024) : 1024;
   const h = elevImg ? Math.min(1024, elevImg.naturalHeight || 512) : 512;
 
-  const sampleCanvas = (img: HTMLImageElement | null): Uint8ClampedArray | null => {
+  const sampleRedChannel = (img: HTMLImageElement | null): Uint8Array | null => {
     if (!img) return null;
     const c = document.createElement('canvas');
     c.width = w;
@@ -162,11 +162,19 @@ function createSurfaceSamplers(
     const ctx = c.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
     ctx.drawImage(img, 0, 0, w, h);
-    return ctx.getImageData(0, 0, w, h).data;
+    const rgba = ctx.getImageData(0, 0, w, h).data;
+    const pixelCount = w * h;
+    const red = new Uint8Array(pixelCount);
+    for (let i = 0; i < pixelCount; i++) {
+      red[i] = rgba[i * 4];
+    }
+    c.width = 0;
+    c.height = 0;
+    return red;
   };
 
-  const elevData = sampleCanvas(elevImg);
-  const specData = sampleCanvas(specImg);
+  const elevData = sampleRedChannel(elevImg);
+  const specData = sampleRedChannel(specImg);
 
   // Matches WebGL linear filtering with RepeatWrapping on S and ClampToEdge on T (texel centers on both axes)
   const sampleBilinearElevNorm = (latDeg: number, lonDeg: number): number => {
@@ -182,10 +190,10 @@ function createSurfaceSamplers(
     const tx = fx - Math.floor(fx);
     const ty = fy - Math.floor(fy);
 
-    const r00 = elevData[(y0 * w + x0) * 4] / 255;
-    const r10 = elevData[(y0 * w + x1) * 4] / 255;
-    const r01 = elevData[(y1 * w + x0) * 4] / 255;
-    const r11 = elevData[(y1 * w + x1) * 4] / 255;
+    const r00 = elevData[y0 * w + x0] / 255;
+    const r10 = elevData[y0 * w + x1] / 255;
+    const r01 = elevData[y1 * w + x0] / 255;
+    const r11 = elevData[y1 * w + x1] / 255;
     const top = r00 + (r10 - r00) * tx;
     const bot = r01 + (r11 - r01) * tx;
     return top + (bot - top) * ty;
@@ -199,7 +207,7 @@ function createSurfaceSamplers(
     const v = THREE.MathUtils.clamp((90 - latDeg) / 180, 0, 1);
     const px = Math.floor(u * w) % w;
     const py = Math.min(h - 1, Math.max(0, Math.floor(v * h)));
-    const idx = (py * w + px) * 4;
+    const idx = py * w + px;
 
     const elevNorm = sampleBilinearElevNorm(latDeg, lonDeg);
     // A missing ocean mask reads as land, like its black fallback texture; the DEM readout stays valid.

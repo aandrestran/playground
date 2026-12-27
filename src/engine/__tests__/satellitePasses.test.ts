@@ -188,4 +188,46 @@ describe('selectDisplayPasses and pass UI formatters', () => {
     expect(passPredictionBucket(Date.parse('2026-12-27T12:09:59Z'))).toBe(Date.parse('2026-12-27T12:00:00Z'));
     expect(passPredictionBucket(Date.parse('2026-12-27T12:10:00Z'))).toBe(Date.parse('2026-12-27T12:10:00Z'));
   });
+
+  it('reuses cached Intl.DateTimeFormat instances across repeated formatPassStartTime calls', () => {
+    const OrigDateTimeFormat = Intl.DateTimeFormat;
+    let calls = 0;
+    const SpyDateTimeFormat = new Proxy(OrigDateTimeFormat, {
+      construct(target, args) {
+        calls++;
+        return Reflect.construct(target, args, OrigDateTimeFormat);
+      },
+    });
+    Object.defineProperty(Intl, 'DateTimeFormat', {
+      value: SpyDateTimeFormat,
+      writable: true,
+      configurable: true,
+    });
+
+    try {
+      const ref = Date.parse('2026-12-27T12:00:00Z'); // 21:00 JST on Sun Dec 27
+      for (let i = 0; i < 4; i++) {
+        expect(formatPassStartTime(Date.parse('2026-12-27T14:35:00Z'), ref, 'Asia/Tokyo')).toBe('23:35');
+        expect(formatPassStartTime(Date.parse('2026-12-28T05:14:00Z'), ref, 'Asia/Tokyo')).toBe('Tmrw 14:14');
+        expect(formatPassStartTime(Date.parse('2026-12-29T05:14:00Z'), ref, 'Asia/Tokyo')).toBe('Tue 14:14');
+      }
+      // 12 formatted calls across same-day, tomorrow, and 2-days-out construct at most 3 formatters total
+      expect(calls).toBeLessThanOrEqual(3);
+
+      const beforeInvalid = calls;
+      for (let i = 0; i < 5; i++) {
+        expect(formatPassStartTime(Date.parse('2026-12-27T14:35:00Z'), ref, 'Invalid/NeverCachedZone')).toBe(
+          '14:35 UTC',
+        );
+      }
+      // Negative caching prevents repeated ICU exceptions on subsequent invalid-zone calls (1 failed probe + cached UTC)
+      expect(calls - beforeInvalid).toBeLessThanOrEqual(3);
+    } finally {
+      Object.defineProperty(Intl, 'DateTimeFormat', {
+        value: OrigDateTimeFormat,
+        writable: true,
+        configurable: true,
+      });
+    }
+  });
 });
