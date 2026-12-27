@@ -222,4 +222,39 @@ describe('planetary events from damaged USGS and EONET answers', () => {
       else process.env.TZ = zone;
     }
   });
+
+  it('ranks zone-less EONET geometries in UTC even outside the UTC time zone', async () => {
+    const west = damaged([...VOLCANO, 'geometry'], [
+      { date: '2026-12-13T12:00:00', type: 'Point', coordinates: [10, 20] },
+      { date: '2026-12-13T15:00:00Z', type: 'Point', coordinates: [14.999, 37.751] },
+    ]);
+    const east = damaged([...VOLCANO, 'geometry'], [
+      { date: '2026-12-13T08:00:00Z', type: 'Point', coordinates: [10, 20] },
+      { date: '2026-12-13T12:00:00', type: 'Point', coordinates: [14.999, 37.751] },
+    ]);
+    const zone = process.env.TZ;
+    try {
+      process.env.TZ = 'America/Los_Angeles';
+      for (const path of ['route', 'direct'] as const) {
+        const res = await eventsFor(west, path);
+        expect(res?.naturalEvents?.[0], `LA (${path})`).toMatchObject({
+          lon: 14.999,
+          lat: 37.751,
+          dateIso: '2026-12-13T15:00:00.000Z',
+        });
+      }
+      process.env.TZ = 'Asia/Tokyo';
+      for (const path of ['route', 'direct'] as const) {
+        const res = await eventsFor(east, path);
+        expect(res?.naturalEvents?.[0], `Tokyo (${path})`).toMatchObject({
+          lon: 14.999,
+          lat: 37.751,
+          dateIso: '2026-12-13T12:00:00.000Z',
+        });
+      }
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
 });
