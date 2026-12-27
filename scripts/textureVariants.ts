@@ -92,7 +92,8 @@ export function qualityForMap(
   originalUrl: string,
   qualityByMap: Readonly<Record<string, number>> = VARIANT_QUALITY_BY_MAP,
 ): number {
-  return qualityByMap[originalUrl] ?? DEFAULT_WEBP_QUALITY;
+  const normalizedUrl = '/' + originalUrl.replace(/^\/+/, '');
+  return qualityByMap[originalUrl] ?? qualityByMap[normalizedUrl] ?? DEFAULT_WEBP_QUALITY;
 }
 
 export function hashSourceBytes(sourceBytes: Buffer): string {
@@ -125,12 +126,36 @@ function cacheFileName(url: string, key: string): string {
   return `${cacheFilePrefix(url)}-${key}.webp`;
 }
 
-function isValidWebpBuffer(buffer: Buffer): boolean {
-  return (
-    buffer.length >= 12 &&
-    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
-  );
+const WEBP_FIRST_CHUNKS = new Set(['VP8 ', 'VP8L', 'VP8X']);
+
+/** Pure-JS structural RIFF/WebP container and chunk-boundary validator (zero Sharp import on warm cache hits). */
+export function isValidWebpBuffer(buffer: Buffer): boolean {
+  if (buffer.length < 20) return false;
+  if (buffer.subarray(0, 4).toString('ascii') !== 'RIFF') return false;
+  if (buffer.subarray(8, 12).toString('ascii') !== 'WEBP') return false;
+
+  const riffSize = buffer.readUInt32LE(4);
+  if (riffSize < 12 || riffSize + 8 !== buffer.length) return false;
+
+  const firstFourCC = buffer.subarray(12, 16).toString('ascii');
+  if (!WEBP_FIRST_CHUNKS.has(firstFourCC)) return false;
+
+  let offset = 12;
+  let hasImageChunk = false;
+  while (offset < buffer.length) {
+    if (offset + 8 > buffer.length) return false;
+    const fourCC = buffer.subarray(offset, offset + 4).toString('ascii');
+    const chunkSize = buffer.readUInt32LE(offset + 4);
+    if (chunkSize === 0 && offset === 12) return false;
+    if ((fourCC === 'VP8 ' || fourCC === 'VP8L') && chunkSize > 0) {
+      hasImageChunk = true;
+    }
+    const nextOffset = offset + 8 + chunkSize + (chunkSize & 1);
+    if (nextOffset > buffer.length) return false;
+    offset = nextOffset;
+  }
+
+  return offset === buffer.length && hasImageChunk;
 }
 
 async function readCachedVariant(cachePath: string): Promise<Buffer | null> {
@@ -143,6 +168,7 @@ async function readCachedVariant(cachePath: string): Promise<Buffer | null> {
 }
 
 async function writeCachedVariant(cacheDir: string, url: string, key: string, buffer: Buffer): Promise<void> {
+  if (!isValidWebpBuffer(buffer)) return;
   const prefix = cacheFilePrefix(url);
   const finalName = `${prefix}-${key}.webp`;
   const finalPath = join(cacheDir, finalName);
@@ -236,7 +262,7 @@ export function textureVariants(options: TextureVariantsOptions = {}): Plugin {
   const widths = options.widths ?? VARIANT_WIDTHS;
   const qualityByMap = options.qualityByMap ?? VARIANT_QUALITY_BY_MAP;
   const effort = options.effort ?? DEFAULT_WEBP_EFFORT;
-  const resolveVariantUrl = options.variantUrl ?? textureUrl;
+  const resolveVariantUrl = options.variantUrl ?? ((orig: string, width: number) => textureUrl('/' + orig.replace(/^\/+/, ''), width));
   const sharpVersion = options.sharpVersion ?? readInstalledSharpVersion();
   const cacheSchemaVersion = options.cacheSchemaVersion ?? CACHE_SCHEMA_VERSION;
   const loadSharp: SharpLoader = options.loadSharp ?? (() => import('sharp').then((mod) => mod.default));
@@ -249,7 +275,7 @@ export function textureVariants(options: TextureVariantsOptions = {}): Plugin {
     const quality = qualityForMap(original, qualityByMap);
     const group: VariantSpec[] = [];
     for (const width of widths) {
-      const url = resolveVariantUrl(original, width);
+      const url = '/' + resolveVariantUrl(original, width).replace(/^\/+/, '');
       const spec: VariantSpec = { url, source, width, quality };
       variantsByUrl.set(url, spec);
       group.push(spec);
@@ -259,7 +285,13 @@ export function textureVariants(options: TextureVariantsOptions = {}): Plugin {
 
   let sharpPromise: Promise<typeof import('sharp').default> | null = null;
   function getSharp(): Promise<typeof import('sharp').default> {
-    sharpPromise ??= loadSharp();
+    if (!sharpPromise) {
+      const pending = loadSharp().catch((err) => {
+        if (sharpPromise === pending) sharpPromise = null;
+        throw err;
+      });
+      sharpPromise = pending;
+    }
     return sharpPromise;
   }
 
@@ -335,14 +367,20 @@ export function textureVariants(options: TextureVariantsOptions = {}): Plugin {
         const url = req.url?.split('?')[0] ?? '';
         const variant = variantsByUrl.get(url);
         if (!variant) return next();
+        let pending: Promise<Buffer> | undefined;
         try {
-          const pending = inMemory.get(url) ?? resolveSingleVariant(variant);
-          inMemory.set(url, pending);
+          pending = inMemory.get(url);
+          if (!pending) {
+            pending = resolveSingleVariant(variant);
+            inMemory.set(url, pending);
+          }
           const body = await pending;
           res.setHeader('Content-Type', 'image/webp');
           res.end(body);
         } catch (error) {
-          inMemory.delete(url);
+          if (pending && inMemory.get(url) === pending) {
+            inMemory.delete(url);
+          }
           next(error);
         }
       });

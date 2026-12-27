@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,7 @@ import {
   VARIANT_WIDTHS,
   computeVariantCacheKey,
   hashSourceBytes,
+  isValidWebpBuffer,
   qualityForMap,
   readInstalledSharpVersion,
   textureVariants,
@@ -121,6 +122,7 @@ function attachMiddleware(plugin: Plugin): Middleware {
 async function invokeMiddleware(
   middleware: Middleware,
   url: string,
+  onNext?: (err?: unknown) => void,
 ): Promise<{ nextCalled: boolean; nextError: unknown; headers: Record<string, string>; body: Buffer | null }> {
   const headers: Record<string, string> = {};
   let body: Buffer | null = null;
@@ -140,6 +142,7 @@ async function invokeMiddleware(
   await middleware(req, res, (err?: unknown) => {
     nextCalled = true;
     nextError = err;
+    onNext?.(err);
   });
 
   return { nextCalled, nextError, headers, body };
@@ -593,5 +596,393 @@ describe('textureVariants build cache, single-decode, and dev middleware', () =>
     const meta = await sharp(recovered.body!).metadata();
     expect(meta.width).toBe(32);
     expect(meta.height).toBe(16);
+  });
+
+  it('rejects all RIFF-prefixed corrupt/truncated cache entries, heals disk cache, and accepts VP8X RGBA and odd-chunk VP8L', async () => {
+    const root = await makeTempDir('terra-tv-riff-heal-');
+    const publicDir = join(root, 'public');
+    const cacheDir = join(root, 'cache');
+    await mkdir(join(publicDir, 'textures'), { recursive: true });
+
+    const mapUrl = '/textures/earth_day_8k.webp';
+    const sourceBuf = await makeRgbWebp(128, 64, 55);
+    await writeFile(join(publicDir, 'textures/earth_day_8k.webp'), sourceBuf);
+
+    const baseOpts: TextureVariantsOptions = {
+      publicDir,
+      cacheDir,
+      maps: [mapUrl],
+      widths: [64],
+      variantUrl: (orig, w) => orig.replace('_8k.', `_${w}w.`),
+    };
+
+    const initialAssets = await runGenerateBundle(textureVariants(baseOpts));
+    const referenceBuf = initialAssets.get('textures/earth_day_64w.webp')!;
+    expect(isValidWebpBuffer(referenceBuf)).toBe(true);
+
+    const entries = await readdir(cacheDir);
+    expect(entries).toHaveLength(1);
+    const cachePath = join(cacheDir, entries[0]);
+
+    // Case (i): 12-byte RIFF/WEBP header-only buffers.
+    const header12ByteDeclaredLarge = Buffer.alloc(12);
+    header12ByteDeclaredLarge.write('RIFF', 0, 'ascii');
+    header12ByteDeclaredLarge.writeUInt32LE(5000, 4);
+    header12ByteDeclaredLarge.write('WEBP', 8, 'ascii');
+
+    const header12ByteMatchingSize = Buffer.alloc(12);
+    header12ByteMatchingSize.write('RIFF', 0, 'ascii');
+    header12ByteMatchingSize.writeUInt32LE(4, 4);
+    header12ByteMatchingSize.write('WEBP', 8, 'ascii');
+    expect(isValidWebpBuffer(header12ByteMatchingSize)).toBe(false);
+
+    // Case (v): Forged matching RIFF size (16 + 8 === 24) with overflowing VP8 chunk size (99999).
+    const forgedOverflowChunk = Buffer.alloc(24);
+    forgedOverflowChunk.write('RIFF', 0, 'ascii');
+    forgedOverflowChunk.writeUInt32LE(16, 4);
+    forgedOverflowChunk.write('WEBP', 8, 'ascii');
+    forgedOverflowChunk.write('VP8 ', 12, 'ascii');
+    forgedOverflowChunk.writeUInt32LE(99999, 16);
+
+    // Extra structural negatives: empty buffer, zero-size first chunk, and VP8X-only without image chunk.
+    const zeroFirstChunk = Buffer.alloc(20);
+    zeroFirstChunk.write('RIFF', 0, 'ascii');
+    zeroFirstChunk.writeUInt32LE(12, 4);
+    zeroFirstChunk.write('WEBP', 8, 'ascii');
+    zeroFirstChunk.write('VP8 ', 12, 'ascii');
+    zeroFirstChunk.writeUInt32LE(0, 16);
+
+    const vp8xWithoutImageChunk = Buffer.alloc(30);
+    vp8xWithoutImageChunk.write('RIFF', 0, 'ascii');
+    vp8xWithoutImageChunk.writeUInt32LE(22, 4);
+    vp8xWithoutImageChunk.write('WEBP', 8, 'ascii');
+    vp8xWithoutImageChunk.write('VP8X', 12, 'ascii');
+    vp8xWithoutImageChunk.writeUInt32LE(10, 16);
+
+    expect(isValidWebpBuffer(Buffer.alloc(0))).toBe(false);
+    expect(isValidWebpBuffer(zeroFirstChunk)).toBe(false);
+    expect(isValidWebpBuffer(vp8xWithoutImageChunk)).toBe(false);
+
+    const corruptCases: Array<{ name: string; payload: Buffer }> = [
+      { name: '12-byte RIFF/WEBP header-only', payload: header12ByteDeclaredLarge },
+      { name: '50% truncated real WebP', payload: referenceBuf.subarray(0, Math.floor(referenceBuf.length / 2)) },
+      { name: '-1 B truncated real WebP', payload: referenceBuf.subarray(0, referenceBuf.length - 1) },
+      { name: 'trailing-junk WebP', payload: Buffer.concat([referenceBuf, Buffer.from('trailing-junk-payload-123')]) },
+      { name: 'forged matching-RIFF-size with overflowing VP8 chunk', payload: forgedOverflowChunk },
+    ];
+
+    for (const { name, payload } of corruptCases) {
+      expect(isValidWebpBuffer(payload), `${name} must fail isValidWebpBuffer`).toBe(false);
+      await writeFile(cachePath, payload);
+
+      const spy = createTrackingSharp();
+      const assets = await runGenerateBundle(textureVariants({ ...baseOpts, loadSharp: spy.loadSharp }));
+      expect(spy.sourceDecodeCalls, `${name} must trigger Sharp re-encode`).toHaveLength(1);
+
+      const emitted = assets.get('textures/earth_day_64w.webp')!;
+      expect(emitted.equals(referenceBuf), `${name} must emit healed reference bytes`).toBe(true);
+      const decoded = await sharp(emitted).raw().toBuffer({ resolveWithObject: true });
+      expect(decoded.info.width).toBe(64);
+      expect(decoded.info.height).toBe(32);
+
+      const healedDisk = await readFile(cachePath);
+      expect(isValidWebpBuffer(healedDisk), `${name} must heal disk cache`).toBe(true);
+      expect(healedDisk.equals(referenceBuf), `${name} healed disk file must match reference`).toBe(true);
+
+      const warmLoadSharp = vi.fn(async () => {
+        throw new Error(`Sharp must not load on warm hit after healing ${name}`);
+      });
+      const warmAssets = await runGenerateBundle(textureVariants({ ...baseOpts, loadSharp: warmLoadSharp }));
+      expect(warmLoadSharp).not.toHaveBeenCalled();
+      expect(warmAssets.get('textures/earth_day_64w.webp')!.equals(referenceBuf)).toBe(true);
+    }
+
+    // Verify configureServer() also rejects a -1 B truncated cache entry and heals disk cache.
+    await writeFile(cachePath, referenceBuf.subarray(0, referenceBuf.length - 1));
+    const devSpy = createTrackingSharp();
+    const middleware = attachMiddleware(textureVariants({ ...baseOpts, loadSharp: devSpy.loadSharp }));
+    const devRes = await invokeMiddleware(middleware, '/textures/earth_day_64w.webp');
+    expect(devSpy.sourceDecodeCalls).toHaveLength(1);
+    expect(devRes.nextCalled).toBe(false);
+    expect(devRes.headers['content-type']).toBe('image/webp');
+    expect(devRes.body!.equals(referenceBuf)).toBe(true);
+    expect((await readFile(cachePath)).equals(referenceBuf)).toBe(true);
+
+    // Case (vi): Valid VP8X RGBA and lossless VP8L (with odd chunk size) pass isValidWebpBuffer with 0 false negatives.
+    const vp8xRgba = await sharp(await makeRgbaPng(48, 24, 9))
+      .webp({ quality: 80, effort: 4 })
+      .toBuffer();
+    expect(vp8xRgba.subarray(12, 16).toString('ascii')).toBe('VP8X');
+    expect(isValidWebpBuffer(vp8xRgba)).toBe(true);
+
+    let oddChunkVp8l: Buffer | null = null;
+    for (let width = 17; width <= 64; width++) {
+      const height = 13;
+      const raw = Buffer.alloc(width * height * 3);
+      for (let i = 0; i < raw.length; i++) {
+        raw[i] = (i * 37 + width * 13) & 255;
+      }
+      const candidate = await sharp(raw, { raw: { width, height, channels: 3 } })
+        .webp({ lossless: true, effort: 2 })
+        .toBuffer();
+      if (candidate.subarray(12, 16).toString('ascii') === 'VP8L' && (candidate.readUInt32LE(16) & 1) === 1) {
+        oddChunkVp8l = candidate;
+        break;
+      }
+    }
+    expect(oddChunkVp8l, 'expected Sharp to produce a lossless VP8L buffer with odd chunk size').not.toBeNull();
+    expect(isValidWebpBuffer(oddChunkVp8l!)).toBe(true);
+    expect(isValidWebpBuffer(oddChunkVp8l!.subarray(0, oddChunkVp8l!.length - 1))).toBe(false);
+
+    // Verify warm cache hits with VP8X RGBA and odd-chunk lossless VP8L buffers require 0 Sharp calls.
+    for (const validSpecialBuf of [vp8xRgba, oddChunkVp8l!]) {
+      await writeFile(cachePath, validSpecialBuf);
+      const neverLoadSharp = vi.fn(async () => {
+        throw new Error('Sharp should not load for valid cached VP8X/VP8L WebP');
+      });
+      const hitAssets = await runGenerateBundle(textureVariants({ ...baseOpts, loadSharp: neverLoadSharp }));
+      expect(neverLoadSharp).not.toHaveBeenCalled();
+      expect(hitAssets.get('textures/earth_day_64w.webp')!.equals(validSpecialBuf)).toBe(true);
+    }
+  });
+
+  it('refuses to persist invalid or truncated WebP buffers in writeCachedVariant()', async () => {
+    const root = await makeTempDir('terra-tv-write-guard-');
+    const publicDir = join(root, 'public');
+    const cacheDir = join(root, 'cache');
+    await mkdir(join(publicDir, 'textures'), { recursive: true });
+    await writeFile(join(publicDir, 'textures/earth_day_8k.webp'), await makeRgbWebp(64, 32, 21));
+
+    const truncated12B = Buffer.alloc(12);
+    truncated12B.write('RIFF', 0, 'ascii');
+    truncated12B.writeUInt32LE(5000, 4);
+    truncated12B.write('WEBP', 8, 'ascii');
+
+    const badSharp = ((input?: Parameters<typeof sharp>[0], options?: Parameters<typeof sharp>[1]) => {
+      const instance = sharp(input, options);
+      instance.toBuffer = (async () => truncated12B) as unknown as typeof instance.toBuffer;
+      return instance;
+    }) as typeof sharp;
+
+    await runGenerateBundle(
+      textureVariants({
+        publicDir,
+        cacheDir,
+        maps: ['/textures/earth_day_8k.webp'],
+        widths: [32],
+        variantUrl: (orig, w) => orig.replace('_8k.', `_${w}w.`),
+        loadSharp: async () => badSharp,
+      }),
+    );
+
+    const diskEntries = await readdir(cacheDir).catch(() => []);
+    expect(diskEntries).toEqual([]);
+  });
+
+  it('does not evict a newer recovering in-flight promise during concurrent configureServer() error eviction', async () => {
+    const root = await makeTempDir('terra-tv-dev-race-');
+    const publicDir = join(root, 'public');
+    const cacheDir = join(root, 'cache');
+    await mkdir(join(publicDir, 'textures'), { recursive: true });
+    await writeFile(join(publicDir, 'textures/earth_day_8k.webp'), await makeRgbWebp(64, 32, 31));
+
+    const createDeferred = <T>() => {
+      let resolve!: (value: T | PromiseLike<T>) => void;
+      let reject!: (reason?: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const firstEncodeStarted = createDeferred<void>();
+    const firstEncodeGate = createDeferred<void>();
+    const secondEncodeStarted = createDeferred<void>();
+    const secondEncodeGate = createDeferred<void>();
+    let encodeCalls = 0;
+
+    const controlledSharp = ((input?: Parameters<typeof sharp>[0], options?: Parameters<typeof sharp>[1]) => {
+      const instance = sharp(input, options);
+      const originalToBuffer = instance.toBuffer.bind(instance);
+      instance.toBuffer = (async (...args: Parameters<typeof instance.toBuffer>) => {
+        const callIndex = ++encodeCalls;
+        if (callIndex === 1) {
+          firstEncodeStarted.resolve();
+          await firstEncodeGate.promise;
+        } else if (callIndex === 2) {
+          secondEncodeStarted.resolve();
+          await secondEncodeGate.promise;
+        }
+        return originalToBuffer(...args);
+      }) as typeof instance.toBuffer;
+      return instance;
+    }) as typeof sharp;
+
+    const middleware = attachMiddleware(
+      textureVariants({
+        publicDir,
+        cacheDir,
+        maps: ['/textures/earth_day_8k.webp'],
+        widths: [32],
+        variantUrl: (orig, w) => orig.replace('_8k.', `_${w}w.`),
+        loadSharp: async () => controlledSharp,
+      }),
+    );
+
+    let req3Promise: ReturnType<typeof invokeMiddleware> | undefined;
+    // Start req1 & req2 concurrently on the same failing promise p1.
+    // Inside req1's next(err) callback — after req1 evicts p1 and BEFORE req2's catch runs — start req3 (creating p2).
+    const req1Promise = invokeMiddleware(middleware, '/textures/earth_day_32w.webp?req=1', () => {
+      req3Promise = invokeMiddleware(middleware, '/textures/earth_day_32w.webp?req=3');
+    });
+    const req2Promise = invokeMiddleware(middleware, '/textures/earth_day_32w.webp?req=2');
+
+    await firstEncodeStarted.promise;
+    expect(encodeCalls).toBe(1);
+
+    firstEncodeGate.reject(new Error('transient encode error'));
+    const [res1, res2] = await Promise.all([req1Promise, req2Promise]);
+    expect(res1.nextCalled).toBe(true);
+    expect(res1.nextError).toBeInstanceOf(Error);
+    expect(res2.nextCalled).toBe(true);
+    expect(res2.nextError).toBeInstanceOf(Error);
+    expect(req3Promise).toBeDefined();
+
+    // Wait for req3's recovering encode (p2) to start, then send req4 concurrently.
+    // Because req2's catch checked inMemory.get(url) === pending, p2 is still cached and req4 must coalesce onto p2.
+    await secondEncodeStarted.promise;
+    const req4Promise = invokeMiddleware(middleware, '/textures/earth_day_32w.webp?req=4');
+
+    secondEncodeGate.resolve();
+    const [res3, res4] = await Promise.all([req3Promise!, req4Promise]);
+
+    expect(res3.nextCalled).toBe(false);
+    expect(res4.nextCalled).toBe(false);
+    expect(res3.headers['content-type']).toBe('image/webp');
+    expect(res4.headers['content-type']).toBe('image/webp');
+    expect(res3.body!.equals(res4.body!)).toBe(true);
+    expect(encodeCalls).toBe(2);
+
+    const meta = await sharp(res3.body!).metadata();
+    expect(meta.width).toBe(32);
+    expect(meta.height).toBe(16);
+  });
+
+  it('recovers after a transient loadSharp() rejection in getSharp() and caches the resolved loader thereafter', async () => {
+    const root = await makeTempDir('terra-tv-sharp-recover-');
+    const publicDir = join(root, 'public');
+    const cacheDir = join(root, 'cache');
+    await mkdir(join(publicDir, 'textures'), { recursive: true });
+    await writeFile(join(publicDir, 'textures/earth_day_8k.webp'), await makeRgbWebp(64, 32, 37));
+
+    // 1. Recovery in configureServer() + reuse of resolved sharpPromise on a subsequent uncached width.
+    let devLoadAttempts = 0;
+    const devLoadSharp = vi.fn(async () => {
+      devLoadAttempts++;
+      if (devLoadAttempts === 1) {
+        throw new Error('transient sharp load failure');
+      }
+      return sharp;
+    });
+
+    const middleware = attachMiddleware(
+      textureVariants({
+        publicDir,
+        cacheDir,
+        maps: ['/textures/earth_day_8k.webp'],
+        widths: [16, 32],
+        variantUrl: (orig, w) => orig.replace('_8k.', `_${w}w.`),
+        loadSharp: devLoadSharp,
+      }),
+    );
+
+    const first = await invokeMiddleware(middleware, '/textures/earth_day_32w.webp');
+    expect(first.nextCalled).toBe(true);
+    expect((first.nextError as Error)?.message).toBe('transient sharp load failure');
+    expect(devLoadSharp).toHaveBeenCalledTimes(1);
+
+    const second = await invokeMiddleware(middleware, '/textures/earth_day_32w.webp');
+    expect(second.nextCalled).toBe(false);
+    expect(second.headers['content-type']).toBe('image/webp');
+    expect(devLoadSharp).toHaveBeenCalledTimes(2);
+    expect((await sharp(second.body!).metadata()).width).toBe(32);
+
+    const third = await invokeMiddleware(middleware, '/textures/earth_day_16w.webp');
+    expect(third.nextCalled).toBe(false);
+    expect(third.headers['content-type']).toBe('image/webp');
+    expect(devLoadSharp).toHaveBeenCalledTimes(2);
+    expect((await sharp(third.body!).metadata()).width).toBe(16);
+
+    // 2. Recovery in generateBundle() on the same plugin instance.
+    let buildLoadAttempts = 0;
+    const buildLoadSharp = vi.fn(async () => {
+      buildLoadAttempts++;
+      if (buildLoadAttempts === 1) {
+        throw new Error('transient build sharp failure');
+      }
+      return sharp;
+    });
+    const buildPlugin = textureVariants({
+      publicDir,
+      cacheDir: join(root, 'build-cache'),
+      maps: ['/textures/earth_day_8k.webp'],
+      widths: [32],
+      variantUrl: (orig, w) => orig.replace('_8k.', `_${w}w.`),
+      loadSharp: buildLoadSharp,
+    });
+
+    await expect(runGenerateBundle(buildPlugin)).rejects.toThrow('transient build sharp failure');
+    expect(buildLoadSharp).toHaveBeenCalledTimes(1);
+
+    const recoveredAssets = await runGenerateBundle(buildPlugin);
+    expect(buildLoadSharp).toHaveBeenCalledTimes(2);
+    const meta = await sharp(recoveredAssets.get('textures/earth_day_32w.webp')!).metadata();
+    expect(meta.width).toBe(32);
+    expect(meta.height).toBe(16);
+  });
+
+  it('normalizes leading slashes for custom slash-less options.maps in configureServer() and qualityForMap()', async () => {
+    const root = await makeTempDir('terra-tv-slashless-');
+    const publicDir = join(root, 'public');
+    const cacheDir = join(root, 'cache');
+    await mkdir(join(publicDir, 'textures'), { recursive: true });
+    await writeFile(join(publicDir, 'textures/earth_clouds_8k.webp'), await makeRgbWebp(64, 32, 43));
+    await writeFile(join(publicDir, 'textures/earth_day_8k.webp'), await makeSmoothWebp(128, 64, [24, 68, 128]));
+
+    expect(qualityForMap('textures/earth_clouds_8k.webp')).toBe(78);
+
+    // Custom slash-less maps + slash-less variantUrl.
+    const customMiddleware = attachMiddleware(
+      textureVariants({
+        publicDir,
+        cacheDir,
+        maps: ['textures/earth_clouds_8k.webp'],
+        widths: [32],
+        variantUrl: (orig, w) => orig.replace('_8k.', `_${w}w.`),
+      }),
+    );
+    const customRes = await invokeMiddleware(customMiddleware, '/textures/earth_clouds_32w.webp');
+    expect(customRes.nextCalled).toBe(false);
+    expect(customRes.headers['content-type']).toBe('image/webp');
+    const customMeta = await sharp(customRes.body!).metadata();
+    expect(customMeta.width).toBe(32);
+    expect(customMeta.height).toBe(16);
+
+    // Custom slash-less maps + default variantUrl (textureUrl).
+    const defaultUrlMiddleware = attachMiddleware(
+      textureVariants({
+        publicDir,
+        cacheDir,
+        maps: ['textures/earth_day_8k.webp'],
+        widths: [2048],
+      }),
+    );
+    const defaultRes = await invokeMiddleware(defaultUrlMiddleware, '/textures/earth_day_2k.webp');
+    expect(defaultRes.nextCalled).toBe(false);
+    expect(defaultRes.headers['content-type']).toBe('image/webp');
+    const defaultMeta = await sharp(defaultRes.body!).metadata();
+    expect(defaultMeta.width).toBe(2048);
+    expect(defaultMeta.height).toBe(1024);
   });
 });
