@@ -788,27 +788,44 @@ export class EarthEngine {
     nowPerfMs = performance.now(),
     wallNowMs = Date.now(),
   ): number {
+    const baseMs = Number.isFinite(this.simulationDateMs)
+      ? THREE.MathUtils.clamp(this.simulationDateMs, MIN_SIM_DATE_MS, MAX_SIM_DATE_MS)
+      : MIN_SIM_DATE_MS;
     if (!this.isPlaying) {
-      return this.simulationDateMs;
+      return baseMs;
     }
     if (this.isLiveUtc) {
+      if (!Number.isFinite(wallNowMs)) {
+        return baseMs;
+      }
       return THREE.MathUtils.clamp(wallNowMs, MIN_SIM_DATE_MS, MAX_SIM_DATE_MS);
     }
     const rawDtMs =
       Number.isFinite(nowPerfMs) && Number.isFinite(this.lastFrameMs)
         ? Math.max(0, nowPerfMs - this.lastFrameMs)
         : 0;
-    return THREE.MathUtils.clamp(
-      this.simulationDateMs + rawDtMs * this.timeScale,
-      MIN_SIM_DATE_MS,
-      MAX_SIM_DATE_MS,
-    );
+    const safeScale = Number.isFinite(this.timeScale) ? this.timeScale : 0;
+    const deltaMs = rawDtMs === 0 || safeScale === 0 ? 0 : rawDtMs * safeScale;
+    const projected = baseMs + deltaMs;
+    if (!Number.isFinite(projected)) {
+      if (projected > 0) return MAX_SIM_DATE_MS;
+      if (projected < 0) return MIN_SIM_DATE_MS;
+      return baseMs;
+    }
+    return THREE.MathUtils.clamp(projected, MIN_SIM_DATE_MS, MAX_SIM_DATE_MS);
+  }
+
+  private advanceLastFrameMs(nowMs: number): void {
+    if (!Number.isFinite(nowMs)) return;
+    this.lastFrameMs = Number.isFinite(this.lastFrameMs)
+      ? Math.max(this.lastFrameMs, nowMs)
+      : nowMs;
   }
 
   private settleSimulationClock(): void {
     const nowMs = performance.now();
     this.simulationDateMs = this.currentSimulationDateMs(nowMs);
-    this.lastFrameMs = nowMs;
+    this.advanceLastFrameMs(nowMs);
   }
 
   private syncSceneUniforms(simDate: Date, astro: AstronomyState, shaderTime: number): void {
@@ -907,7 +924,7 @@ export class EarthEngine {
     this.stopLoop();
     // Rebaseline timing after asset load so Frame 1 never accumulates load-duration dt or 0 FPS
     const startNow = performance.now();
-    this.lastFrameMs = startNow;
+    this.advanceLastFrameMs(startNow);
     this.fpsWindowStart = startNow;
     this.fpsSamples = 0;
 
@@ -934,11 +951,14 @@ export class EarthEngine {
       const workStart = performance.now();
 
       try {
-        const rawDtMs = Math.max(0, nowMs - this.lastFrameMs);
+        const rawDtMs =
+          Number.isFinite(nowMs) && Number.isFinite(this.lastFrameMs)
+            ? Math.max(0, nowMs - this.lastFrameMs)
+            : 0;
         const dtSec = Math.min(rawDtMs / 1000, 0.12);
         // Advance simulation clock using the actual unclamped frame duration so slow GPUs stay accurate
         this.simulationDateMs = this.currentSimulationDateMs(nowMs);
-        this.lastFrameMs = nowMs;
+        this.advanceLastFrameMs(nowMs);
         this.elapsedSec += dtSec;
         const shaderTime = this.elapsedSec % SHADER_TIME_PERIOD_SEC;
 
@@ -1135,7 +1155,7 @@ export class EarthEngine {
   private handleVisibilityChange = (): void => {
     if (!document.hidden) {
       // Prevent multi-minute simulation clock jumps when returning to a backgrounded tab
-      this.lastFrameMs = performance.now();
+      this.advanceLastFrameMs(performance.now());
     }
   };
 
@@ -1416,6 +1436,7 @@ export class EarthEngine {
 
   /** Set the whole clock at once. Set part by part, a running clock moves between the parts. */
   private setClock(dateMs: number, scale: number, playing: boolean): void {
+    if (!Number.isFinite(dateMs) || !Number.isFinite(scale)) return;
     this.settleSimulationClock();
     this.isLiveUtc = false;
     this.isPlaying = playing;

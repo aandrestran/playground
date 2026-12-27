@@ -27,7 +27,8 @@ const GROUND_TRACK_CACHE_STEPS = 185;
 const GROUND_TRACK_MAX_CACHE_VERTS = GROUND_TRACK_CACHE_STEPS + 1;
 const GROUND_TRACK_MAX_SLICE_VERTS = GROUND_TRACK_MAX_CACHE_VERTS + 2;
 const GROUND_TRACK_REBUILD_MIN_WALL_MS = 250;
-const DISCRETE_JUMP_BYPASS_MS = 6 * 3_600_000;
+const MIN_DISCRETE_JUMP_MS = 30 * 60_000;
+const MAX_CONTINUOUS_TIME_SCALE = 120_000;
 
 const ORIGIN = new THREE.Vector3(0, 0, 0);
 const UP_Y = new THREE.Vector3(0, 1, 0);
@@ -218,7 +219,8 @@ export class SatelliteSystem {
   private groundTrackNoradId: number | null = null;
   private lastGroundTrackWallMs = -Infinity;
   private lastGroundTrackRadius = 0;
-  private lastUpdateSimMs = Number.NaN;
+  private lastVisibleSimMs = Number.NaN;
+  private lastVisibleWallMs = Number.NaN;
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpTrackVec = new THREE.Vector3();
@@ -476,9 +478,12 @@ export class SatelliteSystem {
   }
 
   public setSelected(noradId: number | null): void {
+    const selectionChanged = noradId !== this.selectedNoradId;
     this.selectedNoradId = noradId;
-    this.groundTrackNoradId = null;
-    this.groundTrackCacheCount = 0;
+    if (selectionChanged) {
+      this.groundTrackNoradId = null;
+      this.groundTrackCacheCount = 0;
+    }
     for (const [id, state] of this.sats.entries()) {
       const isSelected = id === noradId;
       const mat = state.orbitLine.material as THREE.LineBasicMaterial;
@@ -591,9 +596,16 @@ export class SatelliteSystem {
     const gmst = gstime(date);
     const nowMs = date.getTime();
     const wallNowMs = performance.now();
+    const wallDtMs = Number.isFinite(this.lastVisibleWallMs)
+      ? Math.max(0, wallNowMs - this.lastVisibleWallMs)
+      : Infinity;
+    const maxContinuousStepMs = Math.max(
+      MIN_DISCRETE_JUMP_MS,
+      wallDtMs * MAX_CONTINUOUS_TIME_SCALE,
+    );
     const isDiscreteJump =
-      Number.isFinite(this.lastUpdateSimMs) &&
-      Math.abs(nowMs - this.lastUpdateSimMs) > DISCRETE_JUMP_BYPASS_MS;
+      Number.isFinite(this.lastVisibleSimMs) &&
+      Math.abs(nowMs - this.lastVisibleSimMs) > maxContinuousStepMs;
     const scaleFactor = THREE.MathUtils.clamp((cameraDistance - 0.8) * 0.68, 0.48, 2.2);
 
     let selectedState: TrackedSatState | null = null;
@@ -770,7 +782,10 @@ export class SatelliteSystem {
       this.groundTrackGroup.visible = false;
     }
 
-    this.lastUpdateSimMs = nowMs;
+    if (visible && Number.isFinite(nowMs) && Number.isFinite(wallNowMs)) {
+      this.lastVisibleSimMs = nowMs;
+      this.lastVisibleWallMs = wallNowMs;
+    }
   }
 
   private rebuildGroundTrackCache(

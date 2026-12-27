@@ -160,7 +160,11 @@ function createSurfaceSamplers(
     c.width = w;
     c.height = h;
     const ctx = c.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return null;
+    if (!ctx) {
+      c.width = 0;
+      c.height = 0;
+      return null;
+    }
     ctx.drawImage(img, 0, 0, w, h);
     const rgba = ctx.getImageData(0, 0, w, h).data;
     const pixelCount = w * h;
