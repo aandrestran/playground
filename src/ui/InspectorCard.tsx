@@ -4,6 +4,7 @@ import { formatCoordDD } from '@/engine/math/geo';
 import { classifyMagnitudeTier } from '@/services/planetaryEventsService';
 import '@/styles/place.css';
 import type { SatellitePassSource } from '@/engine/satellitePasses';
+import { computeSatelliteFootprint } from '@/engine/satelliteFootprint';
 import type {
   MeasurementEndpoint,
   MeasurementTelemetry,
@@ -426,6 +427,7 @@ export function InspectorCard({
 
   // 3. Satellite Telemetry Card
   if (selectedSatellite) {
+    const footprint = computeSatelliteFootprint(selectedSatellite.altitudeKm);
     return (
       <section id="inspector-card" className="inspector-card glass-panel hud-interactive" aria-label="Satellite telemetry inspector">
         <div className="inspector-head">
@@ -470,6 +472,22 @@ export function InspectorCard({
             <span className="metric-value mono">
               {selectedSatellite.periodMin.toFixed(1)} min ({selectedSatellite.inclinationDeg.toFixed(1)}°)
             </span>
+          </div>
+          <div className="metric-cell">
+            <span className="metric-label">Horizon Footprint</span>
+            <span id="satellite-footprint-radius" className="metric-value mono">
+              {Math.round(footprint.horizonRadiusKm).toLocaleString('en-US')} km
+            </span>
+            <span className="metric-sub mono">
+              10° pass · {Math.round(footprint.passRadiusKm).toLocaleString('en-US')} km
+            </span>
+          </div>
+          <div className="metric-cell">
+            <span className="metric-label">Earth Coverage</span>
+            <span id="satellite-earth-coverage" className="metric-value mono">
+              {footprint.earthCoveragePct.toFixed(1)}% of globe
+            </span>
+            <span className="metric-sub mono">0° radio horizon</span>
           </div>
         </div>
 
