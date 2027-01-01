@@ -554,6 +554,37 @@ describe('keyed selection stability & nearby place conversion', () => {
     expect(html).toContain('data-testid="place-pass-watch-btn"');
   });
 
+  it('says when to look for a pass that can only partly be seen, and marks times far from the orbit data as rough', () => {
+    const passRows = (time: string) =>
+      renderToStaticMarkup(
+        createElement(PlaceDetailsPanel, {
+          inspection: makeInspection({ lat: 30.2672, lon: -97.7431, matchedLocation: undefined }),
+          details: null,
+          detailsLoading: false,
+          weather: null,
+          weatherLoading: false,
+          weatherUnit: 'C',
+          simulationDateMs: Date.parse(time),
+          onWatchSatellitePass: () => {},
+          onToggleWeatherUnit: () => {},
+          onZoomCloser: () => {},
+          onStartMeasure: () => {},
+          onClear: () => {},
+          onOpenLightbox: () => {},
+          onSelectNearbyPlace: () => {},
+        }),
+      );
+    // Austin before dawn: the ISS leaves Earth's shadow high up and can be seen from then on.
+    const soon = passRows('2027-01-03T11:40:00Z');
+    expect(soon).toMatch(/data-testid="place-pass-seen"[^>]*>See it 11:54–11:57 UTC, up to 6\d°</);
+    expect(soon).not.toContain('Rough times');
+    expect(soon).not.toContain('≈');
+
+    const eclipseDay = passRows('2027-08-02T10:00:00Z');
+    expect(eclipseDay).toContain('≈ Rough times');
+    expect(eclipseDay).toMatch(/<span>≈ [^<]*\d\d:\d\d UTC<\/span>/);
+  });
+
   it('suppresses contradictory live sunrise/sunset and labels current conditions clearly during time travel', () => {
     const html = renderToStaticMarkup(
       createElement(PlaceDetailsPanel, {

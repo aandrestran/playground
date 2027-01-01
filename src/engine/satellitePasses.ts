@@ -12,9 +12,10 @@ import { TRACKED_SATELLITES } from '@/data/satellites';
 import { computeGeometricSunAltitudeDeg, computeSunDirectionEq } from '@/engine/AstronomySystem';
 import { EARTH_RADIUS_KM, eqjToThree, normalizeLongitude } from '@/engine/math/geo';
 import { getDateTimeFormatter } from '@/engine/dateTimeFormatCache';
-import { orbitFromRecord, propagateMinutes, type Orbit } from '@/engine/orbit';
+import { isBeyondOrbitReach, orbitFromRecord, propagateMinutes, type Orbit } from '@/engine/orbit';
+import { PASS_VISIBILITY_ELEVATION_DEG } from '@/engine/satelliteFootprint';
 import { isPointInEarthSunlight } from '@/engine/SatelliteSystem';
-import type { SatellitePass, SatellitePassVisibility } from '@/types/terra';
+import type { SatellitePass } from '@/types/terra';
 
 export interface SatellitePassSource {
   readonly noradId: number;
@@ -33,7 +34,7 @@ export interface PredictPassesOptions {
   minPeakElevationDeg?: number;
   /** Rise/set elevation threshold used to bound each pass arc (default 5°). */
   horizonElevationDeg?: number;
-  /** Maximum number of passes returned (default 24). */
+  /** Maximum number of passes returned (default: every pass in the window). */
   maxPasses?: number;
 }
 
@@ -46,10 +47,18 @@ export interface SelectDisplayPassesOptions {
 const MS_PER_MIN = 60_000;
 const MS_PER_DAY = 86_400_000;
 const IN_PROGRESS_LOOKBACK_MIN = 15;
+/** How far to scan past the window: longer than a pass that rises at its very end takes to reach its highest point. */
+const SCAN_PAST_END_MIN = 15;
+/** How often to check along a pass whether it can be seen. */
+const SEEN_STEP_MIN = 1 / 6;
+/** A glimpse of fewer checks than this does not count, unless the pass itself is that short. */
+const MIN_SEEN_STEPS = 3;
 /** Observer solar altitude below which twilight/night sky lets sunlit LEO spacecraft stand out. */
 const VISIBLE_SUN_ALT_LIMIT_DEG = -6;
 /** Crewed stations and Hubble are prioritized when surfacing top passes in a mixed list. */
 const FEATURED_NORAD_IDS = new Set([25544, 48274, 20580]);
+/** NOAA-20 and Sentinel-2A: the two that CelesTrak's list of the brightest satellites leaves out. */
+const TOO_FAINT_NORAD_IDS = new Set([43013, 40697]);
 
 const MIN_ORBIT_RADIUS_KM = EARTH_RADIUS_KM * 0.9;
 const MAX_ORBIT_RADIUS_KM = EARTH_RADIUS_KM * 100;
@@ -183,29 +192,60 @@ function refineHorizonCrossing(
   return fallback ? { offsetMin: rising ? a : b, sample: fallback } : null;
 }
 
+/**
+ * Whether a pass can be seen, and which part of it, judged every ten seconds that it is 10° up. Its highest point
+ * alone does not tell: many a pass enters or leaves Earth's shadow on the way. Times are minutes into the scan.
+ */
 function classifyPassVisibility(
-  peakDate: Date,
-  peakPosEci: EciVec3<number>,
+  pass: { noradId: number; riseMin: number; peakMin: number; setMin: number },
+  lookAt: (offsetMin: number) => LookSample | null,
+  toMs: (offsetMin: number) => number,
   latDeg: number,
   lonDeg: number,
-): { visibility: SatellitePassVisibility; satelliteSunlit: boolean; observerSunAltDeg: number } {
-  const sunDirEq = computeSunDirectionEq(peakDate);
-  const physicalEq = eqjToThree(
-    peakPosEci.x / EARTH_RADIUS_KM,
-    peakPosEci.y / EARTH_RADIUS_KM,
-    peakPosEci.z / EARTH_RADIUS_KM,
-    new THREE.Vector3(),
+): Pick<SatellitePass, 'visibility' | 'seenSpan' | 'satelliteSunlit' | 'observerSunAltDeg'> {
+  const { noradId, riseMin, peakMin, setMin } = pass;
+  // Over the minutes of a pass the Sun hardly moves against the stars, and its height in the sky changes evenly.
+  const sunDirEq = computeSunDirectionEq(new Date(toMs(peakMin)));
+  const [sunAltAtRiseDeg, sunAltAtSetDeg] = [riseMin, setMin].map((offsetMin) =>
+    computeGeometricSunAltitudeDeg(new Date(toMs(offsetMin)), latDeg, lonDeg),
   );
-  const satelliteSunlit = isPointInEarthSunlight(physicalEq, sunDirEq);
-  const observerSunAltDeg = computeGeometricSunAltitudeDeg(peakDate, latDeg, lonDeg);
+  const sunAltDegAt = (offsetMin: number) =>
+    sunAltAtRiseDeg + ((sunAltAtSetDeg - sunAltAtRiseDeg) * (offsetMin - riseMin)) / (setMin - riseMin);
+  const isDarkAt = (offsetMin: number) => sunAltDegAt(offsetMin) < VISIBLE_SUN_ALT_LIMIT_DEG;
+  const isSunlit = ({ posEci }: LookSample) =>
+    isPointInEarthSunlight(
+      eqjToThree(posEci.x / EARTH_RADIUS_KM, posEci.y / EARTH_RADIUS_KM, posEci.z / EARTH_RADIUS_KM, new THREE.Vector3()),
+      sunDirEq,
+    );
 
-  let visibility: SatellitePassVisibility;
-  if (observerSunAltDeg < VISIBLE_SUN_ALT_LIMIT_DEG) {
-    visibility = satelliteSunlit ? 'visible' : 'eclipsed';
-  } else {
-    visibility = 'daylight';
+  // Steps are counted from the peak, so that a pass which only just gets 10° up is judged there.
+  const stepsToPeak = Math.floor((peakMin - riseMin) / SEEN_STEP_MIN);
+  const highUp: { atMin: number; elevationDeg: number; isSeen: boolean }[] = [];
+  for (let atMin = peakMin - stepsToPeak * SEEN_STEP_MIN; atMin <= setMin; atMin += SEEN_STEP_MIN) {
+    const look = lookAt(atMin);
+    const elevationDeg = look ? radiansToDegrees(look.elRad) : 0;
+    if (!look || elevationDeg < PASS_VISIBILITY_ELEVATION_DEG) continue;
+    highUp.push({ atMin, elevationDeg, isSeen: isDarkAt(atMin) && isSunlit(look) });
   }
-  return { visibility, satelliteSunlit, observerSunAltDeg };
+  const seen = highUp.filter((moment) => moment.isSeen);
+
+  const peakLook = lookAt(peakMin);
+  const atPeak = { satelliteSunlit: peakLook !== null && isSunlit(peakLook), observerSunAltDeg: sunAltDegAt(peakMin) };
+  if (seen.length === 0 || seen.length < Math.min(highUp.length, MIN_SEEN_STEPS)) {
+    return { visibility: isDarkAt(peakMin) ? 'eclipsed' : 'daylight', seenSpan: null, ...atPeak };
+  }
+  return {
+    visibility: TOO_FAINT_NORAD_IDS.has(noradId) ? 'faint' : 'visible',
+    seenSpan:
+      seen.length === highUp.length
+        ? null
+        : {
+            startMs: toMs(seen[0].atMin),
+            endMs: toMs(seen[seen.length - 1].atMin),
+            maxElevationDeg: Math.max(...seen.map((moment) => moment.elevationDeg)),
+          },
+    ...atPeak,
+  };
 }
 
 /**
@@ -233,7 +273,7 @@ export function predictSatellitePasses(
   const windowHours = Math.max(1, Math.min(72, options.windowHours ?? 24));
   const minPeakElevationDeg = Math.max(1, Math.min(85, options.minPeakElevationDeg ?? 10));
   const horizonElevationDeg = Math.max(0, Math.min(minPeakElevationDeg, options.horizonElevationDeg ?? 5));
-  const maxPasses = Math.max(1, options.maxPasses ?? 24);
+  const maxPasses = Math.max(1, options.maxPasses ?? Infinity);
 
   const minPeakRad = degreesToRadians(minPeakElevationDeg);
   const horizonRad = degreesToRadians(horizonElevationDeg);
@@ -246,8 +286,9 @@ export function predictSatellitePasses(
 
   // Start slightly before `fromDateMs` so an overhead pass already in progress keeps its true rise time.
   const scanStartMs = fromDateMs - IN_PROGRESS_LOOKBACK_MIN * MS_PER_MIN;
-  const totalScanMin = IN_PROGRESS_LOOKBACK_MIN + windowHours * 60;
+  const totalScanMin = IN_PROGRESS_LOOKBACK_MIN + windowHours * 60 + SCAN_PAST_END_MIN;
   const startJd = jday(new Date(scanStartMs));
+  const toMs = (offsetMin: number): number => Math.round(scanStartMs + offsetMin * MS_PER_MIN);
 
   const passes: SatellitePass[] = [];
 
@@ -292,15 +333,13 @@ export function predictSatellitePasses(
       );
       if (!rise || !set) return;
 
-      const riseMs = Math.round(scanStartMs + rise.offsetMin * MS_PER_MIN);
-      const peakMs = Math.round(scanStartMs + peak.offsetMin * MS_PER_MIN);
-      const setMs = Math.round(scanStartMs + set.offsetMin * MS_PER_MIN);
+      const riseMs = toMs(rise.offsetMin);
+      const peakMs = toMs(peak.offsetMin);
+      const setMs = toMs(set.offsetMin);
 
       // Ignore passes that already ended before `fromDateMs` or start beyond the requested window.
       if (setMs <= fromDateMs || riseMs > fromDateMs + windowHours * 3_600_000) return;
       if (setMs <= riseMs) return;
-
-      const vis = classifyPassVisibility(new Date(peakMs), peak.sample.posEci, latDeg, normLon);
 
       passes.push({
         noradId: src.noradId,
@@ -317,7 +356,14 @@ export function predictSatellitePasses(
         setAzimuthDeg: set.sample.azDeg,
         peakRangeKm: peak.sample.rangeKm,
         durationSec: Math.max(1, Math.round((setMs - riseMs) / 1000)),
-        ...vis,
+        isRough: isBeyondOrbitReach(peakMs, src.tleEpochIso),
+        ...classifyPassVisibility(
+          { noradId: src.noradId, riseMin: rise.offsetMin, peakMin: peak.offsetMin, setMin: set.offsetMin },
+          (offsetMin) => sampleSatelliteLook(src.orbit, obs, startJd, baseMin, offsetMin),
+          toMs,
+          latDeg,
+          normLon,
+        ),
       });
     };
 
@@ -377,7 +423,12 @@ export function selectDisplayPasses(
   const limit = Math.max(1, options.limit ?? 4);
   const upcoming = passes.filter((p) => p.setMs > options.nowMs);
   if (options.visibleOnly) {
-    return upcoming.filter((p) => p.visibility === 'visible').slice(0, limit);
+    // The stations and Hubble outshine the rest, so they get the rows first.
+    const visible = upcoming.filter((p) => p.visibility === 'visible');
+    const isFeatured = (p: SatellitePass) => FEATURED_NORAD_IDS.has(p.noradId);
+    return [...visible.filter(isFeatured), ...visible.filter((p) => !isFeatured(p))]
+      .slice(0, limit)
+      .sort((a, b) => a.riseMs - b.riseMs);
   }
   if (upcoming.length <= limit) return [...upcoming];
 
@@ -443,6 +494,20 @@ export function formatPassStartTime(
     if (formatted !== null) return formatted;
   }
   return formatWithZone('UTC', ' UTC') ?? '—';
+}
+
+/** When to look for a pass that can only partly be seen, and how high it gets then ("05:54–05:57, up to 62°"). */
+export function formatSeenSpan(
+  span: NonNullable<SatellitePass['seenSpan']>,
+  timeZone: string | null | undefined,
+): string {
+  const zone = timeZone?.trim();
+  const local = zone ? getDateTimeFormatter('timeH23', zone) : null;
+  const timeFmt = local ?? getDateTimeFormatter('timeH23', 'UTC');
+  if (!timeFmt) return '—';
+  const [from, until] = [timeFmt.format(span.startMs), timeFmt.format(span.endMs)];
+  const times = from === until ? from : `${from}–${until}`;
+  return `${times}${local ? '' : ' UTC'}, up to ${Math.round(span.maxElevationDeg)}°`;
 }
 
 /** Compact relative status for a pass ("Overhead now", "in 14m", "in 3h 20m"). */

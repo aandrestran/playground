@@ -185,7 +185,7 @@ export interface SatelliteTelemetry {
   isRough: boolean;
 }
 
-export type SatellitePassVisibility = 'visible' | 'daylight' | 'eclipsed';
+export type SatellitePassVisibility = 'visible' | 'faint' | 'daylight' | 'eclipsed';
 
 export interface SatellitePass {
   noradId: number;
@@ -209,8 +209,15 @@ export interface SatellitePass {
   peakRangeKm: number;
   /** Duration between rise and set in seconds. */
   durationSec: number;
-  /** Visible: spacecraft sunlit while observer sky is past civil twilight (Sun < -6°). */
+  /**
+   * Visible: at some point the spacecraft is sunlit, 10° up and in a sky past civil twilight (Sun < -6°). Faint: the
+   * same, but too dim for the naked eye. Otherwise why not, at peak elevation: a bright sky or Earth's shadow.
+   */
   visibility: SatellitePassVisibility;
+  /** When only part of a pass meets that, the part that does (UTC ms) and the highest it gets in it. */
+  seenSpan: { startMs: number; endMs: number; maxElevationDeg: number } | null;
+  /** The pass is too far from the orbit record's date for its times to be more than a guess. */
+  isRough: boolean;
   /** Whether the spacecraft is in sunlight at peak elevation. */
   satelliteSunlit: boolean;
   /** Observer geometric solar altitude at peak elevation in degrees. */

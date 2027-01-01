@@ -16,6 +16,7 @@ import {
   formatPassCountdown,
   formatPassDuration,
   formatPassStartTime,
+  formatSeenSpan,
   passPredictionBucket,
   predictSatellitePasses,
   selectDisplayPasses,
@@ -28,6 +29,7 @@ import type {
   PlaceDetails,
   PlacePhoto,
   SatellitePass,
+  SatellitePassVisibility,
   SolarRiseSetInfo,
   SurfaceInspection,
   SurfaceWeather,
@@ -82,6 +84,14 @@ export interface PlaceDetailsPanelProps {
 }
 
 const WEATHER_LIVE_DRIFT_MS = 6 * 3_600_000;
+
+const PASS_BADGES: Record<SatellitePassVisibility, { label: string; title: string }> = {
+  visible: { label: 'Visible', title: 'Sunlit spacecraft in a dark sky — visible to the naked eye' },
+  faint: { label: 'Faint', title: 'Sunlit spacecraft in a dark sky, but usually too dim for the naked eye' },
+  eclipsed: { label: 'Shadow', title: 'In Earth’s shadow while the sky is dark' },
+  daylight: { label: 'Daylight', title: 'Overhead during daytime or bright twilight' },
+};
+
 const EMPTY_NEARBY: readonly NearbyPlace[] = [];
 
 function formatCategoryBadge(inspection: SurfaceInspection): string {
@@ -942,7 +952,7 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
                 className={`place-pass-filter-btn mono${visiblePassesOnly ? ' is-active' : ''}`}
                 aria-pressed={visiblePassesOnly}
                 onClick={() => setVisiblePassesOnly(true)}
-                title="Passes where the spacecraft is sunlit against a dark sky"
+                title="Passes you can see: a bright spacecraft, sunlit against a dark sky"
               >
                 Visible ({visiblePassCount})
               </button>
@@ -956,18 +966,7 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
                 const startLabel = formatPassStartTime(pass.riseMs, simulationDateMs, effectiveTimeZone);
                 const countdown = formatPassCountdown(pass.riseMs, pass.setMs, simulationDateMs);
                 const arc = `${degreesToCompass(pass.riseAzimuthDeg)}→${degreesToCompass(pass.setAzimuthDeg)}`;
-                const badgeLabel =
-                  pass.visibility === 'visible'
-                    ? 'Visible'
-                    : pass.visibility === 'eclipsed'
-                      ? 'Shadow'
-                      : 'Daylight';
-                const badgeTitle =
-                  pass.visibility === 'visible'
-                    ? 'Sunlit spacecraft in a dark sky — visible to the naked eye'
-                    : pass.visibility === 'eclipsed'
-                      ? 'Spacecraft is in Earth’s shadow during peak elevation'
-                      : 'Overhead during daytime or bright twilight';
+                const badge = PASS_BADGES[pass.visibility];
 
                 return (
                   <div
@@ -986,13 +985,16 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
                         <span className="place-pass-name">{pass.shortName}</span>
                         <span
                           className={`place-pass-badge mono is-${pass.visibility}`}
-                          title={badgeTitle}
+                          title={badge.title}
                         >
-                          {badgeLabel}
+                          {badge.label}
                         </span>
                       </div>
                       <div className="place-pass-meta mono">
-                        <span>{startLabel}</span>
+                        <span>
+                          {pass.isRough && '≈ '}
+                          {startLabel}
+                        </span>
                         {countdown && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -1003,6 +1005,11 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
                       <div className="place-pass-arc mono">
                         {Math.round(pass.maxElevationDeg)}° {arc} · {formatPassDuration(pass.durationSec)}
                       </div>
+                      {pass.visibility === 'visible' && pass.seenSpan && (
+                        <div data-testid="place-pass-seen" className="place-pass-seen mono">
+                          See it {formatSeenSpan(pass.seenSpan, effectiveTimeZone)}
+                        </div>
+                      )}
                     </div>
 
                     {onWatchSatellitePass && (
@@ -1026,7 +1033,12 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
             </div>
           ) : (
             <p className="place-pass-empty">
-              No naked-eye visible passes in the next 24h (sky stays bright or spacecraft pass in shadow).
+              No passes you can see in the next 24h: the sky stays bright, or the spacecraft are in shadow or too faint.
+            </p>
+          )}
+          {displayedPasses.some((pass) => pass.isRough) && (
+            <p data-testid="place-pass-rough-note" className="place-pass-empty">
+              ≈ Rough times: this is more than ten days from the latest orbit data.
             </p>
           )}
         </div>
