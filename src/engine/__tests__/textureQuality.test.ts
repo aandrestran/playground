@@ -1,4 +1,7 @@
+import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
+import { getLocationById } from '@/data/locations';
 import { loadPlanetaryTextures } from '@/engine/TextureLoader';
 import { textureOptions, textureUrl } from '@/engine/textureQuality';
 
@@ -46,7 +49,61 @@ describe('planetary map resolution', () => {
       const renderer = { capabilities: { maxTextureSize: 8192, getMaxAnisotropy: () => 8 } };
       const textures = await loadPlanetaryTextures(renderer as unknown as Parameters<typeof loadPlanetaryTextures>[0]);
       expect(textures.sampleShapedLandHeight(28, 87)).toBe(1);
-      expect(textures.sampleElevationMeters(28, 87)).toEqual({ elevationM: 8849, isOcean: false });
+      expect(textures.sampleElevationMeters(28, 87)).toEqual({ elevationM: 6400, isOcean: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('reads the real elevation map close to known heights and depths', async () => {
+    const pixels = new Map<string, Uint8ClampedArray>();
+    for (const name of ['elevation', 'specular']) {
+      const file = fileURLToPath(new URL(`../../../public/textures/earth_${name}_4k.webp`, import.meta.url));
+      const { data } = await sharp(file).resize(2048, 1024).ensureAlpha().toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
+      pixels.set(name, new Uint8ClampedArray(data));
+    }
+    class FakeImage {
+      naturalWidth = 4096;
+      naturalHeight = 2048;
+      map = '';
+      onload: (() => void) | null = null;
+      set src(url: string) {
+        this.map = /elevation|specular/.exec(url)?.[0] ?? '';
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', FakeImage);
+    vi.stubGlobal('window', { setTimeout, clearTimeout });
+    vi.stubGlobal('document', {
+      createElement: () => {
+        let map = '';
+        const context = {
+          drawImage: (img: FakeImage) => {
+            map = img.map;
+          },
+          getImageData: () => ({ data: pixels.get(map) }),
+        };
+        return { width: 0, height: 0, getContext: () => context };
+      },
+    });
+    try {
+      const renderer = { capabilities: { maxTextureSize: 8192, getMaxAnisotropy: () => 8 } };
+      const { sampleElevationMeters } = await loadPlanetaryTextures(
+        renderer as unknown as Parameters<typeof loadPlanetaryTextures>[0],
+      );
+      // Listed places on even ground, where a map that averages 20 km should agree with the height on the card.
+      for (const id of ['south-pole', 'greenland', 'madrid', 'nairobi', 'sahara-eye']) {
+        const place = getLocationById(id)!;
+        const { elevationM, isOcean } = sampleElevationMeters(place.lat, place.lon);
+        expect(Math.abs(elevationM - place.elevationM!), `${id} reads ${elevationM} m`).toBeLessThan(150);
+        expect(isOcean, id).toBe(false);
+      }
+      // Sea floor from NOAA's ETOPO grid.
+      for (const [lat, lon, depthM] of [[31, -161.5, -5566], [-14, 0.5, -5399], [31, -71.5, -5416], [-5, 78.5, -4943]]) {
+        const { elevationM, isOcean } = sampleElevationMeters(lat, lon);
+        expect(Math.abs(elevationM - depthM), `${lat}, ${lon} reads ${elevationM} m`).toBeLessThan(400);
+        expect(isOcean, `${lat}, ${lon}`).toBe(true);
+      }
     } finally {
       vi.unstubAllGlobals();
     }
@@ -109,15 +166,15 @@ describe('planetary map resolution', () => {
 
       const checkReadouts = () => {
         // Exact texel centers for 4x2 grid: x={0..3} -> lon={-135, -45, 45, 135}, y={0,1} -> lat={45, -45}
-        expect(textures.sampleElevationMeters(45, -135)).toEqual({ elevationM: 8849, isOcean: false });
+        expect(textures.sampleElevationMeters(45, -135)).toEqual({ elevationM: 6400, isOcean: false });
         expect(textures.sampleShapedLandHeight(45, -135)).toBe(1);
         expect(textures.sampleElevationMeters(45, -45)).toEqual({ elevationM: 0, isOcean: false });
         expect(textures.sampleShapedLandHeight(45, -45)).toBe(0);
-        expect(textures.sampleElevationMeters(45, 45)).toEqual({ elevationM: -10984, isOcean: true });
+        expect(textures.sampleElevationMeters(45, 45)).toEqual({ elevationM: -8000, isOcean: true });
         expect(textures.sampleShapedLandHeight(45, 45)).toBe(0);
 
-        // Bilinear midpoint across (255, 143, 143, 200) -> avg 185.25 -> 3338 m; longitude wraps +360°
-        expect(textures.sampleElevationMeters(0, -90)).toEqual({ elevationM: 3338, isOcean: false });
+        // Bilinear midpoint across (255, 143, 143, 200) -> avg 185.25 -> 2414 m; longitude wraps +360°
+        expect(textures.sampleElevationMeters(0, -90)).toEqual({ elevationM: 2414, isOcean: false });
         expect(textures.sampleElevationMeters(0, 270)).toEqual(textures.sampleElevationMeters(0, -90));
         expect(textures.sampleShapedLandHeight(0, 270)).toBeCloseTo(textures.sampleShapedLandHeight(0, -90), 10);
       };

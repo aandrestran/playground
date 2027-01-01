@@ -2,14 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { degreesToRadians, ecfToLookAngles, eciToEcf, gstime, propagate, radiansToDegrees } from 'satellite.js';
 import {
   buildFallbackPassSources,
+  canStillBeSeen,
   formatPassCountdown,
   formatPassDuration,
   formatPassStartTime,
+  formatSeenSpan,
   passPredictionBucket,
   predictSatellitePasses,
   selectDisplayPasses,
 } from '@/engine/satellitePasses';
 import type { SatellitePass } from '@/types/terra';
+import { HUBBLE_RECORD, ISS_RECORD, passSource } from './orbitFixtures';
+
+const MS_PER_HOUR = 3_600_000;
+/** A few hours after the saved orbits were measured. */
+const NEW_YEAR_MS = Date.parse('2027-01-01T00:00:00Z');
 
 function independentElevationDeg(noradId: number, latDeg: number, lonDeg: number, utcMs: number): number {
   const src = buildFallbackPassSources().find((s) => s.noradId === noradId);
@@ -23,6 +30,15 @@ function independentElevationDeg(noradId: number, latDeg: number, lonDeg: number
     ecf,
   );
   return radiansToDegrees(look.elevation);
+}
+
+/** The one pass over a place that is highest within a minute of `time`, for a satellite on `record`. */
+function passAt(lat: number, lon: number, time: string, record: typeof ISS_RECORD): SatellitePass {
+  const near = Date.parse(time);
+  const passes = predictSatellitePasses(lat, lon, near - 2 * MS_PER_HOUR, [passSource(record)], { windowHours: 4 });
+  const pass = passes.find((p) => Math.abs(p.peakMs - near) < 60_000);
+  if (!pass) throw new Error(`no pass over ${lat}, ${lon} at ${time}`);
+  return pass;
 }
 
 describe('overhead satellite pass prediction', () => {
@@ -53,12 +69,10 @@ describe('overhead satellite pass prediction', () => {
       expect(p.peakRangeKm).toBeGreaterThan(300);
       expect(p.durationSec).toBe(Math.max(1, Math.round((p.setMs - p.riseMs) / 1000)));
 
-      // Visibility classification must stay strictly consistent with solar altitude & spacecraft illumination.
-      if (p.observerSunAltDeg >= -6) {
-        expect(p.visibility).toBe('daylight');
-      } else {
-        expect(p.visibility).toBe(p.satelliteSunlit ? 'visible' : 'eclipsed');
-      }
+      // A pass that can be seen at its highest point is visible, and one that is not says why there.
+      if (p.observerSunAltDeg < -6 && p.satelliteSunlit) expect(['visible', 'faint']).toContain(p.visibility);
+      if (p.visibility === 'daylight') expect(p.observerSunAltDeg).toBeGreaterThanOrEqual(-6);
+      if (p.visibility === 'eclipsed') expect(p.satelliteSunlit).toBe(false);
     }
 
     // Spot-check the first 5 passes against independent satellite.js propagation.
@@ -107,6 +121,74 @@ describe('overhead satellite pass prediction', () => {
     );
   });
 
+  it('lists every pass of the next 24 hours, also where there are more than 24', () => {
+    const tromso = [69.6496, 18.956] as const;
+    const passes = predictSatellitePasses(...tromso, NEW_YEAR_MS);
+    expect(passes.length).toBeGreaterThan(30);
+    // Hour by hour, the same passes come up: none is missing from the day's list.
+    const hourly = Array.from({ length: 24 }, (_, hour) =>
+      predictSatellitePasses(...tromso, NEW_YEAR_MS + hour * MS_PER_HOUR, undefined, { windowHours: 1 }),
+    ).flat();
+    const found = (p: SatellitePass) => passes.some((q) => q.noradId === p.noradId && Math.abs(q.peakMs - p.peakMs) < 5_000);
+    expect(hourly.filter((p) => !found(p))).toEqual([]);
+  });
+
+  it('follows the last pass of a forecast to its highest point, past the end of the window', () => {
+    const reykjavik = [64.1466, -21.9426] as const;
+    const day = predictSatellitePasses(...reykjavik, NEW_YEAR_MS, undefined, { windowHours: 30 });
+    let checked = 0;
+    for (const pass of day.filter((p) => p.riseMs > NEW_YEAR_MS + 2 * MS_PER_HOUR)) {
+      // A one-hour forecast that ends half a minute after this pass comes up.
+      const cut = predictSatellitePasses(...reykjavik, pass.riseMs + 30_000 - MS_PER_HOUR, undefined, { windowHours: 1 });
+      const same = cut.find((p) => p.noradId === pass.noradId && Math.abs(p.riseMs - pass.riseMs) < 5_000);
+      expect(same?.maxElevationDeg, `${pass.shortName} at ${new Date(pass.riseMs).toISOString()}`).toBeCloseTo(pass.maxElevationDeg, 0);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(20);
+  });
+
+  it('calls a pass visible when it can be seen for part of the way, and says when to look', () => {
+    // Austin before dawn. By NASA's trajectory the ISS is in Earth's shadow at 11:54:00 UTC, when it is highest, in
+    // sunlight at 11:54:30, 65° up, and still in sunlight at 11:57:30, 11° up.
+    const pass = passAt(30.2672, -97.7431, '2027-01-03T11:54:00Z', ISS_RECORD);
+    expect(pass).toMatchObject({ visibility: 'visible', satelliteSunlit: false, isRough: false });
+    const span = pass.seenSpan!;
+    expect(Math.abs(span.startMs - Date.parse('2027-01-03T11:54:15Z'))).toBeLessThan(30_000);
+    expect(Math.abs(span.endMs - Date.parse('2027-01-03T11:57:30Z'))).toBeLessThan(30_000);
+    expect(span.maxElevationDeg).toBeGreaterThan(58);
+    expect(span.maxElevationDeg).toBeLessThan(pass.maxElevationDeg);
+    expect(formatSeenSpan(span, 'America/Chicago')).toBe(`05:54–05:57, up to ${Math.round(span.maxElevationDeg)}°`);
+    expect(formatSeenSpan({ ...span, endMs: span.startMs }, null)).toBe(`11:54 UTC, up to ${Math.round(span.maxElevationDeg)}°`);
+  });
+
+  it('counts half a minute in view, and a sky that only gets dark enough along the way', () => {
+    // The ISS enters Earth's shadow over Austin after about 30 seconds at 10° or more.
+    const brief = passAt(30.2672, -97.7431, '2027-01-04T11:05:44Z', ISS_RECORD);
+    expect(brief.visibility).toBe('visible');
+    expect(brief.seenSpan!.endMs - brief.seenSpan!.startMs).toBeLessThan(45_000);
+    // Hubble is highest over Sydney while the sky is a little too bright still, and visible as it sets.
+    const dusk = passAt(-33.8688, 151.2093, '2027-01-03T09:38:04Z', HUBBLE_RECORD);
+    expect(dusk.observerSunAltDeg).toBeGreaterThan(-6);
+    expect(dusk.visibility).toBe('visible');
+  });
+
+  it('never calls NOAA-20 or Sentinel-2A visible, as they are too dim for the naked eye', () => {
+    // Cape Town's summer nights: satellites 800 km up stay in sunlight while the sky below is dark.
+    const passes = predictSatellitePasses(-33.9249, 18.4241, NEW_YEAR_MS);
+    const dim = passes.filter((p) => p.noradId === 43013 || p.noradId === 40697);
+    expect(dim.some((p) => p.visibility === 'faint')).toBe(true);
+    expect(dim.some((p) => p.visibility === 'visible')).toBe(false);
+    expect(passes.some((p) => p.visibility === 'faint' && !dim.includes(p))).toBe(false);
+  });
+
+  it('marks the times as rough when the date is far from the orbit data', () => {
+    const roughness = (iso: string) =>
+      new Set(predictSatellitePasses(48.8566, 2.3522, Date.parse(iso), [passSource(ISS_RECORD)]).map((p) => p.isRough));
+    expect(roughness('2027-01-02T00:00:00Z')).toEqual(new Set([false]));
+    expect(roughness('2027-08-02T00:00:00Z')).toEqual(new Set([true]));
+    expect(roughness('2026-03-20T00:00:00Z')).toEqual(new Set([true]));
+  });
+
   it('handles frozen test dates, wrapped longitudes, and invalid coordinates safely', () => {
     expect(predictSatellitePasses(NaN, 0, DEC_REF_MS)).toEqual([]);
     expect(predictSatellitePasses(0, Infinity, DEC_REF_MS)).toEqual([]);
@@ -137,6 +219,8 @@ describe('selectDisplayPasses and pass UI formatters', () => {
     peakRangeKm: 650,
     durationSec: 360,
     visibility: 'daylight',
+    seenSpan: null,
+    isRough: false,
     satelliteSunlit: true,
     observerSunAltDeg: 25,
     ...overrides,
@@ -166,6 +250,22 @@ describe('selectDisplayPasses and pass UI formatters', () => {
 
     const visible = selectDisplayPasses(passes, { visibleOnly: true, limit: 4, nowMs: now });
     expect(visible.map((p) => p.shortName)).toEqual(['ISS', 'Tiangong']);
+  });
+
+  it('lists every pass that can still be seen in Visible mode, and no pass whose visible part is over', () => {
+    const now = Date.parse('2026-12-27T12:00:00Z');
+    const visible = (shortName: string, startsInMin: number, seenSpan: SatellitePass['seenSpan'] = null) =>
+      makePass({ noradId: 25994, shortName, riseMs: now + startsInMin * 60_000, visibility: 'visible', seenSpan });
+    const passes = [
+      visible('went dark', -5, { startMs: now - 240_000, endMs: now - 1_000, maxElevationDeg: 33 }),
+      visible('overhead', -4),
+      visible('lit later', -3, { startMs: now + 60_000, endMs: now + 120_000, maxElevationDeg: 33 }),
+      makePass({ noradId: 43013, shortName: 'faint', riseMs: now + 60_000, visibility: 'faint' }),
+      ...[1, 2, 3, 4, 5].map((hour) => visible(`in ${hour} h`, hour * 60)),
+    ];
+    const shown = selectDisplayPasses(passes, { visibleOnly: true, nowMs: now }).map((p) => p.shortName);
+    expect(shown).toEqual(['overhead', 'lit later', 'in 1 h', 'in 2 h', 'in 3 h', 'in 4 h', 'in 5 h']);
+    expect(passes.filter((p) => canStillBeSeen(p, now))).toHaveLength(shown.length);
   });
 
   it('formats pass start times, countdowns, durations, and 10-minute prediction buckets', () => {

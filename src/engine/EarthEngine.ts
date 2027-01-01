@@ -21,6 +21,7 @@ import { intersectDisplacedEarth } from './math/terrainRaycast';
 import { MeasurementLayer } from './MeasurementLayer';
 import { MoonSystem } from './MoonSystem';
 import { PlanetaryEventsLayer } from './PlanetaryEventsLayer';
+import { withListedHeights } from './elevationProfile';
 import { PostProcessingPipeline } from './PostProcessing';
 import { SatelliteSystem } from './SatelliteSystem';
 import type { SatellitePassSource } from './satellitePasses';
@@ -64,7 +65,7 @@ import {
   sampleOvationProbability,
   type ParsedOvationGrid,
 } from '@/services/spaceWeatherService';
-import { fetchLiveTles } from '@/services/tleService';
+import { fetchLiveOrbits } from '@/services/orbitService';
 import type {
   CameraPresetId,
   EventFeed,
@@ -128,7 +129,7 @@ const SPACE_WEATHER_REFRESH_MS = 15 * 60 * 1000;
 const LIVE_CLOUDS_REFRESH_MS = 60 * 60 * 1000;
 const PLANETARY_EVENTS_REFRESH_MS = 10 * 60 * 1000;
 const TLE_REFRESH_MS = 6 * 60 * 60 * 1000;
-const TLE_RETRY_MS = 10 * 60 * 1000;
+const TLE_RETRY_MS = 15 * 60 * 1000;
 const SHADER_TIME_PERIOD_SEC = 3600;
 const MIN_SIM_DATE_MS = SETTING_LIMITS.earliestTimeMs;
 const MAX_SIM_DATE_MS = SETTING_LIMITS.latestTimeMs;
@@ -404,6 +405,8 @@ export class EarthEngine {
         this.disposeTextures(textures);
         return;
       }
+      // Once, here, so that a place's card and the routes that touch it read the same height.
+      textures.sampleElevationMeters = withListedHeights(textures.sampleElevationMeters);
       this.textures = textures;
       this.buildSceneObjects(textures);
       this.frameInitialOrbitalView();
@@ -417,7 +420,7 @@ export class EarthEngine {
       this.bootSyncTimerId = window.setTimeout(() => {
         this.bootSyncTimerId = null;
         if (this.disposed) return;
-        void this.syncLiveTles();
+        void this.syncLiveOrbits();
         void this.syncLiveClouds();
         void this.syncLiveSpaceWeather();
         void this.syncLivePlanetaryEvents();
@@ -642,27 +645,23 @@ export class EarthEngine {
     if (this.disposed) return;
     this.tleTimerId = window.setTimeout(() => {
       this.tleTimerId = null;
-      if (!this.disposed) void this.syncLiveTles();
+      if (!this.disposed) void this.syncLiveOrbits();
     }, delayMs);
   }
 
-  private async syncLiveTles(): Promise<void> {
+  private async syncLiveOrbits(): Promise<void> {
     const gen = ++this.tleSyncGen;
     if (this.tleSyncStatus !== 'live') {
       this.tleSyncStatus = 'syncing';
     }
     let applied = 0;
-    try {
-      const ids = TRACKED_SATELLITES.map((s) => s.noradId);
-      const liveRecords = await fetchLiveTles(ids);
-      if (this.disposed || !this.satelliteSystem || gen !== this.tleSyncGen) return;
-      applied = this.satelliteSystem.applyLiveTles(liveRecords);
-      this.tleSyncStatus = applied > 0 ? 'live' : 'cached';
-    } catch {
+    await fetchLiveOrbits((orbits) => {
       if (this.disposed || gen !== this.tleSyncGen) return;
-      this.tleSyncStatus = 'cached';
-    }
-    this.scheduleNextTleSync(applied > 0 ? TLE_REFRESH_MS : TLE_RETRY_MS);
+      applied += this.satelliteSystem?.applyLiveOrbits(orbits) ?? 0;
+    });
+    if (this.disposed || gen !== this.tleSyncGen) return;
+    this.tleSyncStatus = applied > 0 ? 'live' : 'cached';
+    this.scheduleNextTleSync(applied === TRACKED_SATELLITES.length ? TLE_REFRESH_MS : TLE_RETRY_MS);
     this.emitTelemetryNow();
   }
 
@@ -1284,7 +1283,7 @@ export class EarthEngine {
 
       if (earthHit) {
         const nearest = findNearestLocation(earthHit.lat, earthHit.lon);
-        const label = nearest.distanceKm <= 65 ? nearest.location.name : undefined;
+        const label = nearest.distanceKm <= 65 ? `Near ${nearest.location.name}` : undefined;
         this.dropMeasurementPoint({ lat: earthHit.lat, lon: earthHit.lon, label });
       }
       return;
@@ -1578,7 +1577,7 @@ export class EarthEngine {
     this.emitTelemetryNow();
   }
 
-  /** Active SGP4 orbital sources for overhead pass prediction (live TLEs once synced). */
+  /** Active SGP4 orbital sources for overhead pass prediction (live orbits once synced). */
   public getSatellitePassSources(): SatellitePassSource[] {
     return this.satelliteSystem?.getPassSources() ?? [];
   }

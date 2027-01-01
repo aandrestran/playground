@@ -788,6 +788,11 @@ export function ControlDrawer({
                     : 'TLE CACHED'}
               </span>
             </div>
+            {telemetry.satellites.some((sat) => sat.isRough) && (
+              <p className="metric-sub" style={{ margin: 0 }}>
+                ≈ Only a guess: this is more than ten days from the orbit data.
+              </p>
+            )}
 
             <div className="sat-list">
               {telemetry.satellites.map((sat: SatelliteTelemetry) => {
@@ -814,6 +819,7 @@ export function ControlDrawer({
                       <span>{Math.round(sat.altitudeKm).toLocaleString()} km</span>
                       <span>{sat.velocityKms.toFixed(2)} km/s</span>
                       <span>
+                        {sat.isRough && '≈ '}
                         {formatCoordDD(sat.lat, 'N', 'S', 0)}, {formatCoordDD(sat.lon, 'E', 'W', 0)}
                       </span>
                     </span>
@@ -955,7 +961,7 @@ export function ControlDrawer({
                 Elevation &amp; bathymetry from GEBCO / NASA Visible Earth; Lunar relief from NASA SVS CGI Moon Kit (LRO/LOLA).
               </span>
               <span>
-                Ephemeris powered by astronomy-engine (VSOP87/ELP2000) &amp; satellite.js (SGP4) with live NORAD TLE sync.
+                Ephemeris powered by astronomy-engine (VSOP87/ELP2000) &amp; satellite.js (SGP4) on live NORAD orbits from CelesTrak.
               </span>
             </div>
         </div>

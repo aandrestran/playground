@@ -145,6 +145,7 @@ export const InspectorCard = memo(function InspectorCard({
   const placeTitle = placeDetails?.title;
   const nearestDistKm = inspection?.nearestLocation.distanceKm;
   const nearestLocName = inspection?.nearestLocation.location.name;
+  const knownElevationM = inspection?.matchedLocation?.elevationM ?? placeDetails?.facts?.elevationM;
 
   const handleStartMeasure = useCallback(() => {
     if (inspLat === undefined || inspLon === undefined) return;
@@ -154,9 +155,10 @@ export const InspectorCard = memo(function InspectorCard({
       label:
         inspMatchedName ??
         placeTitle ??
-        (nearestDistKm !== undefined && nearestDistKm <= 65 ? nearestLocName : undefined),
+        (nearestDistKm !== undefined && nearestDistKm <= 65 ? `Near ${nearestLocName}` : undefined),
+      elevationM: knownElevationM,
     });
-  }, [inspLat, inspLon, inspMatchedName, placeTitle, nearestDistKm, nearestLocName, onStartMeasureFrom]);
+  }, [inspLat, inspLon, inspMatchedName, placeTitle, nearestDistKm, nearestLocName, knownElevationM, onStartMeasureFrom]);
 
   const nowMs = useWallClockTick(
     !measurement && !isMeasuring && selectedEvent?.kind === 'earthquake',
@@ -457,6 +459,7 @@ export const InspectorCard = memo(function InspectorCard({
   // 3. Satellite Telemetry Card
   if (selectedSatellite) {
     const footprint = computeSatelliteFootprint(selectedSatellite.altitudeKm);
+    const coordDecimals = selectedSatellite.isRough ? 0 : 2;
     return (
       <section id="inspector-card" className="inspector-card glass-panel hud-interactive" aria-label="Satellite telemetry inspector">
         <div className="inspector-head">
@@ -493,8 +496,15 @@ export const InspectorCard = memo(function InspectorCard({
           <div className="metric-cell">
             <span className="metric-label">Sub-Satellite</span>
             <span className="metric-value mono">
-              {formatCoordDD(selectedSatellite.lat, 'N', 'S', 2)}, {formatCoordDD(selectedSatellite.lon, 'E', 'W', 2)}
+              {selectedSatellite.isRough && '≈ '}
+              {formatCoordDD(selectedSatellite.lat, 'N', 'S', coordDecimals)},{' '}
+              {formatCoordDD(selectedSatellite.lon, 'E', 'W', coordDecimals)}
             </span>
+            {selectedSatellite.isRough && (
+              <span id="satellite-rough-note" className="metric-sub mono">
+                Only a guess: orbit data from {selectedSatellite.tleEpochIso.slice(0, 10)}
+              </span>
+            )}
           </div>
           <div className="metric-cell">
             <span className="metric-label">Orbit Period</span>

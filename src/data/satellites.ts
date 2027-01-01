@@ -1,5 +1,9 @@
 import type { SatelliteDefinition } from '@/types/terra';
 
+/**
+ * The satellites TERRA draws. `savedOrbit` is CelesTrak's record of 31 December 2026, flown until the live one
+ * arrives (api/orbits.ts) and whenever it cannot.
+ */
 export const TRACKED_SATELLITES: SatelliteDefinition[] = [
   {
     noradId: 25544,
@@ -10,10 +14,18 @@ export const TRACKED_SATELLITES: SatelliteDefinition[] = [
     color: '#38bdf8',
     description: 'Crewed modular orbital laboratory cruising at ~7.66 km/s (~420 km altitude).',
     modelType: 'station',
-    fallbackTle: {
-      line1: '1 25544C 98067A   26360.25277778  .00075467  00000+0  13140-2 0   600',
-      line2: '2 25544  51.6324  69.4508 0006920 169.0203  24.9169 15.50073150    12',
-      epochIso: '2026-12-26T06:04:00Z',
+    savedOrbit: {
+      NORAD_CAT_ID: 25544,
+      EPOCH: '2026-12-31T12:07:17.243Z',
+      MEAN_MOTION: 15.50080265,
+      ECCENTRICITY: 0.0006375,
+      INCLINATION: 51.6328,
+      RA_OF_ASC_NODE: 43.4281,
+      ARG_OF_PERICENTER: 187.5296,
+      MEAN_ANOMALY: 172.5598,
+      BSTAR: 0.00014311,
+      MEAN_MOTION_DOT: 0.00007745,
+      MEAN_MOTION_DDOT: 0,
     },
   },
   {
@@ -25,10 +37,18 @@ export const TRACKED_SATELLITES: SatelliteDefinition[] = [
     color: '#f59e0b',
     description: 'Crewed Chinese modular orbital station in a 41.5° inclined low Earth orbit.',
     modelType: 'station',
-    fallbackTle: {
-      line1: '1 48274C 21035A   26351.75000000 -.00003471  00000+0 -42561-4 0   286',
-      line2: '2 48274  41.4693 286.3924 0001984  93.9188  56.3077 15.59386205    11',
-      epochIso: '2026-12-17T18:00:00Z',
+    savedOrbit: {
+      NORAD_CAT_ID: 48274,
+      EPOCH: '2026-12-31T01:05:37.921Z',
+      MEAN_MOTION: 15.59539226,
+      ECCENTRICITY: 0.0006085,
+      INCLINATION: 41.4685,
+      RA_OF_ASC_NODE: 205.6682,
+      ARG_OF_PERICENTER: 176.0161,
+      MEAN_ANOMALY: 184.0726,
+      BSTAR: 0.0038735,
+      MEAN_MOTION_DOT: 0.00329729,
+      MEAN_MOTION_DDOT: 0,
     },
   },
   {
@@ -38,12 +58,20 @@ export const TRACKED_SATELLITES: SatelliteDefinition[] = [
     agency: 'NASA / ESA',
     regime: 'LEO',
     color: '#fb923c',
-    description: '2.4-meter optical/UV space observatory orbiting ~525 km above Earth.',
+    description: '2.4-meter optical/UV space observatory orbiting ~470 km above Earth, lower each year.',
     modelType: 'telescope',
-    fallbackTle: {
-      line1: '1 20580U 90037B   26347.12889661  .00004944  00000+0  14520-3 0  9992',
-      line2: '2 20580  28.4741 295.8770 0001966 342.2521  17.8007 15.32611304816039',
-      epochIso: '2026-12-13T03:05:36Z',
+    savedOrbit: {
+      NORAD_CAT_ID: 20580,
+      EPOCH: '2026-12-31T19:35:49.576Z',
+      MEAN_MOTION: 15.32735418,
+      ECCENTRICITY: 0.0002113,
+      INCLINATION: 28.4718,
+      RA_OF_ASC_NODE: 167.7762,
+      ARG_OF_PERICENTER: 171.9187,
+      MEAN_ANOMALY: 188.1444,
+      BSTAR: 0.0001526,
+      MEAN_MOTION_DOT: 0.00005204,
+      MEAN_MOTION_DDOT: 0,
     },
   },
   {
@@ -55,10 +83,18 @@ export const TRACKED_SATELLITES: SatelliteDefinition[] = [
     color: '#34d399',
     description: 'Flagship MODIS Earth-observing mission that captured Blue Marble Next Generation.',
     modelType: 'observatory',
-    fallbackTle: {
-      line1: '1 25994U 99068A   26343.11052112  .00000353  00000+0  79160-4 0  9999',
-      line2: '2 25994  97.9229  25.5171 0002549 138.0447 247.6895 14.62038409435153',
-      epochIso: '2026-12-09T02:39:09Z',
+    savedOrbit: {
+      NORAD_CAT_ID: 25994,
+      EPOCH: '2026-12-31T19:53:17.232Z',
+      MEAN_MOTION: 14.62739666,
+      ECCENTRICITY: 0.000584,
+      INCLINATION: 97.9201,
+      RA_OF_ASC_NODE: 47.3187,
+      ARG_OF_PERICENTER: 120.0294,
+      MEAN_ANOMALY: 303.1805,
+      BSTAR: 0.000056355,
+      MEAN_MOTION_DOT: 0.00000242,
+      MEAN_MOTION_DDOT: 0,
     },
   },
   {
@@ -70,10 +106,18 @@ export const TRACKED_SATELLITES: SatelliteDefinition[] = [
     color: '#2dd4bf',
     description: 'Sun-synchronous hydrological & climate observatory monitoring oceans and clouds.',
     modelType: 'observatory',
-    fallbackTle: {
-      line1: '1 27424U 02022A   26347.19413772  .00000300  00000+0  69473-4 0  9996',
-      line2: '2 27424  98.4525 320.3001 0001312  97.0102 273.8004 14.62228102309430',
-      epochIso: '2026-12-13T04:39:33Z',
+    savedOrbit: {
+      NORAD_CAT_ID: 27424,
+      EPOCH: '2026-12-31T21:05:36.045Z',
+      MEAN_MOTION: 14.62244001,
+      ECCENTRICITY: 0.000147,
+      INCLINATION: 98.4546,
+      RA_OF_ASC_NODE: 339.4123,
+      ARG_OF_PERICENTER: 88.2769,
+      MEAN_ANOMALY: 301.9237,
+      BSTAR: 0.0001187,
+      MEAN_MOTION_DOT: 0.00000549,
+      MEAN_MOTION_DDOT: 0,
     },
   },
   {
@@ -85,10 +129,18 @@ export const TRACKED_SATELLITES: SatelliteDefinition[] = [
     color: '#60a5fa',
     description: 'Polar-orbiting weather satellite carrying VIIRS day/night imaging bands.',
     modelType: 'observatory',
-    fallbackTle: {
-      line1: '1 43013U 17073A   26347.10516718  .00000044  00000+0  41639-4 0  9994',
-      line2: '2 43013  98.7389 284.9808 0001868  96.9211 263.2178 14.19554475469853',
-      epochIso: '2026-12-13T02:31:26Z',
+    savedOrbit: {
+      NORAD_CAT_ID: 43013,
+      EPOCH: '2026-12-31T18:48:13.392Z',
+      MEAN_MOTION: 14.1955726,
+      ECCENTRICITY: 0.0001873,
+      INCLINATION: 98.7409,
+      RA_OF_ASC_NODE: 303.4132,
+      ARG_OF_PERICENTER: 73.6512,
+      MEAN_ANOMALY: 286.487,
+      BSTAR: 0.000045242,
+      MEAN_MOTION_DOT: 0.00000052,
+      MEAN_MOTION_DDOT: 0,
     },
   },
   {
@@ -100,25 +152,41 @@ export const TRACKED_SATELLITES: SatelliteDefinition[] = [
     color: '#22d3ee',
     description: 'High-resolution multispectral land & coastal monitoring spacecraft (~786 km).',
     modelType: 'observatory',
-    fallbackTle: {
-      line1: '1 40697U 15028A   26347.16556260  .00000136  00000+0  68392-4 0  9996',
-      line2: '2 40697  98.5643  59.3883 0001240  94.6952 265.4373 14.30824543599323',
-      epochIso: '2026-12-13T03:58:24Z',
+    savedOrbit: {
+      NORAD_CAT_ID: 40697,
+      EPOCH: '2026-12-31T20:05:03.994Z',
+      MEAN_MOTION: 14.30820945,
+      ECCENTRICITY: 0.0001149,
+      INCLINATION: 98.5613,
+      RA_OF_ASC_NODE: 77.7796,
+      ARG_OF_PERICENTER: 86.3011,
+      MEAN_ANOMALY: 273.8304,
+      BSTAR: -0.0000041593,
+      MEAN_MOTION_DOT: -0.00000054,
+      MEAN_MOTION_DDOT: 0,
     },
   },
   {
     noradId: 41866,
-    name: 'GOES-16 (GOES-East)',
+    name: 'GOES-16',
     shortName: 'GOES-16',
     agency: 'NOAA / NASA',
     regime: 'GEO',
     color: '#fbbf24',
-    description: 'Geostationary weather observatory stationed at 35,786 km above 75.2°W.',
+    description: 'Geostationary weather observatory at 35,786 km, once GOES-East and now an on-orbit backup.',
     modelType: 'observatory',
-    fallbackTle: {
-      line1: '1 41866U 16071A   26347.18344478 -.00000073  00000+0  00000+0 0  9990',
-      line2: '2 41866   0.7765  83.3897 0002649 187.2639 132.5828  1.00273219 36897',
-      epochIso: '2026-12-13T04:24:09Z',
+    savedOrbit: {
+      NORAD_CAT_ID: 41866,
+      EPOCH: '2026-12-31T16:07:54.179Z',
+      MEAN_MOTION: 1.00270868,
+      ECCENTRICITY: 0.0002674,
+      INCLINATION: 0.8153,
+      RA_OF_ASC_NODE: 83.4024,
+      ARG_OF_PERICENTER: 200.7225,
+      MEAN_ANOMALY: 313.2397,
+      BSTAR: 0,
+      MEAN_MOTION_DOT: -0.00000082,
+      MEAN_MOTION_DDOT: 0,
     },
   },
 ];

@@ -21,7 +21,7 @@ TERRA uses authentic scientific imagery, elevation models, star catalogs, and or
 - **Live Surface Weather Telemetry**: [Open-Meteo Weather Forecast API](https://open-meteo.com/) (CC BY 4.0)
 - **Solar & Lunar Positions, Sidereal Time**: [`astronomy-engine`](https://github.com/cosinekitty/astronomy) (MIT License)
 - **Satellite Orbit Propagation (SGP4/SDP4)**: [`satellite.js`](https://github.com/shashwatak/satellite-js) (MIT License)
-- **Live NORAD Two-Line Element (TLE) Sets**: CelesTrak / [TLE API (`tle.ivanstanojevic.me`)](https://tle.ivanstanojevic.me/)
+- **Live Satellite Orbits (NORAD GP data)**: [CelesTrak](https://celestrak.org/)
 
 ## Place Search, Details, Photos & Country Data (zero API keys)
 - **Global Place Search (Geocoding)**: [Open-Meteo Geocoding API](https://open-meteo.com/en/docs/geocoding-api) (CC BY 4.0), based on [GeoNames](https://www.geonames.org/) (CC BY 4.0)

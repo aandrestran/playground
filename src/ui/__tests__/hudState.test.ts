@@ -9,6 +9,7 @@ import type {
   LiveEarthquake,
   LiveNaturalEvent,
   PlanetaryEventSelection,
+  SatelliteTelemetry,
   TelemetrySnapshot,
 } from '@/types/terra';
 import { ControlDrawer } from '@/ui/ControlDrawer';
@@ -533,6 +534,58 @@ describe('HUD memoization and prop stability under 10 Hz telemetry updates', () 
       await env.cleanup();
       vi.useRealTimers();
     }
+  });
+});
+
+describe('Satellite card', () => {
+  const satelliteCard = (position: Pick<SatelliteTelemetry, 'lat' | 'lon' | 'isRough'>): string => {
+    const noop = () => {};
+    return renderToStaticMarkup(
+      createElement(InspectorCard, {
+        inspection: null,
+        selectedSatellite: {
+          noradId: 25544,
+          name: 'International Space Station (ISS)',
+          shortName: 'ISS',
+          agency: 'NASA',
+          regime: 'LEO',
+          color: '#38bdf8',
+          description: '',
+          altitudeKm: 421.5,
+          velocityKms: 7.66,
+          periodMin: 92.9,
+          inclinationDeg: 51.6,
+          inSunlight: true,
+          tleSource: 'live',
+          tleEpochIso: '2026-12-31T12:07:17.243Z',
+          ...position,
+        },
+        selectedEvent: null,
+        measurement: null,
+        isMeasuring: false,
+        isFollowingSatellite: false,
+        weather: null,
+        weatherLoading: false,
+        weatherUnit: 'C',
+        onToggleWeatherUnit: noop,
+        onStartMeasureFrom: noop,
+        onClearMeasurement: noop,
+        onRestartMeasurement: noop,
+        onClose: noop,
+        onZoomCloser: noop,
+        onToggleFollowSatellite: noop,
+      }),
+    );
+  };
+
+  it('gives an exact position near the date of its orbit data, and far from it a rounded one marked as rough', () => {
+    const near = satelliteCard({ lat: -0.62, lon: -114.69, isRough: false });
+    expect(near).toContain('0.62° S, 114.69° W');
+    expect(near).not.toContain('guess');
+
+    const far = satelliteCard({ lat: -0.62, lon: -114.69, isRough: true });
+    expect(far).toContain('≈ 1° S, 115° W');
+    expect(far).toContain('Only a guess: orbit data from 2026-12-31');
   });
 });
 

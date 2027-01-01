@@ -1,8 +1,11 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { getLocationById } from '@/data/locations';
 import { getAntipode } from '@/engine/AstronomySystem';
+import { buildFallbackPassSources } from '@/engine/satellitePasses';
 import type { GeoLocation, NearbyPlace, PlaceDetails, SurfaceInspection, SurfaceWeather } from '@/types/terra';
+import { ISS_RECORD, passSource } from '@/engine/__tests__/orbitFixtures';
 import { PlaceDetailsPanel } from '@/ui/place/PlaceDetailsPanel';
 import {
   buildHeroCandidates,
@@ -552,6 +555,67 @@ describe('keyed selection stability & nearby place conversion', () => {
     expect(html).toContain('data-testid="pass-filter-visible"');
     expect(html).toContain('data-testid="place-pass-item"');
     expect(html).toContain('data-testid="place-pass-watch-btn"');
+  });
+
+  /** The card of a place without a time zone, with passes of the given satellites or else of all. */
+  const cardAt = (
+    place: Partial<SurfaceInspection>,
+    time: string,
+    more: Partial<Parameters<typeof PlaceDetailsPanel>[0]> = {},
+  ): string =>
+    renderToStaticMarkup(
+      createElement(PlaceDetailsPanel, {
+        inspection: makeInspection({ matchedLocation: undefined, ...place }),
+        details: null,
+        detailsLoading: false,
+        weather: null,
+        weatherLoading: false,
+        weatherUnit: 'C',
+        simulationDateMs: Date.parse(time),
+        onWatchSatellitePass: () => {},
+        onToggleWeatherUnit: () => {},
+        onZoomCloser: () => {},
+        onStartMeasure: () => {},
+        onClear: () => {},
+        onOpenLightbox: () => {},
+        onSelectNearbyPlace: () => {},
+        ...more,
+      }),
+    );
+
+  it('says when to look for a pass that can only partly be seen, and marks times far from the orbit data as rough', () => {
+    const austin = { lat: 30.2672, lon: -97.7431 };
+    const iss = { satellitePassSources: [passSource(ISS_RECORD)] };
+    // Before dawn, the ISS leaves Earth's shadow high up and can be seen from then on.
+    const soon = cardAt(austin, '2027-01-03T11:40:00Z', iss);
+    expect(soon).toMatch(/data-testid="place-pass-seen"[^>]*>See it 11:54–11:57 UTC, up to 6\d°</);
+    expect(soon).not.toContain('Rough times');
+    expect(soon).not.toContain('≈');
+
+    const eclipseDay = cardAt(austin, '2027-08-02T10:00:00Z');
+    expect(eclipseDay).toContain('≈ Rough times');
+    expect(eclipseDay).toMatch(/<span>≈ [^<]*\d\d:\d\d UTC<\/span>/);
+    expect(eclipseDay).toMatch(/aria-label="Watch [^"]* pass at about /);
+    // A time to go and look would promise more than the orbit data can tell.
+    expect(eclipseDay).not.toContain('See it');
+  });
+
+  it('calls NOAA-20 and Sentinel-2A too faint, and does not count them as visible', () => {
+    const dim = buildFallbackPassSources().filter((s) => s.noradId === 43013 || s.noradId === 40697);
+    const card = cardAt({ lat: -33.9249, lon: 18.4241 }, '2027-01-01T18:00:00Z', { satellitePassSources: dim });
+    expect(card).toContain('>Too faint<');
+    expect(card).toContain('Visible (0)');
+    expect(card).not.toContain('See it');
+  });
+
+  it('shows the height of the point itself rather than that of the article about it', () => {
+    // Svalbard's listed point is its main town; Wikidata gives the islands' highest peak.
+    const svalbard = getLocationById('svalbard')!;
+    const card = cardAt({ lat: svalbard.lat, lon: svalbard.lon, matchedLocation: svalbard }, '2027-01-01T00:00:00Z', {
+      details: { title: 'Svalbard', photos: [], nearby: [], facts: { elevationM: 1713 }, source: 'wikipedia' },
+    });
+    expect(card).toContain(`+${svalbard.elevationM} m`);
+    expect(card).not.toContain('1,713');
   });
 
   it('suppresses contradictory live sunrise/sunset and labels current conditions clearly during time travel', () => {

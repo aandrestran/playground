@@ -1142,7 +1142,8 @@
   border-color: rgba(52, 211, 153, 0.36);
 }
 
-.place-pass-badge.is-daylight {
+.place-pass-badge.is-daylight,
+.place-pass-badge.is-faint {
   color: #cbd5e1;
   background: rgba(148, 163, 184, 0.12);
   border-color: rgba(148, 163, 184, 0.22);
@@ -1166,6 +1167,11 @@
 .place-pass-arc {
   font-size: 0.62rem;
   color: var(--text-muted);
+}
+
+.place-pass-seen {
+  font-size: 0.62rem;
+  color: #6ee7b7;
 }
 
 .place-pass-countdown {

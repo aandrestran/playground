@@ -421,14 +421,14 @@ describe('Vercel API route handlers & client fallbacks', () => {
 // /api/weather, /api/place-search, /api/place-details
 // ---------------------------------------------------------------------------
 
-type RouteTable = Array<[RegExp, () => Response | Promise<Response>]>;
+type RouteTable = Array<[RegExp, (url: string) => Response | Promise<Response>]>;
 
 /** Routes mocked fetch calls by URL pattern; unmatched URLs reject like a network failure. */
 function mockFetchRoutes(table: RouteTable) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
     for (const [pattern, respond] of table) {
-      if (pattern.test(url)) return respond();
+      if (pattern.test(url)) return respond(url);
     }
     throw new TypeError(`unmocked fetch ${url}`);
   });
@@ -436,6 +436,21 @@ function mockFetchRoutes(table: RouteTable) {
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+/** /api/orbits as a new server starts it: it remembers CelesTrak's answers from one request to the next. */
+async function getOrbits(request: Request): Promise<Response> {
+  vi.resetModules();
+  return (await import('../../../api/orbits')).GET(request);
+}
+
+/** CelesTrak's one-row answer for the satellite the URL asks for. */
+const orbitAnswer = (url: string) => [
+  {
+    NORAD_CAT_ID: Number(new URL(url).searchParams.get('CATNR')), EPOCH: '2026-12-31T12:07:17.243616',
+    MEAN_MOTION: 15.50080265, ECCENTRICITY: 0.0006375, INCLINATION: 51.6328, RA_OF_ASC_NODE: 43.4281,
+    ARG_OF_PERICENTER: 187.5296, MEAN_ANOMALY: 172.5598, BSTAR: 0.00014311, MEAN_MOTION_DOT: 0.00007745, MEAN_MOTION_DDOT: 0,
+  },
+];
 
 const GEOCODING_TOKYO = {
   results: [
@@ -811,7 +826,7 @@ describe('API Cache-Control header policy', () => {
     vi.mocked(metric).mockClear();
   });
 
-  it('sets exact complete 200 Cache-Control headers and omits CDN-Cache-Control on all 5 routes', async () => {
+  it('sets exact complete 200 Cache-Control headers and omits CDN-Cache-Control on all 6 routes', async () => {
     mockFetchRoutes([
       [
         /api\.open-meteo\.com\/v1\/forecast/,
@@ -835,6 +850,7 @@ describe('API Cache-Control header policy', () => {
           }),
       ],
       [/noaa-planetary-k-index\.json/, () => json([{ time_tag: '2026-12-14T00:00:00', Kp: 3.33 }])],
+      [/celestrak\.org/, (url) => json(orbitAnswer(url))],
     ]);
 
     const cases: Array<{
@@ -879,6 +895,12 @@ describe('API Cache-Control header policy', () => {
           expect(body.kp).not.toBeNull();
         },
       },
+      {
+        name: '/api/orbits',
+        res: await getOrbits(new Request('https://terra.local/api/orbits')),
+        expectedCacheControl: 'public, max-age=3600, s-maxage=7200, stale-while-revalidate=21600, stale-if-error=86400',
+        assertComplete: (body) => expect(body.orbits).toHaveLength(8),
+      },
     ];
 
     for (const { name, res, expectedCacheControl, assertComplete } of cases) {
@@ -890,7 +912,7 @@ describe('API Cache-Control header policy', () => {
     }
   });
 
-  it('sets exact 308 redirect Cache-Control header on all 5 routes', async () => {
+  it('sets exact 308 redirect Cache-Control header on all 6 routes', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch');
     const redirects: Array<[string, Response]> = [
       ['/api/weather', await getWeather(new Request('https://terra.local/api/weather?lat=35.6762&lon=139.6503'))],
@@ -903,6 +925,7 @@ describe('API Cache-Control header policy', () => {
       ],
       ['/api/planetary-events', await getPlanetaryEvents(new Request('https://terra.local/api/planetary-events?v=1'))],
       ['/api/space-weather', await getSpaceWeather(new Request('https://terra.local/api/space-weather?v=1'))],
+      ['/api/orbits', await getOrbits(new Request('https://terra.local/api/orbits?v=1'))],
     ];
 
     for (const [name, res] of redirects) {
@@ -914,7 +937,7 @@ describe('API Cache-Control header policy', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('keeps partial 200 Cache-Control headers unchanged and free of browser max-age or stale-if-error on all 4 partial-capable routes', async () => {
+  it('keeps partial 200 Cache-Control headers unchanged and free of browser max-age or stale-if-error on all 5 partial-capable routes', async () => {
     mockFetchRoutes([
       [/geocoding-api\.open-meteo\.com/, () => new Response('down', { status: 503 })],
       [/en\.wikipedia\.org\/w\/api\.php.*generator=search/, () => json(WIKI_SEARCH_TOKYO)],
@@ -926,6 +949,8 @@ describe('API Cache-Control header policy', () => {
       [/eonet\.gsfc\.nasa\.gov/, () => new Response('down', { status: 503 })],
       [/ovation_aurora_latest\.json/, () => new Response('down', { status: 503 })],
       [/noaa-planetary-k-index\.json/, () => json([{ time_tag: '2026-12-14T00:00:00', Kp: 3.33 }])],
+      [/celestrak\.org.*CATNR=25544/, () => new Response('down', { status: 503 })],
+      [/celestrak\.org/, (url) => json(orbitAnswer(url))],
     ]);
 
     const partialCases: Array<{
@@ -964,6 +989,12 @@ describe('API Cache-Control header policy', () => {
           expect(body.kp).not.toBeNull();
         },
       },
+      {
+        name: '/api/orbits',
+        res: await getOrbits(new Request('https://terra.local/api/orbits')),
+        expectedCacheControl: 'public, s-maxage=300, stale-while-revalidate=600',
+        assertPartial: (body) => expect(body.orbits).toHaveLength(7),
+      },
     ];
 
     for (const { name, res, expectedCacheControl, assertPartial } of partialCases) {
@@ -999,6 +1030,7 @@ describe('API Cache-Control header policy', () => {
       ],
       ['/api/planetary-events 502', await getPlanetaryEvents(new Request('https://terra.local/api/planetary-events'))],
       ['/api/space-weather 502', await getSpaceWeather(new Request('https://terra.local/api/space-weather'))],
+      ['/api/orbits 502', await getOrbits(new Request('https://terra.local/api/orbits'))],
     ];
     for (const [name, res] of upstreamFailures) {
       expect(res.status, name).toBe(502);

@@ -37,12 +37,12 @@ export const RECORDINGS_HEADER = 'x-terra-recordings';
 export const ERROR_HEADER = 'x-terra-error';
 
 /**
- * Live feeds change by the minute and the app drops old events, so a recording would go stale; recording skips
- * them. Offline they answer as if their providers were unreachable, as the browser tests always have, without
- * running the route: a feed route shares one provider fetch among the requests that arrive while it is
- * pending, and a live request may have started it.
+ * Live feeds change by the minute, and the app drops old events and misplaces satellites on old orbits, so a
+ * recording would go stale; recording skips them. Offline they answer as if their providers were unreachable,
+ * as the browser tests always have, without running the route: a feed route shares one provider fetch among the
+ * requests that arrive while it is pending, and a live request may have started it.
  */
-const LIVE_FEED_ROUTES = new Set(['planetary-events', 'space-weather']);
+const LIVE_FEED_ROUTES = new Set(['planetary-events', 'space-weather', 'orbits']);
 
 const DEFAULT_LOCAL_CACHE_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 200;

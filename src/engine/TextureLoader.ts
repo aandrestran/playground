@@ -44,6 +44,12 @@ const TEXTURE_SPECS: TextureSpec[] = [
 ];
 
 export const SEA_LEVEL_NORM = 143 / 255;
+/**
+ * The elevation map's scale: white is 6,400 m up and black 8,000 m down. NASA gives these on its pages for the two
+ * images it was made from, Topography and Bathymetry (visibleearth.nasa.gov). Higher and deeper places read as the limit.
+ */
+const MAP_MAX_HEIGHT_M = 6400;
+const MAP_MAX_DEPTH_M = 8000;
 
 /**
  * Matches earth.vert.glsl radial elevation shaping verbatim so CPU picking and landmark anchoring
@@ -220,9 +226,9 @@ function createSurfaceSamplers(
 
     let elevationM: number;
     if (elevNorm >= SEA_LEVEL_NORM) {
-      elevationM = ((elevNorm - SEA_LEVEL_NORM) / (1 - SEA_LEVEL_NORM)) * 8849;
+      elevationM = ((elevNorm - SEA_LEVEL_NORM) / (1 - SEA_LEVEL_NORM)) * MAP_MAX_HEIGHT_M;
     } else {
-      elevationM = ((elevNorm - SEA_LEVEL_NORM) / SEA_LEVEL_NORM) * 10984;
+      elevationM = ((elevNorm - SEA_LEVEL_NORM) / SEA_LEVEL_NORM) * MAP_MAX_DEPTH_M;
     }
 
     // Preserve signed land depressions (e.g., Death Valley, Dead Sea); clamp noise only if deeply ocean-coded on land

@@ -5,13 +5,13 @@ import {
   eciToGeodetic,
   gstime,
   propagate,
-  twoline2satrec,
   type SatRec,
 } from 'satellite.js';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from './math/geo';
 import type { SatelliteDefinition, SatelliteTelemetry } from '@/types/terra';
-import type { TleRecord } from '@/services/tleService';
+import type { OrbitRecord } from '../../api/_lib/orbitCore.js';
+import { isBeyondOrbitReach, satrecFromRecord } from './orbit';
 import type { SatellitePassSource } from './satellitePasses';
 import { computeSatelliteFootprint } from './satelliteFootprint';
 
@@ -236,7 +236,7 @@ export class SatelliteSystem {
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 
     for (const def of TRACKED_SATELLITES) {
-      const satrec = twoline2satrec(def.fallbackTle.line1, def.fallbackTle.line2);
+      const satrec = satrecFromRecord(def.savedOrbit);
       const markerGroup = buildSpacecraftModel(def);
       const hitMesh = new THREE.Mesh(hitGeo, hitMat);
       markerGroup.add(hitMesh);
@@ -268,7 +268,7 @@ export class SatelliteSystem {
         def,
         satrec,
         tleSource: 'cached',
-        tleEpochIso: def.fallbackTle.epochIso,
+        tleEpochIso: def.savedOrbit.EPOCH,
         isValid: true,
         markerGroup,
         hitMesh,
@@ -293,7 +293,8 @@ export class SatelliteSystem {
           inclinationDeg,
           inSunlight: true,
           tleSource: 'cached',
-          tleEpochIso: def.fallbackTle.epochIso,
+          tleEpochIso: def.savedOrbit.EPOCH,
+          isRough: false,
         },
       });
     }
@@ -419,16 +420,16 @@ export class SatelliteSystem {
     this.group.add(this.groundTrackGroup);
   }
 
-  public applyLiveTles(records: Map<number, TleRecord>): number {
+  /** Puts satellites on their live records. Returns how many were usable; the rest keep the orbit they are on. */
+  public applyLiveOrbits(records: readonly OrbitRecord[]): number {
     let applied = 0;
-    for (const [noradId, rec] of records.entries()) {
+    for (const record of records) {
+      const noradId = record.NORAD_CAT_ID;
       const state = this.sats.get(noradId);
       if (!state) continue;
       try {
-        const satrec = twoline2satrec(rec.line1, rec.line2);
+        const satrec = satrecFromRecord(record);
         if (satrec.error !== 0) continue;
-        const parsedSatNum = Number.parseInt(String(satrec.satnum).trim(), 10);
-        if (parsedSatNum !== noradId) continue;
         if (!Number.isFinite(satrec.no) || satrec.no <= 0 || !Number.isFinite(satrec.inclo)) {
           continue;
         }
@@ -453,9 +454,9 @@ export class SatelliteSystem {
 
         state.satrec = satrec;
         state.tleSource = 'live';
-        state.tleEpochIso = rec.epochIso;
+        state.tleEpochIso = record.EPOCH;
         state.telemetry.tleSource = 'live';
-        state.telemetry.tleEpochIso = rec.epochIso;
+        state.telemetry.tleEpochIso = record.EPOCH;
         state.telemetry.periodMin = (2 * Math.PI) / satrec.no;
         state.telemetry.inclinationDeg = THREE.MathUtils.radToDeg(satrec.inclo);
         state.lastOrbitBuildMs = -Infinity;
@@ -466,7 +467,7 @@ export class SatelliteSystem {
         }
         applied++;
       } catch {
-        // Keep bundled verified fallback TLE
+        // Keep the orbit it is on
       }
     }
     return applied;
@@ -526,7 +527,7 @@ export class SatelliteSystem {
     return Array.from(this.sats.values(), (s) => ({ ...s.telemetry }));
   }
 
-  /** Active orbital elements (live TLEs once synced, fallback TLEs otherwise) for pass predictions. */
+  /** The orbit each satellite is on, live once synced and saved otherwise, for pass predictions. */
   public getPassSources(): SatellitePassSource[] {
     return Array.from(this.sats.values(), (s) => ({
       noradId: s.def.noradId,
@@ -670,6 +671,7 @@ export class SatelliteSystem {
       state.telemetry.altitudeKm = altitudeKm;
       state.telemetry.velocityKms = velocityKms;
       state.telemetry.inSunlight = inSunlight;
+      state.telemetry.isRough = isBeyondOrbitReach(nowMs, state.tleEpochIso);
 
       const isSelected = state.def.noradId === this.selectedNoradId;
       state.markerGroup.position.copy(state.positionEq);
