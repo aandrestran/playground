@@ -1,3 +1,5 @@
+import type { OrbitRecord } from '../../api/_lib/orbitCore.js';
+
 export type LocationCategory = 'city' | 'landmark' | 'spaceport' | 'natural' | 'region' | 'country';
 
 export interface GeoLocation {
@@ -159,11 +161,7 @@ export interface SatelliteDefinition {
   color: string;
   description: string;
   modelType: 'station' | 'telescope' | 'observatory';
-  fallbackTle: {
-    line1: string;
-    line2: string;
-    epochIso: string;
-  };
+  savedOrbit: OrbitRecord;
 }
 
 export interface SatelliteTelemetry {
@@ -183,6 +181,8 @@ export interface SatelliteTelemetry {
   inSunlight: boolean;
   tleSource: 'live' | 'cached';
   tleEpochIso: string;
+  /** The time shown is too far from the orbit record's date for this position to be more than a guess. */
+  isRough: boolean;
 }
 
 export type SatellitePassVisibility = 'visible' | 'daylight' | 'eclipsed';

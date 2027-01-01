@@ -64,7 +64,7 @@ import {
   sampleOvationProbability,
   type ParsedOvationGrid,
 } from '@/services/spaceWeatherService';
-import { fetchLiveTles } from '@/services/tleService';
+import { fetchLiveOrbits } from '@/services/orbitService';
 import type {
   CameraPresetId,
   EventFeed,
@@ -417,7 +417,7 @@ export class EarthEngine {
       this.bootSyncTimerId = window.setTimeout(() => {
         this.bootSyncTimerId = null;
         if (this.disposed) return;
-        void this.syncLiveTles();
+        void this.syncLiveOrbits();
         void this.syncLiveClouds();
         void this.syncLiveSpaceWeather();
         void this.syncLivePlanetaryEvents();
@@ -642,27 +642,23 @@ export class EarthEngine {
     if (this.disposed) return;
     this.tleTimerId = window.setTimeout(() => {
       this.tleTimerId = null;
-      if (!this.disposed) void this.syncLiveTles();
+      if (!this.disposed) void this.syncLiveOrbits();
     }, delayMs);
   }
 
-  private async syncLiveTles(): Promise<void> {
+  private async syncLiveOrbits(): Promise<void> {
     const gen = ++this.tleSyncGen;
     if (this.tleSyncStatus !== 'live') {
       this.tleSyncStatus = 'syncing';
     }
     let applied = 0;
-    try {
-      const ids = TRACKED_SATELLITES.map((s) => s.noradId);
-      const liveRecords = await fetchLiveTles(ids);
-      if (this.disposed || !this.satelliteSystem || gen !== this.tleSyncGen) return;
-      applied = this.satelliteSystem.applyLiveTles(liveRecords);
-      this.tleSyncStatus = applied > 0 ? 'live' : 'cached';
-    } catch {
+    await fetchLiveOrbits((orbits) => {
       if (this.disposed || gen !== this.tleSyncGen) return;
-      this.tleSyncStatus = 'cached';
-    }
-    this.scheduleNextTleSync(applied > 0 ? TLE_REFRESH_MS : TLE_RETRY_MS);
+      applied += this.satelliteSystem?.applyLiveOrbits(orbits) ?? 0;
+    });
+    if (this.disposed || gen !== this.tleSyncGen) return;
+    this.tleSyncStatus = applied > 0 ? 'live' : 'cached';
+    this.scheduleNextTleSync(applied === TRACKED_SATELLITES.length ? TLE_REFRESH_MS : TLE_RETRY_MS);
     this.emitTelemetryNow();
   }
 

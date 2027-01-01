@@ -49,8 +49,8 @@ TERRA_PROVIDERS=record E2E_OFFLINE=0 npm run e2e -- -k TestRecordedPlaceFlow
 npm run drive -- --record --act "focusLocation tokyo" --shot
 ```
 
-The live event and aurora feeds are never recorded, so offline they read as unavailable; a test that
-needs feed data supplies it with `page.route`.
+The live event, aurora and orbit feeds are never recorded. Offline, events and auroras read as unavailable and
+satellites fly the orbits saved in `src/data/satellites.ts`; a test that needs feed data supplies it with `page.route`.
 
 ## Drive the app
 

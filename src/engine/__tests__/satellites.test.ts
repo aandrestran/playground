@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { degreesLat, degreesLong, eciToGeodetic, gstime, propagate, twoline2satrec } from 'satellite.js';
+import { degreesLat, degreesLong, eciToGeodetic, gstime } from 'satellite.js';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from '@/engine/math/geo';
 import { computeGroundTrackPoints, computeSatelliteFootprint } from '@/engine/satelliteFootprint';
+import { ORBIT_REACH_DAYS, orbitFromRecord, propagateOrbit } from '@/engine/orbit';
 import { isPointInEarthSunlight, SatelliteSystem } from '@/engine/SatelliteSystem';
-import { parseTleEpochIso, validateAndParseTle, verifyTleChecksum } from '@/services/tleService';
 
 function drawnVertexCount(line: THREE.Line): number {
   const pos = line.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
@@ -13,14 +13,34 @@ function drawnVertexCount(line: THREE.Line): number {
   return Math.min(pos.count, line.geometry.drawRange.count);
 }
 
+const MS_PER_DAY = 86_400_000;
+
+function trackedSatellite(noradId: number) {
+  const def = TRACKED_SATELLITES.find((s) => s.noradId === noradId);
+  if (!def) throw new Error(`no satellite ${noradId}`);
+  return def;
+}
+
+/** Latitude, longitude and height of a saved orbit at `date`. */
+function placeAt(noradId: number, date: Date): { lat: number; lon: number; altKm: number } {
+  const pv = propagateOrbit(orbitFromRecord(trackedSatellite(noradId).savedOrbit), date);
+  if (!pv) throw new Error(`no position for ${noradId} at ${date.toISOString()}`);
+  const gd = eciToGeodetic(pv.position, gstime(date));
+  return { lat: degreesLat(gd.latitude), lon: degreesLong(gd.longitude), altKm: gd.height };
+}
+
+/** Kilometres along the ground between two places. */
+function groundKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  return latLonToVector3(a.lat, a.lon, 1).angleTo(latLonToVector3(b.lat, b.lon, 1)) * EARTH_RADIUS_KM;
+}
+
 describe('SGP4 satellite propagation and coordinate alignment', () => {
   const testDate = new Date('2026-12-13T21:30:00Z');
   const gmst = gstime(testDate);
 
-  it('propagates all 8 bundled spacecraft TLEs to valid geodetic positions and altitudes', () => {
+  it('propagates all 8 saved orbits to valid geodetic positions and altitudes', () => {
     for (const def of TRACKED_SATELLITES) {
-      const satrec = twoline2satrec(def.fallbackTle.line1, def.fallbackTle.line2);
-      const pv = propagate(satrec, testDate);
+      const pv = propagateOrbit(orbitFromRecord(def.savedOrbit), testDate);
       expect(pv).not.toBeNull();
       expect(pv?.position).toBeTruthy();
       expect(pv?.velocity).toBeTruthy();
@@ -52,9 +72,7 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
   });
 
   it('aligns ECI satellite vector with Earth-spin rotated geodetic surface vector', () => {
-    const iss = TRACKED_SATELLITES.find((s) => s.noradId === 25544)!;
-    const satrec = twoline2satrec(iss.fallbackTle.line1, iss.fallbackTle.line2);
-    const pv = propagate(satrec, testDate)!;
+    const pv = propagateOrbit(orbitFromRecord(trackedSatellite(25544).savedOrbit), testDate)!;
     const gd = eciToGeodetic(pv.position, gmst);
 
     const eciDir = eqjToThree(
@@ -85,46 +103,63 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
     expect(isPointInEarthSunlight(new THREE.Vector3(0.5, 0.95, 0), sunDir)).toBe(true);
   });
 
-  it('validates TLE line length, checksums, NORAD ID match, and line-1 epoch parsing', () => {
-    const iss = TRACKED_SATELLITES.find((s) => s.noradId === 25544)!;
-    expect(verifyTleChecksum(iss.fallbackTle.line1)).toBe(true);
-    expect(verifyTleChecksum(iss.fallbackTle.line2)).toBe(true);
-
-    const valid = validateAndParseTle(25544, iss.fallbackTle.line1, iss.fallbackTle.line2);
-    expect(valid).not.toBeNull();
-    expect(valid?.noradId).toBe(25544);
-    expect(valid?.epochIso).toBe(parseTleEpochIso(iss.fallbackTle.line1));
-
-    // Wrong NORAD ID rejected
-    expect(validateAndParseTle(99999, iss.fallbackTle.line1, iss.fallbackTle.line2)).toBeNull();
-
-    // Corrupted checksum digit rejected
-    const badDigit = (Number(iss.fallbackTle.line1[68]) + 1) % 10;
-    const corruptedLine1 = `${iss.fallbackTle.line1.slice(0, 68)}${badDigit}`;
-    expect(verifyTleChecksum(corruptedLine1)).toBe(false);
-    expect(validateAndParseTle(25544, corruptedLine1, iss.fallbackTle.line2)).toBeNull();
+  it("puts the ISS where NASA's published trajectory has it", () => {
+    // NASA's ISS ephemeris of 28 December 2026 (ISS.OEM_J2K_EPH), turned to Earth-fixed coordinates with astronomy-engine.
+    const nasa = [
+      { time: '2026-12-31T12:30:00Z', lat: 51.75, lon: -157.3, withinKm: 30 },
+      { time: '2027-01-01T02:00:00Z', lat: -8.68, lon: -96.85, withinKm: 30 },
+      { time: '2027-01-04T00:00:00Z', lat: 49.55, lon: -9.82, withinKm: 80 },
+      { time: '2027-01-10T00:00:00Z', lat: 50.65, lon: -6.72, withinKm: 300 },
+    ];
+    for (const { time, withinKm, ...place } of nasa) {
+      const drawn = placeAt(25544, new Date(time));
+      expect(groundKm(drawn, place), `ISS at ${time}`).toBeLessThan(withinKm);
+      expect(drawn.altKm, `ISS height at ${time}`).toBeCloseTo(424, -1);
+    }
   });
 
-  it('rejects a line-1 epoch day-of-year that does not exist in a non-leap year', () => {
-    const iss = TRACKED_SATELLITES.find((s) => s.noradId === 25544)!;
-    const withEpoch = (epochField: string): string => {
-      const body = `${iss.fallbackTle.line1.slice(0, 18)}${epochField}${iss.fallbackTle.line1.slice(32, 68)}`;
-      let sum = 0;
-      for (const ch of body) {
-        if (ch >= '0' && ch <= '9') sum += Number(ch);
-        else if (ch === '-') sum += 1;
+  it('keeps every satellite at its own height for years either side of its record', () => {
+    // Followed as it is, the record of 31 December drops Tiangong out of orbit within weeks and loses it in the past.
+    for (const { noradId, shortName, savedOrbit } of TRACKED_SATELLITES) {
+      const epochMs = Date.parse(savedOrbit.EPOCH);
+      const atEpochKm = placeAt(noradId, new Date(epochMs)).altKm;
+      for (let days = -730; days <= 730; days += 7.3) {
+        const { altKm } = placeAt(noradId, new Date(epochMs + days * MS_PER_DAY));
+        expect(Math.abs(altKm - atEpochKm), `${shortName} ${days.toFixed(0)} days from its record`).toBeLessThan(50);
       }
-      return `${body}${sum % 10}`;
+    }
+  });
+
+  it('flies live records once they arrive, and keeps the saved orbit of a satellite whose record it cannot use', () => {
+    const sys = new SatelliteSystem();
+    const sunDir = new THREE.Vector3(1, 0, 0);
+    const date = new Date('2027-01-01T02:00:00Z');
+    const live = { ...trackedSatellite(25544).savedOrbit, EPOCH: '2026-12-31T20:00:00.000Z', MEAN_ANOMALY: 10 };
+    const unusable = { ...trackedSatellite(20580).savedOrbit, MEAN_MOTION: 0 };
+    const untracked = { ...live, NORAD_CAT_ID: 5 };
+    expect(sys.applyLiveOrbits([live, unusable, untracked])).toBe(1);
+
+    sys.update(date, sunDir, 2.5, true);
+    const shown = new Map(sys.getTelemetryList().map((sat) => [sat.noradId, sat]));
+    const expected = eciToGeodetic(propagateOrbit(orbitFromRecord(live), date)!.position, gstime(date));
+    expect(shown.get(25544)).toMatchObject({ tleSource: 'live', tleEpochIso: live.EPOCH });
+    expect(shown.get(25544)?.lat).toBeCloseTo(degreesLat(expected.latitude), 6);
+    expect(shown.get(20580)).toMatchObject({ tleSource: 'cached', tleEpochIso: trackedSatellite(20580).savedOrbit.EPOCH });
+    expect(shown.get(20580)?.altitudeKm).toBeGreaterThan(400);
+    sys.dispose();
+  });
+
+  it("calls a position rough once the time shown is out of its record's reach", () => {
+    const sys = new SatelliteSystem();
+    const epochMs = Date.parse(trackedSatellite(25544).savedOrbit.EPOCH);
+    const issIsRough = (days: number): boolean | undefined => {
+      sys.update(new Date(epochMs + days * MS_PER_DAY), new THREE.Vector3(1, 0, 0), 2.5, true);
+      return sys.getTelemetryList().find((sat) => sat.noradId === 25544)?.isRough;
     };
-
-    // Day 366 exists in leap year 2028 but not in 2026, where it would silently roll into 2027
-    expect(parseTleEpochIso(withEpoch('28366.50000000'))).toBe('2028-12-31T12:00:00.000Z');
-    expect(parseTleEpochIso(withEpoch('26365.50000000'))).toBe('2026-12-31T12:00:00.000Z');
-    expect(parseTleEpochIso(withEpoch('26366.50000000'))).toBeNull();
-
-    // A malformed epoch falls back to the provider's own timestamp instead of a wrong year
-    const rec = validateAndParseTle(25544, withEpoch('26366.50000000'), iss.fallbackTle.line2, '2026-12-20T00:00:00Z');
-    expect(rec?.epochIso).toBe('2026-12-20T00:00:00.000Z');
+    expect([-ORBIT_REACH_DAYS - 0.1, -1, 0, ORBIT_REACH_DAYS - 0.1, ORBIT_REACH_DAYS + 0.1, 214].map(issIsRough)).toEqual([
+      true, false, false, false, true, true,
+    ]);
+    sys.dispose();
   });
 
   it('computes physically accurate spherical horizon and 10° pass footprints across LEO, SSO, and GEO', () => {
@@ -152,8 +187,7 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
   });
 
   it('propagates a rotating Earth-fixed ISS ground track showing ~23° westward nodal shift per orbit', () => {
-    const iss = TRACKED_SATELLITES.find((s) => s.noradId === 25544)!;
-    const satrec = twoline2satrec(iss.fallbackTle.line1, iss.fallbackTle.line2);
+    const satrec = orbitFromRecord(trackedSatellite(25544).savedOrbit).near;
     const periodMin = (2 * Math.PI) / satrec.no;
     const track = computeGroundTrackPoints(satrec, testDate, 0, periodMin, 90, 1.006);
 

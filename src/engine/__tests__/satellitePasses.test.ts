@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { degreesToRadians, ecfToLookAngles, eciToEcf, gstime, propagate, radiansToDegrees } from 'satellite.js';
+import { degreesToRadians, ecfToLookAngles, eciToEcf, gstime, radiansToDegrees } from 'satellite.js';
+import { propagateOrbit } from '@/engine/orbit';
 import {
   buildFallbackPassSources,
   formatPassCountdown,
@@ -15,7 +16,7 @@ function independentElevationDeg(noradId: number, latDeg: number, lonDeg: number
   const src = buildFallbackPassSources().find((s) => s.noradId === noradId);
   if (!src) throw new Error(`Missing fallback satellite ${noradId}`);
   const date = new Date(utcMs);
-  const pv = propagate(src.satrec, date);
+  const pv = propagateOrbit(src.orbit, date);
   if (!pv || !pv.position) throw new Error(`SGP4 failed for ${noradId}`);
   const ecf = eciToEcf(pv.position, gstime(date));
   const look = ecfToLookAngles(

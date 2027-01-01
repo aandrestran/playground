@@ -6,15 +6,13 @@ import {
   gstime,
   jday,
   radiansToDegrees,
-  sgp4,
-  twoline2satrec,
   type EciVec3,
-  type SatRec,
 } from 'satellite.js';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { computeGeometricSunAltitudeDeg, computeSunDirectionEq } from '@/engine/AstronomySystem';
 import { EARTH_RADIUS_KM, eqjToThree, normalizeLongitude } from '@/engine/math/geo';
 import { getDateTimeFormatter } from '@/engine/dateTimeFormatCache';
+import { orbitFromRecord, propagateMinutes, type Orbit } from '@/engine/orbit';
 import { isPointInEarthSunlight } from '@/engine/SatelliteSystem';
 import type { SatellitePass, SatellitePassVisibility } from '@/types/terra';
 
@@ -24,7 +22,7 @@ export interface SatellitePassSource {
   readonly shortName: string;
   readonly regime: 'LEO' | 'SSO' | 'GEO';
   readonly color: string;
-  readonly satrec: SatRec;
+  readonly orbit: Orbit;
   readonly tleEpochIso: string;
 }
 
@@ -58,7 +56,7 @@ const MAX_ORBIT_RADIUS_KM = EARTH_RADIUS_KM * 100;
 
 let cachedFallbackSources: SatellitePassSource[] | null = null;
 
-/** Cached SatRec sources derived from the bundled verified fallback TLEs. */
+/** The satellites on their saved orbits, for when the live ones have not arrived. */
 export function buildFallbackPassSources(): SatellitePassSource[] {
   if (cachedFallbackSources) return cachedFallbackSources;
   cachedFallbackSources = TRACKED_SATELLITES.map((def) => ({
@@ -67,8 +65,8 @@ export function buildFallbackPassSources(): SatellitePassSource[] {
     shortName: def.shortName,
     regime: def.regime,
     color: def.color,
-    satrec: twoline2satrec(def.fallbackTle.line1, def.fallbackTle.line2),
-    tleEpochIso: def.fallbackTle.epochIso,
+    orbit: orbitFromRecord(def.savedOrbit),
+    tleEpochIso: def.savedOrbit.EPOCH,
   }));
   return cachedFallbackSources;
 }
@@ -92,13 +90,13 @@ function normalizeAzimuthDeg(rad: number): number {
 }
 
 function sampleSatelliteLook(
-  satrec: SatRec,
+  orbit: Orbit,
   obs: ObserverGeodeticRad,
   startJd: number,
   baseMin: number,
   offsetMin: number,
 ): LookSample | null {
-  const pv = sgp4(satrec, baseMin + offsetMin);
+  const pv = propagateMinutes(orbit, baseMin + offsetMin);
   if (!pv || !pv.position) return null;
   const { x, y, z } = pv.position;
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
@@ -121,7 +119,7 @@ function sampleSatelliteLook(
 
 /** Golden-section maximization of elevation on `[loMin, hiMin]` to ~1 s accuracy. */
 function refinePeakMinute(
-  satrec: SatRec,
+  orbit: Orbit,
   obs: ObserverGeodeticRad,
   startJd: number,
   baseMin: number,
@@ -133,8 +131,8 @@ function refinePeakMinute(
   let b = hiMin;
   let c = b - invPhi * (b - a);
   let d = a + invPhi * (b - a);
-  let fc = sampleSatelliteLook(satrec, obs, startJd, baseMin, c);
-  let fd = sampleSatelliteLook(satrec, obs, startJd, baseMin, d);
+  let fc = sampleSatelliteLook(orbit, obs, startJd, baseMin, c);
+  let fd = sampleSatelliteLook(orbit, obs, startJd, baseMin, d);
 
   for (let i = 0; i < 16 && b - a > 1 / 60; i++) {
     if (!fc || !fd) break;
@@ -143,23 +141,23 @@ function refinePeakMinute(
       c = d;
       fc = fd;
       d = a + invPhi * (b - a);
-      fd = sampleSatelliteLook(satrec, obs, startJd, baseMin, d);
+      fd = sampleSatelliteLook(orbit, obs, startJd, baseMin, d);
     } else {
       b = d;
       d = c;
       fd = fc;
       c = b - invPhi * (b - a);
-      fc = sampleSatelliteLook(satrec, obs, startJd, baseMin, c);
+      fc = sampleSatelliteLook(orbit, obs, startJd, baseMin, c);
     }
   }
   const mid = (a + b) / 2;
-  const sample = sampleSatelliteLook(satrec, obs, startJd, baseMin, mid) ?? fc ?? fd;
+  const sample = sampleSatelliteLook(orbit, obs, startJd, baseMin, mid) ?? fc ?? fd;
   return sample ? { offsetMin: mid, sample } : null;
 }
 
 /** Bisects `[loMin, hiMin]` where elevation crosses `thresholdRad` (`rising` = low→high). */
 function refineHorizonCrossing(
-  satrec: SatRec,
+  orbit: Orbit,
   obs: ObserverGeodeticRad,
   startJd: number,
   baseMin: number,
@@ -173,7 +171,7 @@ function refineHorizonCrossing(
   let best: { offsetMin: number; sample: LookSample } | null = null;
   for (let i = 0; i < 14 && b - a > 1 / 60; i++) {
     const mid = (a + b) / 2;
-    const sample = sampleSatelliteLook(satrec, obs, startJd, baseMin, mid);
+    const sample = sampleSatelliteLook(orbit, obs, startJd, baseMin, mid);
     if (!sample) break;
     best = { offsetMin: mid, sample };
     const above = sample.elRad >= thresholdRad;
@@ -181,7 +179,7 @@ function refineHorizonCrossing(
     else a = mid;
   }
   if (best) return best;
-  const fallback = sampleSatelliteLook(satrec, obs, startJd, baseMin, rising ? a : b);
+  const fallback = sampleSatelliteLook(orbit, obs, startJd, baseMin, rising ? a : b);
   return fallback ? { offsetMin: rising ? a : b, sample: fallback } : null;
 }
 
@@ -255,7 +253,7 @@ export function predictSatellitePasses(
 
   for (const src of sources) {
     if (src.regime === 'GEO') continue;
-    const baseMin = (startJd - src.satrec.jdsatepoch) * 1440;
+    const baseMin = (startJd - src.orbit.near.jdsatepoch) * 1440;
     if (!Number.isFinite(baseMin)) continue;
 
     let t = 0;
@@ -269,11 +267,11 @@ export function predictSatellitePasses(
       // Expand search bracket around coarse peak by ±1.5 min clamped to interval
       const peakLo = Math.max(passEnterMin, coarsePeakMin - 1.5);
       const peakHi = Math.min(exitMin, coarsePeakMin + 1.5);
-      const peak = refinePeakMinute(src.satrec, obs, startJd, baseMin, peakLo, peakHi);
+      const peak = refinePeakMinute(src.orbit, obs, startJd, baseMin, peakLo, peakHi);
       if (!peak || peak.sample.elRad < minPeakRad) return;
 
       const rise = refineHorizonCrossing(
-        src.satrec,
+        src.orbit,
         obs,
         startJd,
         baseMin,
@@ -283,7 +281,7 @@ export function predictSatellitePasses(
         true,
       );
       const set = refineHorizonCrossing(
-        src.satrec,
+        src.orbit,
         obs,
         startJd,
         baseMin,
@@ -324,7 +322,7 @@ export function predictSatellitePasses(
     };
 
     while (t <= totalScanMin) {
-      const sample = sampleSatelliteLook(src.satrec, obs, startJd, baseMin, t);
+      const sample = sampleSatelliteLook(src.orbit, obs, startJd, baseMin, t);
       if (!sample) {
         if (inPass) {
           finalizeInterval(t);
