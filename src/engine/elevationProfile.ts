@@ -15,6 +15,11 @@ export type ElevationMetersSampler = (
 /** A point this close to a listed place is on it. */
 const ON_PLACE_KM = 1;
 
+/** A known height, on land when it is above the sea: the map's ocean mask is as coarse as its heights. */
+function atHeight(elevationM: number, isOceanOnMap: boolean): { elevationM: number; isOcean: boolean } {
+  return { elevationM, isOcean: isOceanOnMap && elevationM <= 0 };
+}
+
 /**
  * The map's heights, except on a listed place, which reads the height on its card. The map averages about 20 km,
  * so on its own it puts Everest's summit at 5,900 m.
@@ -23,9 +28,8 @@ export function withListedHeights(sampleElevation: ElevationMetersSampler): Elev
   return (latDeg, lonDeg) => {
     const sampled = sampleElevation(latDeg, lonDeg);
     const { location, distanceKm } = findNearestLocation(latDeg, lonDeg);
-    return distanceKm <= ON_PLACE_KM && typeof location.elevationM === 'number'
-      ? { ...sampled, elevationM: location.elevationM }
-      : sampled;
+    if (distanceKm > ON_PLACE_KM || typeof location.elevationM !== 'number') return sampled;
+    return atHeight(location.elevationM, sampled.isOcean);
   };
 }
 
@@ -59,7 +63,9 @@ export function buildElevationProfile(
           ? { lat: end.lat, lon: normalizeLongitude(end.lon) }
           : vector3ToLatLon(arcPoints[i]);
 
-    const raw = sampleElevation(lat, lon);
+    const sampled = sampleElevation(lat, lon);
+    const knownM = i === 0 ? start.elevationM : i === count - 1 ? end.elevationM : undefined;
+    const raw = knownM === undefined ? sampled : atHeight(knownM, sampled.isOcean);
     const elevationM = Number.isFinite(raw.elevationM) ? Math.round(raw.elevationM) || 0 : 0;
     const isOcean = Boolean(raw.isOcean);
     if (!isOcean) landCount++;

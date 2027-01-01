@@ -13,6 +13,7 @@ import {
 } from '@/engine/AstronomySystem';
 import { degreesToCompass, formatCoordDD } from '@/engine/math/geo';
 import {
+  canStillBeSeen,
   formatPassCountdown,
   formatPassDuration,
   formatPassStartTime,
@@ -87,7 +88,7 @@ const WEATHER_LIVE_DRIFT_MS = 6 * 3_600_000;
 
 const PASS_BADGES: Record<SatellitePassVisibility, { label: string; title: string }> = {
   visible: { label: 'Visible', title: 'Sunlit spacecraft in a dark sky — visible to the naked eye' },
-  faint: { label: 'Faint', title: 'Sunlit spacecraft in a dark sky, but usually too dim for the naked eye' },
+  faint: { label: 'Too faint', title: 'Sunlit spacecraft in a dark sky, but usually too dim for the naked eye' },
   eclipsed: { label: 'Shadow', title: 'In Earth’s shadow while the sky is dark' },
   daylight: { label: 'Daylight', title: 'Overhead during daytime or bright twilight' },
 };
@@ -507,8 +508,9 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
 
   const heroTheme = getHeroFallbackTheme(inspection.solarAltitudeDeg);
   const effectiveTimeZone = weather?.timezone || matchedLocation?.timezone || null;
+  // The height of the point itself first: the article's can be another one, such as the highest peak of Svalbard.
   const effectiveElevationM =
-    details?.facts?.elevationM ?? matchedLocation?.elevationM ?? inspection.elevationM;
+    matchedLocation?.elevationM ?? details?.facts?.elevationM ?? inspection.elevationM;
 
   // Live local wall-clock time
   const localClock = useMemo(
@@ -564,7 +566,7 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
   const climateBand = useMemo(() => getClimateBand(inspection.lat), [inspection.lat]);
   const antipode = useMemo(() => getAntipode(inspection.lat, inspection.lon), [inspection.lat, inspection.lon]);
 
-  // Overhead satellite passes (memoized per ~1 km cell, 10-min bucket, and active TLE set)
+  // Overhead satellite passes (memoized per ~1 km cell, 10-min bucket, and set of orbits)
   const passLatKey = Math.round(inspection.lat * 100) / 100;
   const passLonKey = Math.round(inspection.lon * 100) / 100;
   const passBucketMs = passPredictionBucket(simulationDateMs);
@@ -573,7 +575,7 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
     [passLatKey, passLonKey, passBucketMs, satellitePassSources],
   );
   const visiblePassCount = useMemo(
-    () => allSatellitePasses.filter((p) => p.setMs > simulationDateMs && p.visibility === 'visible').length,
+    () => allSatellitePasses.filter((p) => canStillBeSeen(p, simulationDateMs)).length,
     [allSatellitePasses, simulationDateMs],
   );
   const displayedPasses = useMemo(
@@ -1005,7 +1007,7 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
                       <div className="place-pass-arc mono">
                         {Math.round(pass.maxElevationDeg)}° {arc} · {formatPassDuration(pass.durationSec)}
                       </div>
-                      {pass.visibility === 'visible' && pass.seenSpan && (
+                      {pass.visibility === 'visible' && pass.seenSpan && !pass.isRough && (
                         <div data-testid="place-pass-seen" className="place-pass-seen mono">
                           See it {formatSeenSpan(pass.seenSpan, effectiveTimeZone)}
                         </div>
@@ -1017,7 +1019,7 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
                         type="button"
                         data-testid="place-pass-watch-btn"
                         className="place-pass-watch-btn mono"
-                        aria-label={`Watch ${pass.shortName} pass at ${startLabel}`}
+                        aria-label={`Watch ${pass.shortName} pass at ${pass.isRough ? 'about ' : ''}${startLabel}`}
                         title={`Jump simulation time to ${startLabel} and watch ${pass.shortName} overhead at 60×`}
                         onClick={() => onWatchSatellitePass(pass)}
                       >
@@ -1036,9 +1038,10 @@ export const PlaceDetailsPanel = memo(function PlaceDetailsPanel({
               No passes you can see in the next 24h: the sky stays bright, or the spacecraft are in shadow or too faint.
             </p>
           )}
-          {displayedPasses.some((pass) => pass.isRough) && (
+          {allSatellitePasses.some((pass) => pass.isRough) && (
             <p data-testid="place-pass-rough-note" className="place-pass-empty">
-              ≈ Rough times: this is more than ten days from the latest orbit data.
+              ≈ Rough times. This far from the orbit data they can be minutes off, or up to 45 minutes after some months,
+              and which passes you can see may differ.
             </p>
           )}
         </div>

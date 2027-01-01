@@ -1,6 +1,6 @@
 import { nowMs } from '../../api/_lib/clock.js';
 import { fetchJson } from '../../api/_lib/http.js';
-import { record } from '../../api/_lib/json.js';
+import { optionalString, record } from '../../api/_lib/json.js';
 import { ORBIT_NORAD_IDS, celestrakOrbitUrl, parseOrbit, type OrbitRecord } from '../../api/_lib/orbitCore.js';
 
 const SAME_ORIGIN_ORBITS_URL = '/api/orbits';
@@ -13,8 +13,10 @@ const REQUEST_TIMEOUT_MS = 8000;
 export async function fetchLiveOrbits(onOrbits: (orbits: OrbitRecord[]) => void): Promise<void> {
   const body = record(await fetchJson(SAME_ORIGIN_ORBITS_URL, { timeoutMs: REQUEST_TIMEOUT_MS }));
   const rows: unknown[] = Array.isArray(body?.orbits) ? body.orbits : [];
+  // By the later of the two clocks: to a visitor's that runs days slow, every record would seem dated ahead.
+  const now = Math.max(nowMs(), Date.parse(optionalString(body?.fetchedAtIso) ?? '') || 0);
   const fromRoute = ORBIT_NORAD_IDS.flatMap(
-    (id) => parseOrbit(rows.find((row) => record(row)?.NORAD_CAT_ID === id), id, nowMs()) ?? [],
+    (id) => parseOrbit(rows.find((row) => record(row)?.NORAD_CAT_ID === id), id, now) ?? [],
   );
   onOrbits(fromRoute);
 
@@ -22,7 +24,7 @@ export async function fetchLiveOrbits(onOrbits: (orbits: OrbitRecord[]) => void)
   if (missing.length === 0) return;
   const direct = await Promise.all(
     missing.map(async (id) =>
-      parseOrbit(await fetchJson(celestrakOrbitUrl(id), { timeoutMs: REQUEST_TIMEOUT_MS }), id, nowMs()),
+      parseOrbit(await fetchJson(celestrakOrbitUrl(id), { timeoutMs: REQUEST_TIMEOUT_MS }), id, now),
     ),
   );
   onOrbits(direct.filter((orbit) => orbit !== null));

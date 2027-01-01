@@ -788,6 +788,11 @@ export function ControlDrawer({
                     : 'TLE CACHED'}
               </span>
             </div>
+            {telemetry.satellites.some((sat) => sat.isRough) && (
+              <p className="metric-sub" style={{ margin: 0 }}>
+                ≈ Only a guess: this is more than ten days from the orbit data.
+              </p>
+            )}
 
             <div className="sat-list">
               {telemetry.satellites.map((sat: SatelliteTelemetry) => {

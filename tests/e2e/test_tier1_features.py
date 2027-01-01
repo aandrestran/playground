@@ -1,5 +1,6 @@
 """Tier 1 — feature coverage, one block per area of the HUD."""
 import re
+from datetime import datetime, timezone
 
 import pytest
 from playwright.sync_api import expect
@@ -361,6 +362,41 @@ class TestSatelliteFollow:
         assert not H.overlaps(page), f"GOES-16 inspector overlaps: {H.overlaps(page)}"
         assert not H.out_of_viewport(page), f"GOES-16 inspector clipped: {H.out_of_viewport(page)}"
         H.shot(page, "t1_sat_goes_footprint")
+
+
+class TestLiveOrbits:
+    @pytest.mark.parametrize("source", ["route", "celestrak"])
+    def test_a_live_record_moves_the_station_on_the_globe_and_in_the_pass_list(self, make_page, source):
+        """The orbits in use could go back to the saved ones, under a "TLE LIVE" badge, without a test noticing."""
+        epoch = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        # A round orbit that has the station at its northernmost point at this second: 80° north, where the real
+        # one, which stays below 52°, never comes into view.
+        iss = {"NORAD_CAT_ID": 25544, "EPOCH": epoch, "MEAN_MOTION": 15.5, "ECCENTRICITY": 0.0001, "INCLINATION": 80,
+               "RA_OF_ASC_NODE": 40, "ARG_OF_PERICENTER": 0, "MEAN_ANOMALY": 90, "BSTAR": 0, "MEAN_MOTION_DOT": 0,
+               "MEAN_MOTION_DDOT": 0}
+        page = make_page(load=False)
+        page.route(re.compile(r"/api/orbits"), lambda route: route.fulfill(
+            json={"orbits": [iss] if source == "route" else [], "fetchedAtIso": f"{epoch}Z"}))
+        page.route(re.compile(r"^https://celestrak\.org/"), lambda route: route.fulfill(
+            json=[iss] if source == "celestrak" and "CATNR=25544&" in route.request.url else [],
+            headers={"access-control-allow-origin": "*"}))
+        H.open_app(page, "/?debug")
+        page.wait_for_function("() => window.__terra?.state().feeds.satellites.status === 'live'", timeout=H.NET_TIMEOUT_MS)
+        page.evaluate(
+            "async (time) => { __terra.freeze(time); await __terra.act('selectSatellite', 25544, false); await __terra.idle(); }",
+            f"{epoch}Z",
+        )
+        below = page.locator(H.INSPECTOR).locator(".metric-cell", has_text="Sub-Satellite").locator(".metric-value")
+        expect(below).to_have_text(re.compile(r"^80\.\d\d° N, \d+\.\d\d° [EW]$"))
+        lat, lon, side = re.match(r"([\d.]+)° N, ([\d.]+)° ([EW])", below.inner_text()).groups()
+
+        # Whoever stands right below it has it overhead.
+        page.evaluate(
+            "async ([lat, lon]) => { await __terra.act('inspectSurfacePoint', lat, lon); await __terra.idle(); }",
+            [float(lat), float(lon) * (1 if side == "E" else -1)],
+        )
+        overhead = page.locator('[data-testid="place-pass-item"]', has_text="ISS").first
+        expect(overhead).to_contain_text("Overhead now", timeout=H.NET_TIMEOUT_MS)
 
 
 # ----------------------------------------------------------------- time pill
@@ -805,6 +841,25 @@ class TestMeasureBanner:
         page.mouse.move(10, 10)
         expect(readout).not_to_have_class(re.compile(r"is-scrubbing"))
         expect(svg.locator(".elevation-cursor")).to_have_count(0)
+
+    def test_a_route_starts_at_the_height_and_the_name_on_the_card(self, make_page):
+        page = make_page(1280, 800, path="/?debug")
+        page.wait_for_function("() => window.__terra?.state().ready", timeout=H.APP_READY_TIMEOUT_MS)
+
+        def measure_to_delhi(*start):
+            page.evaluate("async (start) => { await __terra.act(...start); await __terra.idle(); }", list(start))
+            H.click(page, "#inspector-measure-btn")
+            page.evaluate("() => __terra.act('dropMeasurementPoint', { lat: 28.6139, lon: 77.209, label: 'Delhi' })")
+
+        # The map averages 20 km, so on its own it has Everest at 5,900 m.
+        measure_to_delhi("focusLocation", "everest")
+        expect(page.locator(".inspector-title")).to_have_text("Mount Everest & Himalayas → Delhi")
+        expect(page.get_by_test_id("elevation-profile-extrema")).to_contain_text("Peak +8,849 m")
+
+        # 30 km away is not on the summit, and says so.
+        measure_to_delhi("inspectSurfacePoint", 27.7, 86.925)
+        expect(page.locator(".inspector-title")).to_have_text("Near Mount Everest & Himalayas → Delhi")
+        expect(page.get_by_test_id("elevation-profile-extrema")).not_to_contain_text("8,849")
 
 
 # ------------------------------------------------------------------ zen mode

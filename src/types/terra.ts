@@ -307,6 +307,8 @@ export interface MeasurementEndpoint {
   lat: number;
   lon: number;
   label?: string;
+  /** The place's own height, where its card gives one. The map averages about 20 km. */
+  elevationM?: number;
 }
 
 export interface ElevationProfileSample {

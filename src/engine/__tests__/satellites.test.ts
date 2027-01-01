@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import { degreesLat, degreesLong, eciToGeodetic, gstime } from 'satellite.js';
+import { degreesLat, degreesLong, eciToGeodetic, gstime, propagate } from 'satellite.js';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from '@/engine/math/geo';
 import { computeGroundTrackPoints, computeSatelliteFootprint } from '@/engine/satelliteFootprint';
-import { ORBIT_REACH_DAYS, orbitFromRecord, propagateOrbit } from '@/engine/orbit';
+import { satrecFromRecord } from '@/engine/orbit';
 import { isPointInEarthSunlight, SatelliteSystem } from '@/engine/SatelliteSystem';
 
 function drawnVertexCount(line: THREE.Line): number {
@@ -23,7 +23,7 @@ function trackedSatellite(noradId: number) {
 
 /** Latitude, longitude and height of a saved orbit at `date`. */
 function placeAt(noradId: number, date: Date): { lat: number; lon: number; altKm: number } {
-  const pv = propagateOrbit(orbitFromRecord(trackedSatellite(noradId).savedOrbit), date);
+  const pv = propagate(satrecFromRecord(trackedSatellite(noradId).savedOrbit), date);
   if (!pv) throw new Error(`no position for ${noradId} at ${date.toISOString()}`);
   const gd = eciToGeodetic(pv.position, gstime(date));
   return { lat: degreesLat(gd.latitude), lon: degreesLong(gd.longitude), altKm: gd.height };
@@ -35,7 +35,7 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
 
   it('propagates all 8 saved orbits to valid geodetic positions and altitudes', () => {
     for (const def of TRACKED_SATELLITES) {
-      const pv = propagateOrbit(orbitFromRecord(def.savedOrbit), testDate);
+      const pv = propagate(satrecFromRecord(def.savedOrbit), testDate);
       expect(pv).not.toBeNull();
       expect(pv?.position).toBeTruthy();
       expect(pv?.velocity).toBeTruthy();
@@ -67,7 +67,7 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
   });
 
   it('aligns ECI satellite vector with Earth-spin rotated geodetic surface vector', () => {
-    const pv = propagateOrbit(orbitFromRecord(trackedSatellite(25544).savedOrbit), testDate)!;
+    const pv = propagate(satrecFromRecord(trackedSatellite(25544).savedOrbit), testDate)!;
     const gd = eciToGeodetic(pv.position, gmst);
 
     const eciDir = eqjToThree(
@@ -99,7 +99,7 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
   });
 
   it('keeps every satellite at its own height for years either side of its record', () => {
-    // Followed as it is, the record of 31 December drops Tiangong out of orbit within weeks and loses it in the past.
+    // With its drag, the record of 31 December drops Tiangong out of orbit within weeks and loses it in the past.
     for (const { noradId, shortName, savedOrbit } of TRACKED_SATELLITES) {
       const epochMs = Date.parse(savedOrbit.EPOCH);
       const atEpochKm = placeAt(noradId, new Date(epochMs)).altKm;
@@ -121,7 +121,7 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
 
     sys.update(date, sunDir, 2.5, true);
     const shown = new Map(sys.getTelemetryList().map((sat) => [sat.noradId, sat]));
-    const expected = eciToGeodetic(propagateOrbit(orbitFromRecord(live), date)!.position, gstime(date));
+    const expected = eciToGeodetic(propagate(satrecFromRecord(live), date)!.position, gstime(date));
     expect(shown.get(25544)).toMatchObject({ tleSource: 'live', tleEpochIso: live.EPOCH });
     expect(shown.get(25544)?.lat).toBeCloseTo(degreesLat(expected.latitude), 6);
     expect(shown.get(20580)).toMatchObject({ tleSource: 'cached', tleEpochIso: trackedSatellite(20580).savedOrbit.EPOCH });
@@ -136,9 +136,8 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
       sys.update(new Date(epochMs + days * MS_PER_DAY), new THREE.Vector3(1, 0, 0), 2.5, true);
       return sys.getTelemetryList().find((sat) => sat.noradId === 25544)?.isRough;
     };
-    expect([-ORBIT_REACH_DAYS - 0.1, -1, 0, ORBIT_REACH_DAYS - 0.1, ORBIT_REACH_DAYS + 0.1, 214].map(issIsRough)).toEqual([
-      true, false, false, false, true, true,
-    ]);
+    // Ten days, as the card says.
+    expect([-10.1, -9.9, 0, 9.9, 10.1, 214].map(issIsRough)).toEqual([true, false, false, false, true, true]);
     sys.dispose();
   });
 
@@ -167,7 +166,7 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
   });
 
   it('propagates a rotating Earth-fixed ISS ground track showing ~23° westward nodal shift per orbit', () => {
-    const satrec = orbitFromRecord(trackedSatellite(25544).savedOrbit).near;
+    const satrec = satrecFromRecord(trackedSatellite(25544).savedOrbit);
     const periodMin = (2 * Math.PI) / satrec.no;
     const track = computeGroundTrackPoints(satrec, testDate, 0, periodMin, 90, 1.006);
 

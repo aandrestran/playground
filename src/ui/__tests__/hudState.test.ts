@@ -581,11 +581,11 @@ describe('Satellite card', () => {
   it('gives an exact position near the date of its orbit data, and far from it a rounded one marked as rough', () => {
     const near = satelliteCard({ lat: -0.62, lon: -114.69, isRough: false });
     expect(near).toContain('0.62° S, 114.69° W');
-    expect(near).not.toContain('Rough');
+    expect(near).not.toContain('guess');
 
     const far = satelliteCard({ lat: -0.62, lon: -114.69, isRough: true });
     expect(far).toContain('≈ 1° S, 115° W');
-    expect(far).toContain('Rough: orbit data from 2026-12-31');
+    expect(far).toContain('Only a guess: orbit data from 2026-12-31');
   });
 });
 

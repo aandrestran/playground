@@ -145,6 +145,7 @@ export const InspectorCard = memo(function InspectorCard({
   const placeTitle = placeDetails?.title;
   const nearestDistKm = inspection?.nearestLocation.distanceKm;
   const nearestLocName = inspection?.nearestLocation.location.name;
+  const knownElevationM = inspection?.matchedLocation?.elevationM ?? placeDetails?.facts?.elevationM;
 
   const handleStartMeasure = useCallback(() => {
     if (inspLat === undefined || inspLon === undefined) return;
@@ -154,9 +155,10 @@ export const InspectorCard = memo(function InspectorCard({
       label:
         inspMatchedName ??
         placeTitle ??
-        (nearestDistKm !== undefined && nearestDistKm <= 65 ? nearestLocName : undefined),
+        (nearestDistKm !== undefined && nearestDistKm <= 65 ? `Near ${nearestLocName}` : undefined),
+      elevationM: knownElevationM,
     });
-  }, [inspLat, inspLon, inspMatchedName, placeTitle, nearestDistKm, nearestLocName, onStartMeasureFrom]);
+  }, [inspLat, inspLon, inspMatchedName, placeTitle, nearestDistKm, nearestLocName, knownElevationM, onStartMeasureFrom]);
 
   const nowMs = useWallClockTick(
     !measurement && !isMeasuring && selectedEvent?.kind === 'earthquake',
@@ -500,7 +502,7 @@ export const InspectorCard = memo(function InspectorCard({
             </span>
             {selectedSatellite.isRough && (
               <span id="satellite-rough-note" className="metric-sub mono">
-                Rough: orbit data from {selectedSatellite.tleEpochIso.slice(0, 10)}
+                Only a guess: orbit data from {selectedSatellite.tleEpochIso.slice(0, 10)}
               </span>
             )}
           </div>

@@ -4,7 +4,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { metric } from '@vercel/functions';
-import { GET as getOrbits } from '../../../api/orbits';
 import { ORBIT_NORAD_IDS, celestrakOrbitUrl, parseOrbit, type OrbitRecord } from '../../../api/_lib/orbitCore';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { fetchLiveOrbits } from '@/services/orbitService';
@@ -42,6 +41,13 @@ const answerFor = (noradId: number, epoch = '2026-12-31T12:00:00') => [
   { ...CELESTRAK_ISS[0], NORAD_CAT_ID: noradId, EPOCH: epoch },
 ];
 const noradIdIn = (url: string) => Number(new URL(url, 'https://terra.local').searchParams.get('CATNR'));
+
+/** The route as a new server starts it: it remembers CelesTrak's answers from one request to the next. */
+async function startRoute(): Promise<() => Promise<Response>> {
+  vi.resetModules();
+  const { GET } = await import('../../../api/orbits');
+  return GET;
+}
 
 /** Stubs fetch with `answer(url)`, which returns a body, or null for a failure. Collects the URLs asked for. */
 function stubFetch(answer: (url: string) => unknown): string[] {
@@ -105,14 +111,20 @@ describe('reading an orbit record', () => {
   it('covers exactly the satellites TERRA draws', () => {
     expect([...ORBIT_NORAD_IDS].sort()).toEqual(TRACKED_SATELLITES.map((sat) => sat.noradId).sort());
     for (const { noradId, savedOrbit } of TRACKED_SATELLITES) {
-      expect(parseOrbit(savedOrbit, noradId, NOW_MS), `saved orbit of ${noradId}`).toEqual(savedOrbit);
+      const onItsDate = Date.parse(savedOrbit.EPOCH);
+      expect(parseOrbit(savedOrbit, noradId, onItsDate), `saved orbit of ${noradId}`).toEqual(savedOrbit);
     }
+  });
+
+  it('asks CelesTrak for JSON, which its answers are read as', () => {
+    expect(celestrakOrbitUrl(ISS)).toBe('https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=JSON');
   });
 });
 
 describe('/api/orbits', () => {
   it('asks CelesTrak once for each satellite, however many visitors ask at once', async () => {
     const urls = stubFetch((url) => answerFor(noradIdIn(url)));
+    const getOrbits = await startRoute();
     const [first, second] = await Promise.all([getOrbits(), getOrbits()]);
     expect([...urls].sort()).toEqual(ORBIT_NORAD_IDS.map(celestrakOrbitUrl).sort());
     for (const res of [first, second]) {
@@ -130,11 +142,33 @@ describe('/api/orbits', () => {
       if (id === 48274) return null;
       return answerFor(id, id === ISS ? '2027-01-12T06:03:00' : undefined);
     });
+    const getOrbits = await startRoute();
     const res = await getOrbits();
     expect(res.status).toBe(200);
     const { orbits } = (await res.json()) as { orbits: OrbitRecord[] };
     expect(orbits.map((orbit) => orbit.NORAD_CAT_ID)).toEqual(ORBIT_NORAD_IDS.filter((id) => id !== ISS && id !== 48274));
     expect(metric).toHaveBeenCalledWith('orbits.fetch', 1, { outcome: 'partial' });
+  });
+
+  it('leaves CelesTrak alone for two hours after an answer and 15 minutes after an error', async () => {
+    let failing = [48274];
+    const urls = stubFetch((url) => (failing.includes(noradIdIn(url)) ? null : answerFor(noradIdIn(url))));
+    const getOrbits = await startRoute();
+    /** The satellites the route asks CelesTrak for, and how many it then has, `minutes` after the start. */
+    const at = async (minutes: number): Promise<[asked: number[], has: number]> => {
+      vi.setSystemTime(NOW_MS + minutes * 60_000);
+      urls.length = 0;
+      const { orbits } = (await (await getOrbits()).json()) as { orbits: OrbitRecord[] };
+      return [urls.map(noradIdIn), orbits.length];
+    };
+    expect(await at(0)).toEqual([[...ORBIT_NORAD_IDS], 7]);
+    expect(await at(14)).toEqual([[], 7]);
+    failing = [];
+    expect(await at(16)).toEqual([[48274], 8]);
+    expect(await at(119)).toEqual([[], 8]);
+    // While CelesTrak is down, the last good records still place the satellites.
+    failing = [...ORBIT_NORAD_IDS];
+    expect(await at(121)).toEqual([ORBIT_NORAD_IDS.filter((id) => id !== 48274), 8]);
   });
 });
 
@@ -161,6 +195,16 @@ describe('fetching live orbits in the browser', () => {
     });
     expect(await handedOver()).toEqual([rest, [ISS, 25994]]);
     expect(urls).toEqual(['/api/orbits', celestrakOrbitUrl(ISS), celestrakOrbitUrl(25994)]);
+  });
+
+  it('goes by the server’s clock when the visitor’s runs days slow', async () => {
+    const urls = stubFetch(() => ({
+      orbits: ORBIT_NORAD_IDS.flatMap((id) => answerFor(id)),
+      fetchedAtIso: new Date(NOW_MS).toISOString(),
+    }));
+    vi.setSystemTime(NOW_MS - 3 * 86_400_000);
+    expect(await handedOver()).toEqual([[...ORBIT_NORAD_IDS]]);
+    expect(urls).toEqual(['/api/orbits']);
   });
 
   it('goes to CelesTrak for all of them when the route fails, and hands over none when that fails too', async () => {

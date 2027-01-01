@@ -71,6 +71,21 @@ describe('geodesic elevation and bathymetry profile', () => {
     layer.dispose();
   });
 
+  it('keeps the height of the card a route starts from, and calls a point above the sea land', () => {
+    // K2 is no listed place: its height comes from the search. The map has Cape Town's shore as ocean.
+    const k2 = { lat: 35.8808, lon: 76.5155, label: 'K2', elevationM: 8611 };
+    const capeTown = getLocationById('cape-town')!;
+    const layer = new MeasurementLayer();
+    layer.syncTerrainRelief(true, 0.018, () => 0, withListedHeights(() => ({ elevationM: -14, isOcean: true })));
+    layer.setStart(k2);
+    layer.setEnd({ lat: capeTown.lat, lon: capeTown.lon });
+    const { samples } = layer.getTelemetry()!.elevationProfile!;
+    expect(samples[0]).toMatchObject({ elevationM: 8611, isOcean: false });
+    expect(samples[1]).toMatchObject({ elevationM: -14, isOcean: true });
+    expect(samples[samples.length - 1]).toMatchObject({ elevationM: capeTown.elevationM, isOcean: false });
+    layer.dispose();
+  });
+
   it('classifies all-land and all-ocean routes without coastline crossings', () => {
     const start = { lat: 27.7, lon: 85.3 };
     const end = { lat: 29.65, lon: 91.1 };

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { metric } from '@vercel/functions';
-import { GET as getOrbits } from '../../../api/orbits';
 import { GET as getPlaceDetails } from '../../../api/place-details';
 import { GET as getPlaceSearch } from '../../../api/place-search';
 import { GET as getPlanetaryEvents } from '../../../api/planetary-events';
@@ -437,6 +436,12 @@ function mockFetchRoutes(table: RouteTable) {
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+/** /api/orbits as a new server starts it: it remembers CelesTrak's answers from one request to the next. */
+async function getOrbits(request: Request): Promise<Response> {
+  vi.resetModules();
+  return (await import('../../../api/orbits')).GET(request);
+}
 
 /** CelesTrak's one-row answer for the satellite the URL asks for. */
 const orbitAnswer = (url: string) => [

@@ -4,12 +4,14 @@ import {
   degreesLong,
   eciToGeodetic,
   gstime,
+  propagate,
+  type SatRec,
 } from 'satellite.js';
 import { TRACKED_SATELLITES } from '@/data/satellites';
 import { EARTH_RADIUS_KM, eqjToThree, latLonToVector3 } from './math/geo';
 import type { SatelliteDefinition, SatelliteTelemetry } from '@/types/terra';
 import type { OrbitRecord } from '../../api/_lib/orbitCore.js';
-import { isBeyondOrbitReach, orbitFromRecord, propagateOrbit, type Orbit } from './orbit';
+import { isBeyondOrbitReach, satrecFromRecord } from './orbit';
 import type { SatellitePassSource } from './satellitePasses';
 import { computeSatelliteFootprint } from './satelliteFootprint';
 
@@ -122,7 +124,7 @@ export function isPointInEarthSunlight(
 
 interface TrackedSatState {
   def: SatelliteDefinition;
-  orbit: Orbit;
+  satrec: SatRec;
   tleSource: 'live' | 'cached';
   tleEpochIso: string;
   isValid: boolean;
@@ -234,7 +236,7 @@ export class SatelliteSystem {
     const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 
     for (const def of TRACKED_SATELLITES) {
-      const orbit = orbitFromRecord(def.savedOrbit);
+      const satrec = satrecFromRecord(def.savedOrbit);
       const markerGroup = buildSpacecraftModel(def);
       const hitMesh = new THREE.Mesh(hitGeo, hitMat);
       markerGroup.add(hitMesh);
@@ -259,12 +261,12 @@ export class SatelliteSystem {
       orbitLine.frustumCulled = false;
       this.group.add(orbitLine);
 
-      const periodMin = orbit.near.no > 0 ? (2 * Math.PI) / orbit.near.no : 92.9;
-      const inclinationDeg = THREE.MathUtils.radToDeg(orbit.near.inclo);
+      const periodMin = satrec.no > 0 ? (2 * Math.PI) / satrec.no : 92.9;
+      const inclinationDeg = THREE.MathUtils.radToDeg(satrec.inclo);
 
       this.sats.set(def.noradId, {
         def,
-        orbit,
+        satrec,
         tleSource: 'cached',
         tleEpochIso: def.savedOrbit.EPOCH,
         isValid: true,
@@ -426,13 +428,12 @@ export class SatelliteSystem {
       const state = this.sats.get(noradId);
       if (!state) continue;
       try {
-        const orbit = orbitFromRecord(record);
-        const { near } = orbit;
-        if (near.error !== 0) continue;
-        if (!Number.isFinite(near.no) || near.no <= 0 || !Number.isFinite(near.inclo)) {
+        const satrec = satrecFromRecord(record);
+        if (satrec.error !== 0) continue;
+        if (!Number.isFinite(satrec.no) || satrec.no <= 0 || !Number.isFinite(satrec.inclo)) {
           continue;
         }
-        const test = propagateOrbit(orbit, new Date());
+        const test = propagate(satrec, new Date());
         if (!test || !test.position || !test.velocity) continue;
         const { x, y, z } = test.position;
         const { x: vx, y: vy, z: vz } = test.velocity;
@@ -451,13 +452,13 @@ export class SatelliteSystem {
           continue;
         }
 
-        state.orbit = orbit;
+        state.satrec = satrec;
         state.tleSource = 'live';
         state.tleEpochIso = record.EPOCH;
         state.telemetry.tleSource = 'live';
         state.telemetry.tleEpochIso = record.EPOCH;
-        state.telemetry.periodMin = (2 * Math.PI) / near.no;
-        state.telemetry.inclinationDeg = THREE.MathUtils.radToDeg(near.inclo);
+        state.telemetry.periodMin = (2 * Math.PI) / satrec.no;
+        state.telemetry.inclinationDeg = THREE.MathUtils.radToDeg(satrec.inclo);
         state.lastOrbitBuildMs = -Infinity;
         state.lastOrbitWallMs = -Infinity;
         if (noradId === this.groundTrackNoradId) {
@@ -534,7 +535,7 @@ export class SatelliteSystem {
       shortName: s.def.shortName,
       regime: s.def.regime,
       color: s.def.color,
-      orbit: s.orbit,
+      satrec: s.satrec,
       tleEpochIso: s.tleEpochIso,
     }));
   }
@@ -550,7 +551,7 @@ export class SatelliteSystem {
     for (let i = 0; i <= ORBIT_CURVE_STEPS; i++) {
       const frac = i / ORBIT_CURVE_STEPS;
       sampleDate.setTime(baseMs - halfSpanMs * 0.45 + frac * halfSpanMs * 2);
-      const pv = propagateOrbit(state.orbit, sampleDate);
+      const pv = propagate(state.satrec, sampleDate);
       if (
         !pv ||
         !pv.position ||
@@ -611,7 +612,7 @@ export class SatelliteSystem {
     let selectedState: TrackedSatState | null = null;
 
     for (const state of this.sats.values()) {
-      const pv = propagateOrbit(state.orbit, date);
+      const pv = propagate(state.satrec, date);
       if (
         !pv ||
         !pv.position ||
@@ -808,7 +809,7 @@ export class SatelliteSystem {
       const offsetMin = startMin + (i / GROUND_TRACK_CACHE_STEPS) * spanMin;
       const sampleMs = baseMs + offsetMin * 60_000;
       sampleDate.setTime(sampleMs);
-      const pv = propagateOrbit(state.orbit, sampleDate);
+      const pv = propagate(state.satrec, sampleDate);
       if (
         !pv ||
         !pv.position ||

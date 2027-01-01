@@ -103,7 +103,8 @@
       ],
       "tests": [
         "src/engine/__tests__/satellites.test.ts",
-        "src/engine/__tests__/issPosition.test.ts",
+        "src/engine/__tests__/stationPositions.test.ts",
+        "src/engine/__tests__/orbitFixtures.ts",
         "src/engine/__tests__/orbitRecords.test.ts",
         "src/engine/__tests__/satellitePasses.test.ts",
         "src/engine/__tests__/selection.test.ts",
