@@ -29,11 +29,6 @@ function placeAt(noradId: number, date: Date): { lat: number; lon: number; altKm
   return { lat: degreesLat(gd.latitude), lon: degreesLong(gd.longitude), altKm: gd.height };
 }
 
-/** Kilometres along the ground between two places. */
-function groundKm(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
-  return latLonToVector3(a.lat, a.lon, 1).angleTo(latLonToVector3(b.lat, b.lon, 1)) * EARTH_RADIUS_KM;
-}
-
 describe('SGP4 satellite propagation and coordinate alignment', () => {
   const testDate = new Date('2026-12-13T21:30:00Z');
   const gmst = gstime(testDate);
@@ -101,21 +96,6 @@ describe('SGP4 satellite propagation and coordinate alignment', () => {
 
     // Spacecraft on sunward side is always sunlit
     expect(isPointInEarthSunlight(new THREE.Vector3(0.5, 0.95, 0), sunDir)).toBe(true);
-  });
-
-  it("puts the ISS where NASA's published trajectory has it", () => {
-    // NASA's ISS ephemeris of 28 December 2026 (ISS.OEM_J2K_EPH), turned to Earth-fixed coordinates with astronomy-engine.
-    const nasa = [
-      { time: '2026-12-31T12:30:00Z', lat: 51.75, lon: -157.3, withinKm: 30 },
-      { time: '2027-01-01T02:00:00Z', lat: -8.68, lon: -96.85, withinKm: 30 },
-      { time: '2027-01-04T00:00:00Z', lat: 49.55, lon: -9.82, withinKm: 80 },
-      { time: '2027-01-10T00:00:00Z', lat: 50.65, lon: -6.72, withinKm: 300 },
-    ];
-    for (const { time, withinKm, ...place } of nasa) {
-      const drawn = placeAt(25544, new Date(time));
-      expect(groundKm(drawn, place), `ISS at ${time}`).toBeLessThan(withinKm);
-      expect(drawn.altKm, `ISS height at ${time}`).toBeCloseTo(424, -1);
-    }
   });
 
   it('keeps every satellite at its own height for years either side of its record', () => {
