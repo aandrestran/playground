@@ -6,8 +6,10 @@ import {
   computeElevationChartGeometry,
   formatSignedElevation,
   interpolateProfileAt,
+  withListedHeights,
   type ElevationMetersSampler,
 } from '@/engine/elevationProfile';
+import { getLocationById } from '@/data/locations';
 import { haversineDistanceKm, slerpGreatCirclePoints } from '@/engine/math/geo';
 import { MeasurementLayer } from '@/engine/MeasurementLayer';
 import { ElevationProfileChart } from '@/ui/ElevationProfileChart';
@@ -49,6 +51,24 @@ describe('geodesic elevation and bathymetry profile', () => {
     expect(profile!.landPct).toBeGreaterThan(50);
     expect(profile!.oceanPct).toBeGreaterThan(0);
     expect(profile!.crossesCoast).toBe(true);
+  });
+
+  it('starts and ends a route at the height on a listed place’s own card, and reads the map in between', () => {
+    const everest = getLocationById('everest')!;
+    const trench = getLocationById('mariana-trench')!;
+    const layer = new MeasurementLayer();
+    // The map averages 20 km and stops at 6,400 m and -8,000 m, so it can show neither place as it is.
+    const map: ElevationMetersSampler = (_lat, lon) =>
+      lon < 120 ? { elevationM: 5200, isOcean: false } : { elevationM: -7900, isOcean: true };
+    layer.syncTerrainRelief(true, 0.018, () => 0, withListedHeights(map));
+    layer.setStart({ lat: everest.lat, lon: everest.lon });
+    layer.setEnd({ lat: trench.lat, lon: trench.lon });
+
+    const profile = layer.getTelemetry()!.elevationProfile!;
+    expect(profile.maxElevationSample).toMatchObject({ t: 0, elevationM: 8849, isOcean: false });
+    expect(profile.minElevationSample).toMatchObject({ t: 1, elevationM: -10984, isOcean: true });
+    expect(new Set(profile.samples.slice(1, -1).map((s) => s.elevationM))).toEqual(new Set([5200, -7900]));
+    layer.dispose();
   });
 
   it('classifies all-land and all-ocean routes without coastline crossings', () => {

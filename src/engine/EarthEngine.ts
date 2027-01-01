@@ -21,6 +21,7 @@ import { intersectDisplacedEarth } from './math/terrainRaycast';
 import { MeasurementLayer } from './MeasurementLayer';
 import { MoonSystem } from './MoonSystem';
 import { PlanetaryEventsLayer } from './PlanetaryEventsLayer';
+import { withListedHeights } from './elevationProfile';
 import { PostProcessingPipeline } from './PostProcessing';
 import { SatelliteSystem } from './SatelliteSystem';
 import type { SatellitePassSource } from './satellitePasses';
@@ -581,7 +582,7 @@ export class EarthEngine {
       this.layers.terrainRelief,
       this.layers.displacementScale,
       textures.sampleShapedLandHeight,
-      textures.sampleElevationMeters,
+      withListedHeights(textures.sampleElevationMeters),
     );
     this.earthSpinGroup.add(this.measurementLayer.group);
 

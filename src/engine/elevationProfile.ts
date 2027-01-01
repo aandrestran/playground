@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import { findNearestLocation } from '@/data/locations';
 import { normalizeLongitude, vector3ToLatLon } from './math/geo';
 import type {
   ElevationProfile,
@@ -10,6 +11,23 @@ export type ElevationMetersSampler = (
   latDeg: number,
   lonDeg: number,
 ) => { elevationM: number; isOcean: boolean };
+
+/** A point this close to a listed place is on it. */
+const ON_PLACE_KM = 1;
+
+/**
+ * The map's heights, except on a listed place, which reads the height on its card. The map averages about 20 km,
+ * so on its own it puts Everest's summit at 5,900 m.
+ */
+export function withListedHeights(sampleElevation: ElevationMetersSampler): ElevationMetersSampler {
+  return (latDeg, lonDeg) => {
+    const sampled = sampleElevation(latDeg, lonDeg);
+    const { location, distanceKm } = findNearestLocation(latDeg, lonDeg);
+    return distanceKm <= ON_PLACE_KM && typeof location.elevationM === 'number'
+      ? { ...sampled, elevationM: location.elevationM }
+      : sampled;
+  };
+}
 
 /**
  * Samples terrain elevation and ocean bathymetry along a 3D great-circle arc's vertices.
